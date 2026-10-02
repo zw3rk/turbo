@@ -103,6 +103,13 @@ class Samples(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stderr.decode(errors="replace"))
             p = self.run_app(name, "--frames", "0")
             self.assertNotEqual(p.returncode, 0)
+        with tempfile.TemporaryDirectory(prefix="timui-borland-capture-") as d:
+            path = Path(d) / "unchanged.c"
+            path.write_bytes(b"/* untouched */\r\n")
+            for name in ("borland_editor", "turbo_c"):
+                p = self.run_app(name, "--frames", "2", path)
+                self.assertEqual(p.returncode, 0)
+                self.assertEqual(path.read_bytes(), b"/* untouched */\r\n")
 
     def test_interactive_open_barrier_tail_and_save(self):
         with tempfile.TemporaryDirectory(prefix="timui-borland-open-") as d:

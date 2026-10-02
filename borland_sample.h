@@ -333,6 +333,7 @@ static int sample_refresh_files_(SampleApp *app) {
   return timui_borland_workbench_editor_configure(app->workbench, &config) ==
          TIMUI_BORLAND_OK;
 }
+#include "borland_sample_menus.h"
 static int sample_create_(SampleApp *app, TimuiRect bounds) {
   SampleModel model;
   TimuiBorlandWorkbenchOptions options =
@@ -440,6 +441,7 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
   /* The facade owns a local clipboard. Terminal bracketed paste still works. */
   config.external_clipboard = false;
   config.files = sample_files_(app, entries);
+  sample_menu_config_(&config);
   app->editor_config = config;
   app->editor_config.files = (TimuiBorlandFileList){NULL, 0, {NULL, 0}};
   if (timui_borland_workbench_editor_create(

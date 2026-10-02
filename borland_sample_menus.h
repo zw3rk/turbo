@@ -1,0 +1,54 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
+ * The sample graph is immutable. Configure owns a copy of every definition. */
+#ifndef TIMUI_BORLAND_SAMPLE_MENUS_H
+#define TIMUI_BORLAND_SAMPLE_MENUS_H
+static void sample_menu_config_(TimuiBorlandWorkbenchEditorConfig *config) {
+  static const TimuiBorlandMenuEntry root[] = {
+      {0, 2, SAMPLE_SPAN("File"), 'f', false},
+      {0, 3, SAMPLE_SPAN("Edit"), 'e', false},
+      {0, 4, SAMPLE_SPAN("Search"), 's', false},
+      {0, 5, SAMPLE_SPAN("Window"), 'w', false},
+      {0, 6, SAMPLE_SPAN("Help"), 'h', false}};
+  static const TimuiBorlandMenuEntry file[] = {
+      {SAMPLE_OPEN, 0, {NULL, 0}, 0, false},
+      {TIMUI_BORLAND_COMMAND_SAVE, 0, {NULL, 0}, 0, false},
+      {SAMPLE_REOPEN, 0, {NULL, 0}, 0, false},
+      {TIMUI_BORLAND_COMMAND_CLOSE, 0, {NULL, 0}, 0, false},
+      {0, 0, {NULL, 0}, 0, true},
+      {SAMPLE_QUIT, 0, {NULL, 0}, 0, false}};
+  static const TimuiBorlandMenuEntry edit[] = {
+      {TIMUI_BORLAND_COMMAND_UNDO, 0, {NULL, 0}, 0, false},
+      {TIMUI_BORLAND_COMMAND_REDO, 0, {NULL, 0}, 0, false},
+      {0, 0, {NULL, 0}, 0, true},
+      {TIMUI_BORLAND_COMMAND_COPY, 0, {NULL, 0}, 0, false},
+      {TIMUI_BORLAND_COMMAND_CUT, 0, {NULL, 0}, 0, false},
+      {TIMUI_BORLAND_COMMAND_PASTE, 0, {NULL, 0}, 0, false}};
+  static const TimuiBorlandMenuEntry search[] = {
+      {TIMUI_BORLAND_COMMAND_FIND, 0, {NULL, 0}, 0, false},
+      {TIMUI_BORLAND_COMMAND_REPLACE, 0, {NULL, 0}, 0, false}};
+  static const TimuiBorlandMenuEntry window[] = {
+      {TIMUI_BORLAND_COMMAND_FILES, 0, {NULL, 0}, 0, false},
+      {TIMUI_BORLAND_COMMAND_NEXT_WINDOW, 0, {NULL, 0}, 0, false},
+      {TIMUI_BORLAND_COMMAND_PREVIOUS_WINDOW, 0, {NULL, 0}, 0, false},
+      {TIMUI_BORLAND_COMMAND_ZOOM, 0, {NULL, 0}, 0, false},
+      {0, 0, {NULL, 0}, 0, true},
+      {TIMUI_BORLAND_COMMAND_TILE, 0, {NULL, 0}, 0, false},
+      {TIMUI_BORLAND_COMMAND_CASCADE, 0, {NULL, 0}, 0, false}};
+  static const TimuiBorlandMenuEntry help[] = {
+      {TIMUI_BORLAND_COMMAND_MENU, 0, {NULL, 0}, 0, false},
+      {SAMPLE_COMPILE, 0, {NULL, 0}, 0, false},
+      {SAMPLE_CANCEL, 0, {NULL, 0}, 0, false},
+      {SAMPLE_QUIT, 0, {NULL, 0}, 0, false}};
+  static const TimuiBorlandMenuDefinition menus[] = {
+      {1, root, sizeof root / sizeof root[0]},
+      {2, file, sizeof file / sizeof file[0]},
+      {3, edit, sizeof edit / sizeof edit[0]},
+      {4, search, sizeof search / sizeof search[0]},
+      {5, window, sizeof window / sizeof window[0]},
+      {6, help, sizeof help / sizeof help[0]}};
+  config->menus = menus;
+  config->menu_count = sizeof menus / sizeof menus[0];
+  config->menu_root_id = 1;
+}
+#endif

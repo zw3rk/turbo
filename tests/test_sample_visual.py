@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Capture real native sample cells with the project's existing VT tools."""
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+
+
+def digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def run(command, *, data=None, env=None):
+    result = subprocess.run(command, input=data, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, env=env, timeout=12,
+                            check=False)
+    if result.returncode:
+        raise AssertionError((command, result.returncode, result.stderr))
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--build", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--case", choices=("normal", "readonly", "three", "modal", "tool"))
+    args = parser.parse_args()
+    build = Path(args.build).resolve()
+    output = Path(args.out).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    entries = []
+    source = (b"/* Public native sample: shared views and safe compiler cells. */\n"
+              b"int main(void) {\n\tconst char *s = \"caf\xc3\xa9 e\xcc\x81 \xe4\xb8\xad\";\n"
+              b"\t(void)s;\n\treturn 0;\n}\n")
+    with tempfile.TemporaryDirectory(prefix="timui-sample-visual-") as directory:
+        path = Path(directory) / "qa-source.c"
+        path.write_bytes(source)
+        for cols, rows in ((80, 25), (100, 30), (140, 42), (3, 2)):
+            for case in ("normal", "readonly", "three", "modal", "tool"):
+                if args.case and case != args.case:
+                    continue
+                name = f"{case}-{cols}x{rows}"
+                raw, text, png = [output / f"{name}.{suffix}" for suffix in ("raw", "txt", "png")]
+                env = os.environ.copy()
+                env["TERM"] = "xterm-256color"
+                env["CC"] = f"'{build / 'borland/samples/sample_fake_compiler'}' --hang"
+                env["CFLAGS"] = ""
+                keys = (b"\x1bOR" + os.fsencode(path) + b"\r\x1b[15;5~"
+                        if case == "three" else b"\x1bOR" if case == "modal"
+                        else b"\x1b[20~" if case == "tool" else b"")
+                program = build / "borland/samples" / ("turbo_c" if case == "tool" else "borland_editor")
+                command = [str(build / "pty_drive"), "--cols", str(cols), "--rows", str(rows),
+                           "--run-ms", "1800", "--settle-ms", "10000", "--delay-ms", "1",
+                           "--out", str(raw), "--", str(program), str(path)]
+                if case == "readonly":
+                    command.append("--read-only")
+                capture = run(command, data=keys, env=env)
+                rendered = run([str(build / "vt_render"), "--cols", str(cols), "--rows", str(rows), str(raw)])
+                text.write_bytes(rendered.stdout)
+                lines = rendered.stdout.decode("utf-8").splitlines()
+                assert len(lines) == rows, (name, len(lines), rows)
+                assert raw.stat().st_size and raw.stat().st_size < 4 * 1024 * 1024, name
+                assert b"\x1b[?25h" in raw.read_bytes(), (name, "missing final cursor restoration")
+                assert path.read_bytes() == source, (name, "capture changed source bytes")
+                if rows >= 25:
+                    grid = rendered.stdout
+                    assert b"File  Edit  Search  Window  Help" in grid, (name, grid)
+                    assert b"qa-source.c" in grid, (name, grid)
+                    assert b"INS Saved" in grid, (name, grid)
+                    if case == "readonly":
+                        assert b"Read-only" in grid, (name, grid)
+                    elif case == "three":
+                        assert grid.count(b"qa-source.c") == 3, (name, grid)
+                    elif case == "modal":
+                        assert b"Open file: Enter accepts" in grid, (name, grid)
+                    elif case == "tool":
+                        assert b"compiler:" in grid and b"^[]52" in grid, (name, grid)
+                # Rasterize only after real-cell predicates pass. Bundled fonts,
+                # captured application colours, and this tool's VT model are the
+                # evidence scope; historical Turbo C font/RGB parity is not.
+                raster = run([str(build / "vt_gif"), "--cols", str(cols), "--rows", str(rows),
+                              "--cell-h", "20", "--png", str(png), str(raw)])
+                header = png.read_bytes()[:24]
+                assert header[:8] == b"\x89PNG\r\n\x1a\n", name
+                width, height = struct.unpack(">II", header[16:24])
+                assert width > 0 and height == rows * 20, (name, width, height)
+                entries.append({"case": name, "columns": cols, "rows": rows,
+                                "command": command, "input_hex": keys.hex(),
+                                "raw_sha256": digest(raw), "cells_sha256": digest(text),
+                                "png_sha256": digest(png), "png_pixels": [width, height],
+                                "capture_stderr": capture.stderr.decode(errors="replace"),
+                                "raster_stderr": raster.stderr.decode(errors="replace")})
+    provenance = {"scope": "Real native sample/VT cell and bundled-font raster QA",
+                  "source_sha256": hashlib.sha256(source).hexdigest(),
+                  "tools": {name: digest(build / name) for name in ("pty_drive", "vt_render", "vt_gif")},
+                  "samples": {name: digest(build / "borland/samples" / name) for name in ("borland_editor", "turbo_c")},
+                  "cases": entries}
+    (output / "manifest.json").write_text(json.dumps(provenance, indent=2) + "\n")
+    print(f"native sample VT cells + rasters: {len(entries)} cases PASS")
+
+
+if __name__ == "__main__":
+    main()

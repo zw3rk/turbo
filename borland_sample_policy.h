@@ -1,0 +1,137 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
+#ifndef TIMUI_BORLAND_SAMPLE_POLICY_H
+#define TIMUI_BORLAND_SAMPLE_POLICY_H
+#ifndef TIMUI_H
+#error "include timui.h before this sample helper"
+#endif
+#include "turbo_c_adapter.h"
+typedef struct {
+  const char *path;
+  uint64_t frames, compile_timeout_ms;
+  int demo, ascii, cancel_compile, help;
+} BorlandSampleArgs;
+
+static inline int borland_sample_number_(const char *text, uint64_t limit,
+                                         uint64_t *out) {
+  uint64_t n = 0;
+  size_t i = 0;
+  if (!text || !text[0])
+    return 0;
+  while (text[i]) {
+    unsigned char c = (unsigned char)text[i++];
+    if (c < '0' || c > '9' || n > limit / 10u)
+      return 0;
+    n = n * 10u + (uint64_t)(c - '0');
+    if (n > limit)
+      return 0;
+  }
+  if (!n)
+    return 0;
+  *out = n;
+  return 1;
+}
+
+/* Argument/path borrows last through main. Invalid syntax never changes out.
+ * --demo intentionally edits and saves its explicit path; --frames bounds a
+ * normal capture without injecting commands or performing implicit saves. */
+static inline TurboCResult borland_sample_parse_args(int argc,
+                                                     const char *const *argv,
+                                                     const char *default_path,
+                                                     BorlandSampleArgs *out) {
+  BorlandSampleArgs value;
+  int i, explicit_path = 0, literal_path = 0;
+  if (argc < 1 || !argv || !out || !turbo_c_path_valid_(default_path))
+    return TURBO_C_INVALID_ARGUMENT;
+  memset(&value, 0, sizeof value);
+  value.path = default_path;
+  value.compile_timeout_ms = 30000;
+  for (i = 1; i < argc; ++i) {
+    const char *arg = argv[i];
+    if (!arg)
+      return TURBO_C_INVALID_ARGUMENT;
+    if (!literal_path && !strcmp(arg, "--")) {
+      literal_path = 1;
+      continue;
+    }
+    if (!literal_path && !strcmp(arg, "--help"))
+      value.help = 1;
+    else if (!literal_path && !strcmp(arg, "--demo"))
+      value.demo = 1;
+    else if (!literal_path && !strcmp(arg, "--ascii"))
+      value.ascii = 1;
+    else if (!literal_path && !strcmp(arg, "--cancel-compile"))
+      value.cancel_compile = 1;
+    else if (!literal_path && !strcmp(arg, "--frames")) {
+      if (++i >= argc ||
+          !borland_sample_number_(argv[i], 100000, &value.frames))
+        return TURBO_C_INVALID_ARGUMENT;
+    } else if (!literal_path && !strcmp(arg, "--compile-timeout-ms")) {
+      if (++i >= argc ||
+          !borland_sample_number_(argv[i], 600000, &value.compile_timeout_ms))
+        return TURBO_C_INVALID_ARGUMENT;
+    } else {
+      if ((!literal_path && arg[0] == '-') || explicit_path ||
+          !turbo_c_path_valid_(arg))
+        return TURBO_C_INVALID_ARGUMENT;
+      value.path = arg;
+      explicit_path = 1;
+    }
+  }
+  if ((value.demo && !explicit_path) || (value.cancel_compile && !value.demo))
+    return TURBO_C_INVALID_ARGUMENT;
+  *out = value;
+  return TURBO_C_OK;
+}
+
+/* Keep canonical UTF-8 text; show ASCII controls as caret notation and invalid
+ * bytes/C1 controls as '?'. Newlines remain layout delimiters, tabs become
+ * spaces. This result belongs in cell drawing, never raw terminal writes.
+ * Capacity truncates before a codepoint/replacement and always NUL-terminates.
+ * Source/output storage must not overlap.
+ * The app validates its exact linked TimUI version before using this helper. */
+static inline size_t borland_sample_printable(const char *bytes, size_t length,
+                                              char *out, size_t capacity) {
+  size_t i = 0, used = 0;
+  if (!out || !capacity || (!bytes && length))
+    return 0;
+  while (i < length) {
+    unsigned char c = (unsigned char)bytes[i];
+    char encoded[4];
+    const char *text = bytes + i;
+    size_t input = 1, count = 1;
+    if (c == '\t') {
+      encoded[0] = ' ';
+      text = encoded;
+    } else if ((c < 32u && c != '\n') || c == 127u) {
+      encoded[0] = '^';
+      encoded[1] = c == 127u ? '?' : (char)(c + 64u);
+      text = encoded;
+      count = 2;
+    } else if (c >= 128u) {
+      uint32_t cp = 0;
+      int n = timui_utf8_decode(bytes + i, length - i, &cp);
+      int canonical = timui_utf8_encode(cp, encoded);
+      if (n > 0 && canonical == n && !memcmp(encoded, bytes + i, (size_t)n)) {
+        input = (size_t)n;
+        count = input;
+        if (cp < 160u) {
+          encoded[0] = '?';
+          text = encoded;
+          count = 1;
+        }
+      } else {
+        encoded[0] = '?';
+        text = encoded;
+      }
+    }
+    if (count >= capacity - used)
+      break;
+    memcpy(out + used, text, count);
+    used += count;
+    i += input;
+  }
+  out[used] = 0;
+  return used;
+}
+#endif

@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 SCRIPT = Path(__file__).resolve().parents[1] / "test_sample_visual.py"
 
@@ -32,7 +33,7 @@ NORMAL = r'''
 import os, sys
 with open(sys.argv[1], "w") as record:
     record.write(str(os.getpid()))
-os.write(1, b"initial cells\n")
+os.write(1, b"initial cells\n\x1b[?25h\x1b[?2004l\x1b[?1049l")
 os.write(2, b"honest final stderr\n")
 '''
 HELD = r'''
@@ -90,6 +91,8 @@ class CaptureDeadline(unittest.TestCase):
                 else:
                     self.assertEqual(receipt["exit"], 0)
                     self.assertIn("initial cells", receipt["wire"])
+                    for restored in ("\x1b[?25h", "\x1b[?2004l", "\x1b[?1049l"):
+                        self.assertIn(restored, receipt["wire"])
                     self.assertEqual(receipt["stderr"], "honest final stderr\n")
                 until = time.monotonic() + 2
                 while any(alive(pid) for pid in pids[:2 if held else 1]) and time.monotonic() < until:
@@ -114,6 +117,15 @@ class CaptureDeadline(unittest.TestCase):
 
     def test_exited_leader_with_stderr_holder_refuses_and_cleans(self):
         self.exercise(HELD, True)
+
+    def test_missing_waitid_refuses_before_allocating_a_pty(self):
+        spec = importlib.util.spec_from_file_location("capture", SCRIPT)
+        capture = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(capture)
+        with mock.patch.object(capture.os, "waitid", None, create=True), \
+             mock.patch.object(capture.pty, "openpty", side_effect=AssertionError("PTY created before capability guard")):
+            with self.assertRaisesRegex(AssertionError, "requires.*waitid"):
+                capture.capture_native([], b"", os.environ.copy(), 80, 25)
 
 
 if __name__ == "__main__":

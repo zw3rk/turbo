@@ -228,6 +228,19 @@ class Samples(unittest.TestCase):
                 with self.assertRaises(ProcessLookupError):
                     os.kill(compiler_pid, 0)
             self.assertEqual(path.read_bytes(), b"alpha\r\n")
+            # HUP follows the same normal-flow restoration/reap policy.
+            record.unlink()
+            with self.interactive("turbo_c", path, self.compiler_env(record, "--hang")) as (p, fd, wire, wait):
+                self.assertTrue(wait(lambda: b"alpha" in wire))
+                os.write(fd, b"\x1b[20~")
+                self.assertTrue(wait(lambda: record.exists() and b"compiler" in wire))
+                compiler_pid = int(next(line[4:] for line in record.read_text().splitlines()
+                                        if line.startswith("PID:")))
+                p.send_signal(signal.SIGHUP)
+                self.assertTrue(wait(lambda: p.poll() is not None, 2))
+                self.assertEqual(p.returncode, 0)
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(compiler_pid, 0)
 
     def test_turbo_compile_argv_and_safe_output(self):
         with tempfile.TemporaryDirectory(prefix="timui-turbo-sample-") as d:

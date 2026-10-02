@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Drive the actual sample programs; no substitute editor or file effect."""
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+ARGS = None
+
+
+class Samples(unittest.TestCase):
+    def run_app(self, name, *args, env=None):
+        return subprocess.run(
+            [str(Path(ARGS.build).resolve() / name), *map(str, args)],
+            input=b"", stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env=env, timeout=12, check=False,
+        )
+
+    def test_generic_roundtrip_and_shared_views(self):
+        with tempfile.TemporaryDirectory(prefix="timui-borland-sample-") as d:
+            path = Path(d) / "file with spaces;$.txt"
+            path.write_bytes(b"alpha\r\n")
+            for mode in ([], ["--ascii"]):
+                path.write_bytes(b"alpha\r\n")
+                p = self.run_app("borland_editor", "--demo", path, *mode)
+                self.assertEqual(p.returncode, 0, p.stderr.decode(errors="replace"))
+                self.assertEqual(path.read_bytes(), b"QZalpha\r\n")
+                for receipt in (b"open=1", b"edit=2", b"undo=1", b"redo=1",
+                                b"save=2", b"reopen=1", b"close=2",
+                                b"shared=1", b"tiny=1"):
+                    self.assertIn(receipt, p.stdout)
+
+    def test_invalid_file_and_save_refusal(self):
+        with tempfile.TemporaryDirectory(prefix="timui-borland-refusal-") as d:
+            path = Path(d) / "invalid.txt"
+            path.write_bytes(b"a\x00b")
+            p = self.run_app("borland_editor", "--demo", path)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertEqual(path.read_bytes(), b"a\x00b")
+            link = Path(d) / "link.txt"
+            link.symlink_to(path)
+            p = self.run_app("borland_editor", "--demo", link)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertTrue(link.is_symlink())
+            missing = Path(d) / "absent-parent" / "new.txt"
+            p = self.run_app("borland_editor", "--demo", missing)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertFalse(missing.exists())
+            self.assertNotIn(b"save=2", p.stdout)
+            self.assertIn(b"dirty=1", p.stderr)
+
+    def test_cli_and_bounded_headless(self):
+        for name in ("borland_editor", "turbo_c"):
+            p = self.run_app(name, "--help")
+            self.assertEqual(p.returncode, 0)
+            self.assertIn(b"--demo", p.stdout)
+            p = self.run_app(name, "--frames", "2")
+            self.assertEqual(p.returncode, 0, p.stderr.decode(errors="replace"))
+            p = self.run_app(name, "--frames", "0")
+            self.assertNotEqual(p.returncode, 0)
+
+    def compiler_env(self, record, *mode):
+        env = os.environ.copy()
+        compiler = Path(ARGS.build).resolve() / "sample_fake_compiler"
+        env["CC"] = f"'{compiler}' --record '{record}' {' '.join(mode)}"
+        env["CFLAGS"] = "-DNAME='two words' -O0"
+        return env
+
+    def test_turbo_compile_argv_and_safe_output(self):
+        with tempfile.TemporaryDirectory(prefix="timui-turbo-sample-") as d:
+            path = Path(d) / "source file;$(touch marker).c"
+            record = Path(d) / "argv.txt"
+            path.write_bytes(b"alpha\r\n")
+            p = self.run_app("turbo_c", "--demo", path,
+                             env=self.compiler_env(record))
+            self.assertEqual(p.returncode, 0, p.stderr.decode(errors="replace"))
+            argv = record.read_text().splitlines()
+            self.assertIn("-DNAME=two words", argv)
+            self.assertIn(str(path), argv)
+            self.assertIn("-o", argv)
+            self.assertIn("STDIN:EOF", argv)
+            self.assertEqual(path.read_bytes(), b"QZalpha\r\n")
+            self.assertIn(b"compile=0", p.stdout)
+            self.assertNotIn(b"\x1b]52;c;compiler", p.stdout)
+            self.assertIn(b"compiler", p.stdout)
+            self.assertFalse((Path(d) / "marker").exists())
+            path.write_bytes(b"alpha\r\n")
+            p = self.run_app("turbo_c", "--demo", path,
+                             "--compile-timeout-ms", "80",
+                             env=self.compiler_env(record, "--hang"))
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn(b"compile=timeout", p.stdout)
+
+    def test_turbo_failure_and_cancel(self):
+        with tempfile.TemporaryDirectory(prefix="timui-turbo-errors-") as d:
+            path = Path(d) / "source.c"
+            path.write_bytes(b"alpha\r\n")
+            record = Path(d) / "argv.txt"
+            p = self.run_app("turbo_c", "--demo", path,
+                             env=self.compiler_env(record, "--fail"))
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn(b"compile=7", p.stdout)
+            path.write_bytes(b"alpha\r\n")
+            p = self.run_app("turbo_c", "--demo", path, "--cancel-compile",
+                             env=self.compiler_env(record, "--hang"))
+            self.assertEqual(p.returncode, 0, p.stderr.decode(errors="replace"))
+            self.assertIn(b"compile=cancelled", p.stdout)
+            env = self.compiler_env(record)
+            env["CC"] = "cc; touch marker"
+            p = self.run_app("turbo_c", "--demo", path, env=env)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertFalse((Path(d) / "marker").exists())
+
+    def test_public_facade_only(self):
+        for name in ("borland_editor.c", "turbo_c.c", "borland_sample.h"):
+            source = (Path(ARGS.root) / "examples" / name).read_text()
+            for forbidden in ("TimuiBorlandTextEdit", "timui_borland_workbench_pack(",
+                              "timui_borland_editor_reduce(", "system(", "popen(",
+                              "../src/", "->transport", "->frame", "->cells"):
+                self.assertNotIn(forbidden, source)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--build", required=True)
+    parser.add_argument("--root", default=".")
+    ARGS, remaining = parser.parse_known_args()
+    unittest.main(argv=[__file__, *remaining])

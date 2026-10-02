@@ -193,6 +193,22 @@ class Samples(unittest.TestCase):
             self.assertEqual(first.read_bytes(), b"alpha\r\n")
             self.assertEqual(second.read_bytes(), b"second\r\n")
 
+    def test_terminal_paste_accepts_once_and_malformed_paste_keeps_tail(self):
+        with tempfile.TemporaryDirectory(prefix="timui-borland-paste-") as d:
+            path = Path(d) / "source.txt"
+            path.write_bytes(b"alpha\r\n")
+            with self.interactive("borland_editor", path) as (p, fd, wire, wait):
+                self.assertTrue(wait(lambda: b"alpha" in wire))
+                os.write(fd, b"\x1b[200~B\x1b[201~\x1bOQ")
+                self.assertTrue(wait(lambda: path.read_bytes() == b"Balpha\r\n"))
+                # The malformed terminal must not poison or replay its tail.
+                os.write(fd, b"\x1b[H\x1b[200~\xff\x1b[201~X\x1bOQ")
+                self.assertTrue(wait(lambda: path.read_bytes() == b"XBalpha\r\n"))
+                self.assertIsNone(p.poll())
+                os.write(fd, b"\x1bx")
+                self.assertTrue(wait(lambda: p.poll() is not None))
+                self.assertEqual(p.returncode, 0)
+
     def test_compiler_result_stales_after_edit_and_save(self):
         with tempfile.TemporaryDirectory(prefix="timui-turbo-stale-") as d:
             path, record = Path(d) / "source.c", Path(d) / "argv.txt"

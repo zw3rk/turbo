@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
 import argparse
+import contextlib
 import os
 from pathlib import Path
 import pty
@@ -18,6 +19,41 @@ ARGS = None
 
 
 class Samples(unittest.TestCase):
+    @contextlib.contextmanager
+    def interactive(self, name, path, env=None):
+        master, slave = pty.openpty()
+        child = subprocess.Popen(
+            [str(Path(ARGS.build).resolve() / name), str(path)],
+            stdin=slave, stdout=slave, stderr=subprocess.PIPE,
+            env=env, start_new_session=True,
+        )
+        os.close(slave)
+        transcript = bytearray()
+
+        def wait_for(predicate, seconds=3):
+            until = time.monotonic() + seconds
+            while not predicate() and time.monotonic() < until:
+                if select.select([master], [], [], 0.02)[0]:
+                    try:
+                        transcript.extend(os.read(master, 65536))
+                    except OSError:
+                        pass
+            return predicate()
+
+        try:
+            yield child, master, transcript, wait_for
+        finally:
+            if child.poll() is None:
+                child.send_signal(signal.SIGTERM)
+                try:
+                    child.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait(timeout=1)
+            if child.stderr:
+                child.stderr.close()
+            os.close(master)
+
     def run_app(self, name, *args, env=None):
         return subprocess.run(
             [str(Path(ARGS.build).resolve() / name), *map(str, args)],
@@ -127,6 +163,47 @@ class Samples(unittest.TestCase):
         env["CFLAGS"] = "-DNAME='two words' -O0"
         return env
 
+    def test_dirty_quit_confirms_all_documents_and_rejects_changed_state(self):
+        with tempfile.TemporaryDirectory(prefix="timui-borland-quit-") as d:
+            first, second = Path(d) / "first.txt", Path(d) / "second.txt"
+            first.write_bytes(b"alpha\r\n")
+            second.write_bytes(b"second\r\n")
+            with self.interactive("borland_editor", first) as (p, fd, wire, wait):
+                self.assertTrue(wait(lambda: b"alpha" in wire))
+                os.write(fd, b"A\x1bOR" + os.fsencode(second) + b"\rE")
+                self.assertTrue(wait(lambda: b"Esecond" in wire))
+                os.write(fd, b"\x1bx")
+                self.assertTrue(wait(lambda: b"Unsaved changes" in wire))
+                self.assertIsNone(p.poll())
+                # A new edit invalidates the prior all-document confirmation.
+                wire.clear()
+                os.write(fd, b"B\x1bx")
+                self.assertTrue(wait(lambda: b"Unsaved changes" in wire))
+                self.assertIsNone(p.poll())
+                os.write(fd, b"\x1bx")
+                self.assertTrue(wait(lambda: p.poll() is not None))
+                self.assertEqual(p.returncode, 0)
+            self.assertEqual(first.read_bytes(), b"alpha\r\n")
+            self.assertEqual(second.read_bytes(), b"second\r\n")
+
+    def test_compiler_result_stales_after_edit_and_save(self):
+        with tempfile.TemporaryDirectory(prefix="timui-turbo-stale-") as d:
+            path, record = Path(d) / "source.c", Path(d) / "argv.txt"
+            path.write_bytes(b"alpha\r\n")
+            env = self.compiler_env(record, "--hang")
+            with self.interactive("turbo_c", path, env) as (p, fd, wire, wait):
+                self.assertTrue(wait(lambda: b"alpha" in wire))
+                os.write(fd, b"\x1b[20~")  # F9 saves then compiles.
+                self.assertTrue(wait(lambda: record.exists() and b"compiler" in wire))
+                self.assertNotIn(b"stale", wire)
+                wire.clear()
+                os.write(fd, b"B\x1bOQ")
+                self.assertTrue(wait(lambda: path.read_bytes() == b"Balpha\r\n"))
+                self.assertTrue(wait(lambda: b"stale" in wire))
+                os.write(fd, b"\x1b[19~\x1bx")  # F8 then Alt-X.
+                self.assertTrue(wait(lambda: p.poll() is not None))
+                self.assertEqual(p.returncode, 0)
+
     def test_turbo_compile_argv_and_safe_output(self):
         with tempfile.TemporaryDirectory(prefix="timui-turbo-sample-") as d:
             path = Path(d) / "source file;$(touch marker).c"
@@ -173,7 +250,8 @@ class Samples(unittest.TestCase):
             self.assertFalse((Path(d) / "marker").exists())
 
     def test_public_facade_only(self):
-        for name in ("borland_editor.c", "turbo_c.c", "borland_sample.h"):
+        for name in ("borland_editor.c", "turbo_c.c", "borland_sample.h",
+                     "borland_sample_effects.h", "borland_sample_demo.h"):
             source = (Path(ARGS.root) / "examples" / name).read_text()
             for forbidden in ("TimuiBorlandTextEdit", "timui_borland_workbench_pack(",
                               "timui_borland_editor_reduce(", "system(", "popen(",

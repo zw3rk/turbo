@@ -67,7 +67,9 @@ def main():
                 lines = rendered.stdout.decode("utf-8").splitlines()
                 assert len(lines) == rows, (name, len(lines), rows)
                 assert raw.stat().st_size and raw.stat().st_size < 4 * 1024 * 1024, name
-                assert b"\x1b[?25h" in raw.read_bytes(), (name, "missing final cursor restoration")
+                wire = raw.read_bytes()
+                assert b"\x1b[?25h" in wire, (name, "missing final cursor restoration")
+                assert b"\x1b[?1049l" in wire and b"\x1b[?2004l" in wire, (name, "missing final terminal mode restoration")
                 assert path.read_bytes() == source, (name, "capture changed source bytes")
                 if rows >= 25:
                     grid = rendered.stdout

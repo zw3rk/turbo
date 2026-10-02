@@ -1,0 +1,36 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
+#define TIMUI_IMPLEMENTATION
+#include "timui.h"
+#include "../../examples/borland_sample_policy.h"
+#include <stdio.h>
+#include <string.h>
+#define CHECK(x) do { if (!(x)) { fprintf(stderr, "sample policy:%d: %s\n", __LINE__, #x); return 1; } } while (0)
+int main(void) {
+  const char *args[] = {"sample", "--demo", "file with spaces;$.c", "--ascii", "--frames", "42", "--compile-timeout-ms", "90", "--cancel-compile"};
+  const char *bad[][4] = {{"sample", "--frames", "0", NULL}, {"sample", "--frames", "-1", NULL}, {"sample", "--frames", "100001", NULL}, {"sample", "--frames", "184467440737095516160", NULL}, {"sample", "--demo", NULL, NULL}, {"sample", "one", "two", NULL}, {"sample", "--unknown", NULL, NULL}};
+  BorlandSampleArgs parsed, saved;
+  char output[128], small[5] = "!!!!";
+  const char tool[] = "compiler\033]52;c;bad\a\n\t\r\177\302\200\377 caf\303\251";
+  size_t i;
+  CHECK(borland_sample_parse_args(9, args, "untitled.c", &parsed) == TURBO_C_OK);
+  CHECK(parsed.demo && parsed.ascii && parsed.cancel_compile && parsed.frames == 42 && parsed.compile_timeout_ms == 90);
+  CHECK(!strcmp(parsed.path, "file with spaces;$.c"));
+  saved = parsed;
+  for (i = 0; i < sizeof bad / sizeof bad[0]; ++i) {
+    int n = bad[i][2] ? 3 : 2;
+    CHECK(borland_sample_parse_args(n, bad[i], "untitled.c", &parsed) == TURBO_C_INVALID_ARGUMENT);
+    CHECK(!memcmp(&parsed, &saved, sizeof parsed));
+  }
+  CHECK(borland_sample_parse_args(1, args, "untitled.c", &parsed) == TURBO_C_OK);
+  CHECK(!parsed.demo && !parsed.frames && !strcmp(parsed.path, "untitled.c"));
+  CHECK(borland_sample_printable(tool, sizeof tool - 1u, output, sizeof output) > 0);
+  CHECK(!strcmp(output, "compiler^[]52;c;bad^G\n ^M^??? caf\303\251"));
+  CHECK(!strchr(output, '\033') && !strchr(output, '\a'));
+  CHECK(borland_sample_printable("\303\251\303\251", 4, small, 4) == 2);
+  CHECK(!memcmp(small, "\303\251\0!", 4));
+  CHECK(borland_sample_printable(NULL, 1, small, sizeof small) == 0 && small[3] == '!');
+  CHECK(borland_sample_printable(NULL, 0, output, sizeof output) == 0 && !output[0]);
+  puts("sample policy: argv/printable controls/UTF8 budget PASS");
+  return 0;
+}

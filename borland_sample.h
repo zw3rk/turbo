@@ -480,16 +480,52 @@ static int sample_job_poll_(SampleApp *app) {
   }
   return 1;
 }
+static int sample_command_help_(SampleApp *app, TimuiFrame *frame,
+                                 TimuiRect rect, TimuiStyle style) {
+  static const uint64_t editor[] = {
+      TIMUI_BORLAND_COMMAND_SAVE, SAMPLE_OPEN, TIMUI_BORLAND_COMMAND_FILES,
+      SAMPLE_REOPEN, TIMUI_BORLAND_COMMAND_CLOSE, TIMUI_BORLAND_COMMAND_MENU,
+      SAMPLE_QUIT};
+  static const uint64_t turbo[] = {
+      TIMUI_BORLAND_COMMAND_SAVE, SAMPLE_OPEN, TIMUI_BORLAND_COMMAND_FILES,
+      SAMPLE_REOPEN, TIMUI_BORLAND_COMMAND_CLOSE, SAMPLE_COMPILE, SAMPLE_CANCEL,
+      SAMPLE_QUIT};
+  static const uint64_t readonly[] = {
+      SAMPLE_OPEN, SAMPLE_REOPEN, TIMUI_BORLAND_COMMAND_CLOSE,
+      TIMUI_BORLAND_COMMAND_MENU, SAMPLE_QUIT};
+  const uint64_t *ids = app->args.read_only ? readonly : app->turbo ? turbo : editor;
+  size_t count = app->args.read_only
+                     ? sizeof readonly / sizeof readonly[0]
+                     : app->turbo ? sizeof turbo / sizeof turbo[0]
+                                  : sizeof editor / sizeof editor[0];
+  TimuiTextSpan spans[32];
+  TimuiTextBlockOptions options = {TIMUI_TEXT_WRAP_NONE, TIMUI_TEXT_ALIGN_START, 1};
+  int at = 0;
+  size_t i;
+  if (app->args.read_only)
+    spans[at++] = (TimuiTextSpan){{"Read-only: ", 11}, style, NULL,
+                                  TIMUI_TEXT_SPAN_STYLE};
+  for (i = 0; i < count; ++i) {
+    TimuiBorlandCommand command;
+    if (timui_borland_workbench_editor_command(app->workbench, ids[i], &command) !=
+        TIMUI_BORLAND_OK)
+      return 0;
+    if (command.shortcut.len) {
+      spans[at++] = (TimuiTextSpan){{command.shortcut.ptr, command.shortcut.len},
+                                    style, NULL, TIMUI_TEXT_SPAN_STYLE};
+      spans[at++] = (TimuiTextSpan){{" ", 1}, style, NULL, TIMUI_TEXT_SPAN_STYLE};
+    }
+    spans[at++] = (TimuiTextSpan){{command.label.ptr, command.label.len}, style,
+                                  NULL, TIMUI_TEXT_SPAN_STYLE};
+    spans[at++] = (TimuiTextSpan){{" ", 1}, style, NULL, TIMUI_TEXT_SPAN_STYLE};
+  }
+  (void)timui_text_block(frame, rect, spans, at, options);
+  return 1;
+}
 static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root,
                          TimuiRect tool) {
   TimuiCellBuffer *buffer = timui_frame_buffer(frame);
   TimuiResolvedStyle status_style, text_style;
-  const char *help = app->turbo ? "F2 Save F3 Open Ctrl-O Files F4 Reopen F7 "
-                                  "Close F9 Compile F8 Cancel Alt-X Quit"
-                                : "F2 Save F3 Open Ctrl-O Files F4 Reopen F7 "
-                                  "Close F10 Menu Alt-X Quit";
-  if (app->args.read_only)
-    help = "Read-only: F3 Open F4 Reopen F7 Close F10 Menu Alt-X Quit";
   if (timui_borland_part_style(&app->context, &app->style,
                                TIMUI_BORLAND_PART_STATUS, 0, NULL, NULL, NULL,
                                &status_style) != TIMUI_BORLAND_OK ||
@@ -502,12 +538,18 @@ static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root,
      * Tiny terminals collapse to one application row. */
     TimuiRect status =
         TIMUI_RECT(root.x, root.y + root.h - (root.h >= 4 ? 2 : 1), root.w, 1);
-    const char *message = app->status[0] ? app->status : help;
+    int help_ok = 1;
     timui_draw_fill(buffer, status, status_style.style);
     timui_push_clip(frame, status);
-    timui_draw_text(buffer, status.x, status.y,
-                    (TimuiStr){message, strlen(message)}, status_style.style);
+    if (app->status[0])
+      timui_draw_text(buffer, status.x, status.y,
+                      (TimuiStr){app->status, strlen(app->status)},
+                      status_style.style);
+    else
+      help_ok = sample_command_help_(app, frame, status, status_style.style);
     timui_pop_clip(frame);
+    if (!help_ok)
+      return 0;
   }
   if (tool.h > 0) {
     char title[128], exit_status[32] = "";

@@ -23,11 +23,12 @@ static void *sample_test_alloc_(void *context, size_t size) {
 static void *sample_test_realloc_(void *context, void *ptr, size_t old_size, size_t size) {
   SampleTestAllocator *state = (SampleTestAllocator *)context;
   void *out;
+  int was_null = ptr == NULL;
   (void)old_size;
   if (state->deny)
     return NULL;
   out = realloc(ptr, size);
-  if (out && !ptr)
+  if (out && was_null)
     ++state->live;
   return out;
 }

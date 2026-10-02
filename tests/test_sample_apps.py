@@ -209,6 +209,18 @@ class Samples(unittest.TestCase):
                 self.assertTrue(wait(lambda: p.poll() is not None))
                 self.assertEqual(p.returncode, 0)
 
+    def test_byte_limit_refusal_keeps_document_and_allows_quit_tail(self):
+        with tempfile.TemporaryDirectory(prefix="timui-borland-cap-") as d:
+            path = Path(d) / "full.txt"
+            original = b"A" * (1024 * 1024)
+            path.write_bytes(original)
+            with self.interactive("borland_editor", path) as (p, fd, wire, wait):
+                self.assertTrue(wait(lambda: b"AAAA" in wire))
+                os.write(fd, b"Z\x1bx")
+                self.assertTrue(wait(lambda: p.poll() is not None))
+                self.assertEqual(p.returncode, 0)
+            self.assertEqual(path.read_bytes(), original)
+
     def test_compiler_result_stales_after_edit_and_save(self):
         with tempfile.TemporaryDirectory(prefix="timui-turbo-stale-") as d:
             path, record = Path(d) / "source.c", Path(d) / "argv.txt"

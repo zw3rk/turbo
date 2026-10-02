@@ -5,8 +5,12 @@
 import argparse
 import os
 from pathlib import Path
+import pty
+import select
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 
@@ -63,6 +67,58 @@ class Samples(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stderr.decode(errors="replace"))
             p = self.run_app(name, "--frames", "0")
             self.assertNotEqual(p.returncode, 0)
+
+    def test_interactive_open_barrier_tail_and_save(self):
+        with tempfile.TemporaryDirectory(prefix="timui-borland-open-") as d:
+            first, second = Path(d) / "first.txt", Path(d) / "second file;$.txt"
+            first.write_bytes(b"alpha\r\n")
+            second.write_bytes(b"second\r\n")
+            master, slave = pty.openpty()
+            p = subprocess.Popen(
+                [str(Path(ARGS.build).resolve() / "borland_editor"),
+                 "--frames", "500", str(first)],
+                stdin=slave, stdout=slave, stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+            os.close(slave)
+            transcript = bytearray()
+
+            def pump():
+                if select.select([master], [], [], 0.02)[0]:
+                    try:
+                        transcript.extend(os.read(master, 65536))
+                    except OSError:
+                        pass
+
+            try:
+                until = time.monotonic() + 3
+                while b"alpha" not in transcript and time.monotonic() < until:
+                    pump()
+                self.assertIn(b"alpha", transcript)
+                # One write crosses BOTH application barriers. Each retained
+                # tail must route into the newly accepted modal/document.
+                os.write(master, b"\x1bOR" + os.fsencode(second) + b"\rE\x1bOQ")
+                until = time.monotonic() + 3
+                while second.read_bytes() != b"Esecond\r\n" and time.monotonic() < until:
+                    pump()
+                self.assertEqual(second.read_bytes(), b"Esecond\r\n")
+                self.assertEqual(first.read_bytes(), b"alpha\r\n")
+                os.write(master, b"\x1bx")  # Borland Alt-X application Quit.
+                until = time.monotonic() + 3
+                while p.poll() is None and time.monotonic() < until:
+                    pump()
+                self.assertEqual(p.poll(), 0)
+            finally:
+                if p.poll() is None:
+                    p.send_signal(signal.SIGTERM)
+                    try:
+                        p.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        p.kill()
+                        p.wait(timeout=1)
+                if p.stderr:
+                    p.stderr.close()
+                os.close(master)
 
     def compiler_env(self, record, *mode):
         env = os.environ.copy()

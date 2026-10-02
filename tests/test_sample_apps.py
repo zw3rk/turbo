@@ -422,6 +422,7 @@ class Samples(unittest.TestCase):
             for name in ("borland_editor", "turbo_c"):
                 with self.interactive(name, first, self.compiler_env(record), args=("--read-only",)) as (p, fd, wire, wait):
                     self.assertTrue(wait(lambda: b"alpha" in wire))
+                    self.assertTrue(wait(lambda: b"Read-only" in wire))
                     os.write(fd, b"E\x1bOQ\x1b[20~\x1bOR" + os.fsencode(second) + b"\rZ\x1bOQ")
                     self.assertTrue(wait(lambda: b"second" in wire))
                     self.assertEqual(first.read_bytes(), b"alpha\r\n")

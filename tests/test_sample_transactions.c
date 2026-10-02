@@ -57,7 +57,7 @@ static void sample_transaction_case_(bool refusal) {
   TimuiTheme theme = timui_borland_theme();
   TimuiBorlandAppearance appearance = timui_borland_appearance(true);
   TimuiFrame *frame = NULL;
-  const char paste[] = "\033[200~B\033[201~";
+  const char paste[] = "\033[200~B", terminal[] = "\033[201~";
   assert(app && file >= 0 && sink >= 0);
   assert(write(file, "alpha", 5) == 5 && close(file) == 0);
   app->args.path = path;
@@ -79,6 +79,12 @@ static void sample_transaction_case_(bool refusal) {
   assert(sample_frame_(app, frame));
   assert(timui_output_progress(app->ui, timui_now_ms() + 1000, NULL) == TIMUI_OK);
   assert(write(app->input_pipe[1], paste, sizeof paste - 1u) == (ssize_t)(sizeof paste - 1u));
+  assert(timui_begin_nonblocking_result(app->ui, &frame) == TIMUI_OK);
+  assert(sample_frame_(app, frame));
+  assert(timui_output_progress(app->ui, timui_now_ms() + 1000, NULL) == TIMUI_OK);
+  assert(timui_borland_text_snapshot(app->files[0].text, &source) == TIMUI_BORLAND_OK);
+  assert(source.length == 5 && !memcmp(source.bytes.ptr, "alpha", 5));
+  assert(write(app->input_pipe[1], terminal, sizeof terminal - 1u) == (ssize_t)(sizeof terminal - 1u));
   assert(timui_begin_nonblocking_result(app->ui, &frame) == TIMUI_OK);
   input.now_ms = timui_now_ms();
   assert(timui_borland_workbench_reduce(app->workbench, frame, &input, &proposal) == TIMUI_BORLAND_OK);

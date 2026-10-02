@@ -110,6 +110,11 @@ class Samples(unittest.TestCase):
                 p = self.run_app(name, "--frames", "2", path)
                 self.assertEqual(p.returncode, 0)
                 self.assertEqual(path.read_bytes(), b"/* untouched */\r\n")
+                p = self.run_app(name, "--demo", path, "--frames", "2")
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn(b"Demo incomplete", p.stderr)
+                self.assertNotIn(b"close=2", p.stdout)
+                self.assertEqual(path.read_bytes(), b"/* untouched */\r\n")
 
     def test_interactive_open_barrier_tail_and_save(self):
         with tempfile.TemporaryDirectory(prefix="timui-borland-open-") as d:

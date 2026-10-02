@@ -447,7 +447,10 @@ static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root,
                                &text_style) != TIMUI_BORLAND_OK)
     return 0;
   if (root.h > 0) {
-    TimuiRect status = TIMUI_RECT(root.x, root.y + root.h - 1, root.w, 1);
+    /* Keep the facade's last-row position/dirty/refusal status visible.
+     * Tiny terminals collapse to one application row. */
+    TimuiRect status =
+        TIMUI_RECT(root.x, root.y + root.h - (root.h >= 4 ? 2 : 1), root.w, 1);
     const char *message = app->status[0] ? app->status : help;
     timui_draw_fill(buffer, status, status_style.style);
     timui_push_clip(frame, status);
@@ -551,13 +554,16 @@ static int sample_frame_(SampleApp *app, TimuiFrame *frame) {
   app->proposal = NULL;
   app->retry = false;
   app->desktop = root;
-  if (app->desktop.h > 0)
+  if (app->desktop.h >= 4) {
+    ++app->desktop.y; /* Stock menu above windows; two status rows below. */
+    app->desktop.h -= 3;
+  } else if (app->desktop.h > 0)
     --app->desktop.h;
   if (app->tool_visible && root.h >= 10) {
     int height = root.h / 3;
     if (height > 8)
       height = 8;
-    tool = TIMUI_RECT(root.x, root.y + root.h - 1 - height, root.w, height);
+    tool = TIMUI_RECT(root.x, root.y + root.h - 2 - height, root.w, height);
     app->desktop.h -= height;
   }
   if (!app->workbench && !sample_create_(app, app->desktop))

@@ -1,0 +1,856 @@
+/* Shared public-only sample wiring. File and compiler policy is application
+ * code, not part of timui_borland.h. --demo is an explicit editing/saving mode.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
+#ifndef TIMUI_BORLAND_SAMPLE_H
+#define TIMUI_BORLAND_SAMPLE_H
+#include "borland_sample_file.h"
+#include "borland_sample_policy.h"
+#include <poll.h>
+
+#define SAMPLE_FILES 8u
+#define SAMPLE_VIEWS 16u
+enum {
+  SAMPLE_OPEN = 1000,
+  SAMPLE_REOPEN,
+  SAMPLE_QUIT,
+  SAMPLE_COMPILE,
+  SAMPLE_CANCEL,
+  SAMPLE_OPEN_ACCEPT,
+  SAMPLE_MODAL_CANCEL
+};
+typedef struct {
+  uint64_t id, generation, save_serial;
+  TimuiBorlandTextBuffer *text;
+  char path[TURBO_C_PATH_BYTES + 1u], title[256];
+} SampleFile;
+typedef struct {
+  TimuiBorlandWorkbenchEditorModel value;
+  TimuiBorlandWindowState windows[SAMPLE_VIEWS + 1u];
+  TimuiBorlandWorkbenchEditorView views[SAMPLE_VIEWS + 1u];
+  TimuiBorlandWorkbenchDocument documents[SAMPLE_FILES + 1u];
+  TimuiBorlandScope scopes[2];
+} SampleModel;
+typedef struct {
+  uint64_t id, generation, revision, state_id, save_serial, request;
+  bool valid;
+} SampleCompileTag;
+typedef struct {
+  uint64_t id, generation, state_id, save_serial;
+  bool dirty;
+} SampleConfirmation;
+typedef struct {
+  int open, edit, undo, redo, save, reopen, close, shared, tiny;
+  unsigned stage;
+  bool sent;
+  uint64_t started;
+  TimuiBorlandOwnedTextSnapshot *baseline;
+} SampleDemo;
+typedef struct {
+  TimuiBorlandContext context;
+  TimuiBorlandStyleContext style;
+  TimuiBorlandWorkbench *workbench;
+  TimuiBorlandWorkbenchProposal *proposal;
+  TimuiBorlandPasteReceipt paste_receipt;
+  TimuiBorlandScratch scratch;
+  SampleFile files[SAMPLE_FILES];
+  size_t file_count;
+  uint64_t next_id, dialog_generation, restore_window;
+  TimuiBorlandTextBuffer *path_document;
+  uint64_t path_id;
+  bool modal, turbo, done, failed;
+  bool retry;
+  BorlandSampleArgs args;
+  Timui *ui;
+  int input_pipe[2];
+  size_t rendered;
+  TimuiRect desktop;
+  TurboCJob job;
+  SampleCompileTag compile_tag;
+  char tool_text[2u * TURBO_C_OUTPUT_BYTES + 1u];
+  size_t tool_len;
+  bool tool_visible, tool_truncated;
+  int compile_exit;
+  TurboCJobOutcome compile_outcome;
+  bool compile_finished;
+  uint64_t confirm_document, confirm_generation, confirm_state, confirm_save;
+  int confirm_kind;
+  SampleConfirmation quit_confirmation[SAMPLE_FILES];
+  size_t quit_count;
+  char status[256], error[256];
+  SampleDemo demo;
+} SampleApp;
+
+/* This process-wide flag is the only mutable static state: POSIX signal
+ * delivery cannot carry the confined main-owned application pointer. All
+ * restoration, child cancellation and reaping stay in normal control flow. */
+static volatile sig_atomic_t sample_stop;
+static void sample_signal_(int signo) {
+  (void)signo;
+  sample_stop = 1;
+}
+static int sample_signals_(struct sigaction previous[5], size_t *installed) {
+  const int signals[5] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGPIPE};
+  struct sigaction action;
+  size_t i;
+  memset(&action, 0, sizeof action);
+  sigemptyset(&action.sa_mask);
+  *installed = 0;
+  for (i = 0; i < 5; ++i) {
+    if (sigaction(signals[i], NULL, &previous[i]) < 0)
+      return 0;
+    action.sa_handler =
+        signals[i] == SIGPIPE || previous[i].sa_handler == SIG_IGN
+            ? SIG_IGN
+            : sample_signal_;
+    if (sigaction(signals[i], &action, NULL) < 0)
+      return 0;
+    ++*installed;
+  }
+  return 1;
+}
+static void sample_signals_restore_(const struct sigaction previous[5],
+                                    size_t installed) {
+  const int signals[5] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGPIPE};
+  while (installed) {
+    --installed;
+    (void)sigaction(signals[installed], &previous[installed], NULL);
+  }
+}
+static uint64_t sample_id_(SampleApp *app) {
+  if (app->next_id == UINT64_MAX)
+    return 0;
+  return ++app->next_id;
+}
+static SampleFile *sample_file_(SampleApp *app, uint64_t id,
+                                uint64_t generation) {
+  size_t i;
+  for (i = 0; i < app->file_count; ++i)
+    if (app->files[i].id == id && app->files[i].generation == generation)
+      return &app->files[i];
+  return NULL;
+}
+static void sample_message_(SampleApp *app, const char *message, bool failed) {
+  size_t n = strlen(message);
+  if (n >= sizeof app->status)
+    n = sizeof app->status - 1u;
+  memcpy(app->status, message, n);
+  app->status[n] = 0;
+  if (failed) {
+    memcpy(app->error, app->status, n + 1u);
+    if (app->args.demo)
+      app->failed = app->done = true;
+  }
+  if (app->ui)
+    timui_request_redraw(app->ui);
+}
+static int sample_model_(SampleApp *app, SampleModel *out) {
+  TimuiBorlandWorkbenchEditorModel value;
+  timui_borland_scratch_reset(&app->scratch);
+  if (timui_borland_workbench_editor_snapshot(app->workbench, &app->scratch,
+                                              &value) != TIMUI_BORLAND_OK ||
+      value.view_count > SAMPLE_VIEWS + 1u ||
+      value.workspace.window_count > SAMPLE_VIEWS + 1u ||
+      value.document_count > SAMPLE_FILES + 1u || value.scope_count > 2u)
+    return 0;
+  memset(out, 0, sizeof *out);
+  out->value = value;
+  if (value.view_count)
+    memcpy(out->views, value.views, value.view_count * sizeof *out->views);
+  if (value.workspace.window_count)
+    memcpy(out->windows, value.workspace.windows,
+           value.workspace.window_count * sizeof *out->windows);
+  if (value.document_count)
+    memcpy(out->documents, value.documents,
+           value.document_count * sizeof *out->documents);
+  if (value.scope_count)
+    memcpy(out->scopes, value.scopes, value.scope_count * sizeof *out->scopes);
+  out->value.views = out->views;
+  out->value.documents = out->documents;
+  out->value.scopes = out->scopes;
+  out->value.workspace.windows = out->windows;
+  return 1;
+}
+static void sample_active_(SampleModel *model, uint64_t window) {
+  size_t i;
+  model->value.workspace.active_window = 0;
+  model->value.workspace.focus = model->value.workspace.focus_generation = 0;
+  for (i = 0; i < model->value.workspace.window_count; ++i)
+    if (model->windows[i].id == window) {
+      model->value.workspace.active_window = window;
+      model->value.workspace.focus = model->windows[i].focus;
+      model->value.workspace.focus_generation =
+          model->windows[i].focus_generation;
+      break;
+    }
+}
+static TimuiBorlandResult sample_ack_(SampleApp *app, SampleModel *model,
+                                      const TimuiBorlandWorkbenchAction *action,
+                                      bool accepted) {
+  uint64_t epoch = model->value.workspace.epoch;
+  if (epoch == UINT64_MAX)
+    return TIMUI_BORLAND_LIMIT;
+  model->value.workspace.epoch = epoch + 1u;
+  return timui_borland_workbench_editor_barrier_ack(
+      app->workbench, model->value.workspace.barrier.id,
+      action->request.event_id, accepted, epoch + 1u, &model->value);
+}
+static TimuiBorlandTextOptions sample_text_options_(uint64_t id,
+                                                    uint64_t generation) {
+  TimuiBorlandTextOptions options =
+      TIMUI_BORLAND_TEXT_OPTIONS_INIT(id, generation);
+  options.max_bytes = BORLAND_SAMPLE_FILE_BYTES;
+  options.max_lines = 100001;
+  options.max_history_bytes = 32u * 1024u * 1024u;
+  options.max_history_units = 512;
+  return options;
+}
+static int sample_load_(SampleApp *app, const char *path, uint64_t id,
+                        uint64_t generation, TimuiBorlandTextBuffer **out) {
+  BorlandSampleBytes bytes = BORLAND_SAMPLE_BYTES_INIT;
+  TimuiBorlandTextOptions options = sample_text_options_(id, generation);
+  TimuiBorlandResult result;
+  TurboCResult loaded = borland_sample_read_file(path, 1, &bytes);
+  if (loaded != TURBO_C_OK) {
+    sample_message_(
+        app, "Open failed: unsupported file, byte limit or I/O error", true);
+    return 0;
+  }
+  result = timui_borland_text_create(
+      &app->context, &options, (TimuiBorlandSpan){bytes.ptr, bytes.len}, out);
+  borland_sample_bytes_free(&bytes);
+  if (result != TIMUI_BORLAND_OK) {
+    sample_message_(app, "Open failed: invalid source text or allocation limit",
+                    true);
+    return 0;
+  }
+  return 1;
+}
+static void sample_title_(const char *path, char *title, size_t capacity) {
+  const char *last = strrchr(path, '/');
+  size_t i, n;
+  last = last ? last + 1 : path;
+  n = borland_sample_printable(last, strlen(last), title, capacity);
+  for (i = 0; i < n; ++i)
+    if (title[i] == '\n')
+      title[i] = ' ';
+}
+static int sample_add_view_(SampleApp *app, SampleModel *model,
+                            TimuiBorlandTextBuffer *text,
+                            TimuiBorlandSpan title, uint64_t scope,
+                            TimuiRect rect) {
+  size_t count = model->value.view_count;
+  uint64_t view_id = sample_id_(app), window_id = sample_id_(app);
+  TimuiBorlandTextSnapshot source;
+  TimuiBorlandWorkbenchEditorView view;
+  TimuiBorlandWindowState window;
+  if (count >= SAMPLE_VIEWS + 1u ||
+      model->value.workspace.window_count >= SAMPLE_VIEWS + 1u || !view_id ||
+      !window_id ||
+      timui_borland_text_snapshot(text, &source) != TIMUI_BORLAND_OK)
+    return 0;
+  memset(&view, 0, sizeof view);
+  if (timui_borland_editor_state_init(&app->context, &source, view_id, 1,
+                                      &view.state) != TIMUI_BORLAND_OK)
+    return 0;
+  view.options = TIMUI_BORLAND_EDITOR_OPTIONS_INIT;
+  view.title = title;
+  view.frame_flags = TIMUI_BORLAND_FRAME_CLOSE | TIMUI_BORLAND_FRAME_ZOOM |
+                     TIMUI_BORLAND_FRAME_RESIZE | TIMUI_BORLAND_FRAME_HSCROLL |
+                     TIMUI_BORLAND_FRAME_VSCROLL;
+  view.epoch = 1;
+  memset(&window, 0, sizeof window);
+  window.id = window_id;
+  window.generation = 1;
+  window.view_id = view_id;
+  window.view_generation = 1;
+  window.scope_id = scope;
+  window.rect = window.restore_rect = rect;
+  window.focus = view_id;
+  window.focus_generation = 1;
+  model->views[count] = view;
+  model->value.view_count++;
+  model->windows[model->value.workspace.window_count++] = window;
+  sample_active_(model, window_id);
+  return 1;
+}
+static bool
+sample_enabled_(void *userdata,
+                const TimuiBorlandWorkbenchEnabledContext *context) {
+  const SampleApp *app = (const SampleApp *)userdata;
+  uint64_t command = context->command_id;
+  if (command == SAMPLE_OPEN_ACCEPT || command == SAMPLE_MODAL_CANCEL)
+    return app->modal;
+  if (app->modal && (command == SAMPLE_OPEN || command == SAMPLE_REOPEN ||
+                     command == SAMPLE_QUIT || command == SAMPLE_COMPILE ||
+                     command == TIMUI_BORLAND_COMMAND_SAVE))
+    return false;
+  if (command == SAMPLE_CANCEL)
+    return app->job.state == TURBO_C_JOB_RUNNING ||
+           app->job.state == TURBO_C_JOB_STOPPING;
+  if (command == SAMPLE_COMPILE)
+    return app->turbo && app->job.state == TURBO_C_JOB_IDLE &&
+           context->writable;
+  return true;
+}
+#define SAMPLE_SPAN(s) ((TimuiBorlandSpan){(s), sizeof(s) - 1u})
+static int sample_create_(SampleApp *app, TimuiRect bounds) {
+  SampleModel model;
+  TimuiBorlandWorkbenchOptions options =
+      TIMUI_BORLAND_WORKBENCH_OPTIONS_INIT(1, 1);
+  TimuiBorlandWorkbenchEditorConfig config;
+  const TimuiBorlandWorkbenchCommand commands[] = {
+      {{SAMPLE_OPEN, SAMPLE_SPAN("Open file"),
+        SAMPLE_SPAN("Open a path in a new window"), SAMPLE_SPAN("F3"), 'O'},
+       TIMUI_BORLAND_SEMANTIC_APPLICATION,
+       TIMUI_BORLAND_EDITOR_NONE,
+       true},
+      {{SAMPLE_REOPEN, SAMPLE_SPAN("Reopen file"),
+        SAMPLE_SPAN("Reload the current saved path"), SAMPLE_SPAN("F4"), 'R'},
+       TIMUI_BORLAND_SEMANTIC_APPLICATION,
+       TIMUI_BORLAND_EDITOR_NONE,
+       true},
+      {{SAMPLE_QUIT, SAMPLE_SPAN("Quit"), SAMPLE_SPAN("Close the application"),
+        SAMPLE_SPAN("Alt-X"), 'X'},
+       TIMUI_BORLAND_SEMANTIC_APPLICATION,
+       TIMUI_BORLAND_EDITOR_NONE,
+       true},
+      {{SAMPLE_COMPILE, SAMPLE_SPAN("Compile"),
+        SAMPLE_SPAN("Save exact request then run CC"), SAMPLE_SPAN("F9"), 'C'},
+       TIMUI_BORLAND_SEMANTIC_SAVE,
+       TIMUI_BORLAND_EDITOR_NONE,
+       false},
+      {{SAMPLE_CANCEL, SAMPLE_SPAN("Cancel compiler"),
+        SAMPLE_SPAN("Cancel and reap the compiler group"), SAMPLE_SPAN("F8"),
+        'K'},
+       TIMUI_BORLAND_SEMANTIC_APPLICATION,
+       TIMUI_BORLAND_EDITOR_NONE,
+       false},
+      {{SAMPLE_OPEN_ACCEPT, SAMPLE_SPAN("Accept path"),
+        SAMPLE_SPAN("Open the entered path"), SAMPLE_SPAN("Enter"), 'A'},
+       TIMUI_BORLAND_SEMANTIC_APPLICATION,
+       TIMUI_BORLAND_EDITOR_NONE,
+       true},
+      {{SAMPLE_MODAL_CANCEL, SAMPLE_SPAN("Cancel path"),
+        SAMPLE_SPAN("Dismiss the path dialog"), SAMPLE_SPAN("Esc"), 'D'},
+       TIMUI_BORLAND_SEMANTIC_APPLICATION,
+       TIMUI_BORLAND_EDITOR_NONE,
+       true}};
+  const TimuiBorlandBinding bindings[] = {
+      {SAMPLE_OPEN, 0, TIMUI_KEY_F3, 0, 0, false},
+      {SAMPLE_REOPEN, 0, TIMUI_KEY_F4, 0, 0, false},
+      {SAMPLE_QUIT, 0, TIMUI_KEY_UNKNOWN, 'x', TIMUI_MOD_ALT, false},
+      {SAMPLE_COMPILE, 0, TIMUI_KEY_F9, 0, 0, false},
+      {SAMPLE_CANCEL, 0, TIMUI_KEY_F8, 0, 0, false},
+      {SAMPLE_OPEN_ACCEPT, 2, TIMUI_KEY_ENTER, 0, 0, false},
+      {SAMPLE_MODAL_CANCEL, 2, TIMUI_KEY_ESCAPE, 0, 0, false},
+      {TIMUI_BORLAND_COMMAND_CLOSE, 0, TIMUI_KEY_F7, 0, 0, false},
+      {TIMUI_BORLAND_COMMAND_UNDO, 0, TIMUI_KEY_F11, 0, 0, false},
+      {TIMUI_BORLAND_COMMAND_REDO, 0, TIMUI_KEY_F12, 0, 0, false}};
+  SampleFile *file = &app->files[0];
+  TimuiRect second = bounds;
+  memset(&model, 0, sizeof model);
+  model.value.views = model.views;
+  model.value.documents = model.documents;
+  model.value.scopes = model.scopes;
+  model.value.workspace.windows = model.windows;
+  model.value.workspace.epoch = 1;
+  model.scopes[0] = (TimuiBorlandScope){1, 1, 0, 0, 0, false, false};
+  model.value.scope_count = 1;
+  file->id = sample_id_(app);
+  file->generation = 1;
+  memcpy(file->path, app->args.path, strlen(app->args.path) + 1u);
+  sample_title_(file->path, file->title, sizeof file->title);
+  if (!sample_load_(app, file->path, file->id, file->generation, &file->text))
+    return 0;
+  app->file_count = 1;
+  model.documents[0] = (TimuiBorlandWorkbenchDocument){file->id, 1, file->text};
+  model.value.document_count = 1;
+  if (bounds.w > 8 && bounds.h > 5) {
+    second.x += 3;
+    second.y += 2;
+    second.w -= 3;
+    second.h -= 2;
+  }
+  if (!sample_add_view_(app, &model, file->text,
+                        (TimuiBorlandSpan){file->title, strlen(file->title)}, 1,
+                        bounds) ||
+      !sample_add_view_(app, &model, file->text,
+                        (TimuiBorlandSpan){file->title, strlen(file->title)}, 1,
+                        second))
+    return 0;
+  model.scopes[0].initial_focus = model.value.workspace.focus;
+  options.bounds = bounds;
+  options.max_model_bytes = 4u * 1024u * 1024u;
+  options.max_proposal_bytes = 16u * 1024u * 1024u;
+  options.max_pending_bytes = 2u * 1024u * 1024u;
+  options.max_effect_bytes = 16u * 1024u * 1024u;
+  memset(&config, 0, sizeof config);
+  config.style = app->style;
+  config.keymap = TIMUI_BORLAND_KEYMAP_BORLAND;
+  config.commands = commands;
+  config.command_count = sizeof commands / sizeof commands[0];
+  config.bindings = bindings;
+  config.binding_count = sizeof bindings / sizeof bindings[0];
+  config.enabled = sample_enabled_;
+  config.enabled_context = app;
+  config.max_scratch_bytes = 16u * 1024u * 1024u;
+  config.drag_delay_ms = 80;
+  config.repeat_delay_ms = 40;
+  /* The facade owns a local clipboard. Terminal bracketed paste still works. */
+  config.external_clipboard = false;
+  return timui_borland_workbench_editor_create(
+             &app->context, &options, &model.value, &config, &app->workbench) ==
+         TIMUI_BORLAND_OK;
+}
+
+/* Effects and demo helpers use the public facade/model above; no editor input
+ * math or per-event edit batches are assembled by the application. */
+#include "borland_sample_effects.h"
+#include "borland_sample_demo.h"
+
+static int sample_job_poll_(SampleApp *app) {
+  size_t old = app->tool_len;
+  if (app->job.state == TURBO_C_JOB_IDLE)
+    return 1;
+  (void)turbo_c_job_poll(&app->job, timui_now_ms());
+  app->tool_len =
+      borland_sample_printable(app->job.output, app->job.output_len,
+                               app->tool_text, sizeof app->tool_text);
+  app->tool_truncated = app->job.truncated != 0;
+  if (old != app->tool_len)
+    timui_request_redraw(app->ui);
+  if (app->job.state == TURBO_C_JOB_DONE) {
+    app->compile_finished = true;
+    app->compile_outcome = app->job.outcome;
+    app->compile_exit =
+        app->job.term_signal ? 128 + app->job.term_signal : app->job.exit_code;
+    if (turbo_c_job_release(&app->job) != TURBO_C_OK)
+      return 0;
+    timui_request_redraw(app->ui);
+  }
+  return 1;
+}
+static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root,
+                         TimuiRect tool) {
+  TimuiCellBuffer *buffer = timui_frame_buffer(frame);
+  TimuiResolvedStyle status_style, text_style;
+  const char *help =
+      app->turbo
+          ? "F2 Save F3 Open F4 Reopen F7 Close F9 Compile F8 Cancel Alt-X Quit"
+          : "F2 Save F3 Open F4 Reopen F7 Close F10 Menu Alt-X Quit";
+  if (timui_borland_part_style(&app->context, &app->style,
+                               TIMUI_BORLAND_PART_STATUS, 0, NULL, NULL, NULL,
+                               &status_style) != TIMUI_BORLAND_OK ||
+      timui_borland_part_style(&app->context, &app->style,
+                               TIMUI_BORLAND_PART_TEXT, 0, NULL, NULL, NULL,
+                               &text_style) != TIMUI_BORLAND_OK)
+    return 0;
+  if (root.h > 0) {
+    TimuiRect status = TIMUI_RECT(root.x, root.y + root.h - 1, root.w, 1);
+    const char *message = app->status[0] ? app->status : help;
+    timui_draw_fill(buffer, status, status_style.style);
+    timui_push_clip(frame, status);
+    timui_draw_text(buffer, status.x, status.y,
+                    (TimuiStr){message, strlen(message)}, status_style.style);
+    timui_pop_clip(frame);
+  }
+  if (tool.h > 0) {
+    char title[128];
+    TimuiBorlandFrameSpec spec;
+    TimuiBorlandFrameLayout layout;
+    size_t offset = 0;
+    int row;
+    const char *state =
+        !app->compile_finished && app->job.state == TURBO_C_JOB_STOPPING
+            ? "stopping"
+        : !app->compile_finished                        ? "running"
+        : app->compile_outcome == TURBO_C_JOB_CANCELLED ? "cancelled"
+        : app->compile_outcome == TURBO_C_JOB_TIMED_OUT ? "timeout"
+        : app->compile_outcome == TURBO_C_JOB_IO_FAILED ? "I/O failure"
+                                                        : "finished";
+    (void)snprintf(title, sizeof title, "compiler: %s%s%s (exit %d)", state,
+                   sample_compile_stale_(app) ? " / stale" : "",
+                   app->tool_truncated ? " / truncated" : "",
+                   app->compile_exit);
+    memset(&spec, 0, sizeof spec);
+    spec.bounds = tool;
+    spec.title = (TimuiBorlandSpan){title, strlen(title)};
+    spec.flags = TIMUI_BORLAND_FRAME_ACTIVE;
+    if (timui_borland_frame_layout(&app->context, &app->style, &spec,
+                                   &layout) != TIMUI_BORLAND_OK ||
+        timui_borland_frame_draw(&app->context, &app->style, buffer, &spec,
+                                 &layout) != TIMUI_BORLAND_OK)
+      return 0;
+    timui_push_clip(frame, layout.content);
+    for (row = 0; row < layout.content.h && offset < app->tool_len; ++row) {
+      size_t end = offset;
+      while (end < app->tool_len && app->tool_text[end] != '\n')
+        ++end;
+      timui_draw_text(buffer, layout.content.x, layout.content.y + row,
+                      (TimuiStr){app->tool_text + offset, end - offset},
+                      text_style.style);
+      offset = end < app->tool_len ? end + 1u : end;
+    }
+    timui_pop_clip(frame);
+  }
+  return 1;
+}
+/* A published terminal is consumed even when its model update is refused.
+ * Hold its identified receipt until settlement succeeds; never replay it. */
+static int sample_settle_(SampleApp *app) {
+  TimuiBorlandResult result;
+  if (!app->paste_receipt.paste_id)
+    return 1;
+  result = timui_borland_workbench_editor_paste_settle(app->workbench,
+                                                       &app->paste_receipt);
+  if (result == TIMUI_BORLAND_OUT_OF_MEMORY) {
+    sample_message_(app, "Paste settlement allocation refused; retry pending",
+                    false);
+    return 0;
+  }
+  if (result != TIMUI_BORLAND_OK && result != TIMUI_BORLAND_STALE) {
+    sample_message_(app, "Paste settlement identity/limit refused", true);
+    app->failed = app->done = true;
+    return 0;
+  }
+  memset(&app->paste_receipt, 0, sizeof app->paste_receipt);
+  return 1;
+}
+static int sample_outcome_(SampleApp *app,
+                           const TimuiBorlandWorkbenchOutcome *outcome,
+                           TimuiBorlandWorkbenchOutbox *box) {
+  if (!outcome->accepted) {
+    char message[192];
+    (void)snprintf(message, sizeof message,
+                   "Operation refused: %s (input consumed once)",
+                   timui_borland_error_string(outcome->result));
+    sample_message_(app, message, true);
+    if (outcome->paste_terminal.paste_id && !outcome->paste_settled) {
+      if (app->paste_receipt.paste_id)
+        return 0;
+      app->paste_receipt = outcome->paste_terminal;
+      (void)sample_settle_(app);
+    }
+    return 1;
+  }
+  return outcome->result == TIMUI_BORLAND_OK && sample_effects_(app, box);
+}
+/* Controlled frame wiring. The facade owns ordered routing,
+ * editor hit math, mutations, shared-view rebase, paste and clipboard state. */
+static int sample_frame_(SampleApp *app, TimuiFrame *frame) {
+  TimuiRect root = timui_root(frame), tool = TIMUI_RECT(0, 0, 0, 0);
+  TimuiBorlandWorkbenchEditorInput input;
+  TimuiBorlandWorkbenchProposal *proposal = app->proposal, *slot[1] = {NULL};
+  TimuiBorlandWorkbenchQueue queue =
+      TIMUI_BORLAND_WORKBENCH_QUEUE_INIT(slot, 1);
+  TimuiBorlandWorkbenchOutbox *box = NULL;
+  TimuiBorlandResult result;
+  TimuiResult ended;
+  int ok = 1;
+  app->proposal = NULL;
+  app->retry = false;
+  app->desktop = root;
+  if (app->desktop.h > 0)
+    --app->desktop.h;
+  if (app->tool_visible && root.h >= 10) {
+    int height = root.h / 3;
+    if (height > 8)
+      height = 8;
+    tool = TIMUI_RECT(root.x, root.y + root.h - 1 - height, root.w, height);
+    app->desktop.h -= height;
+  }
+  if (!app->workbench && !sample_create_(app, app->desktop))
+    ok = 0;
+  if (ok && timui_borland_workbench_editor_resize(
+                app->workbench, app->desktop) != TIMUI_BORLAND_OK)
+    ok = 0;
+  memset(&input, 0, sizeof input);
+  input.now_ms = timui_now_ms();
+  if (ok) {
+    if (!sample_settle_(app))
+      app->retry = true;
+    else if (!proposal) {
+      result = timui_borland_workbench_reduce(app->workbench, frame, &input,
+                                              &proposal);
+      if (result != TIMUI_BORLAND_BUSY && result != TIMUI_BORLAND_OK) {
+        char message[160];
+        (void)snprintf(message, sizeof message,
+                       "Input reduction refused: %s; accepted model preserved",
+                       timui_borland_error_string(result));
+        sample_message_(app, message, true);
+        app->retry = true;
+      }
+    }
+    if (proposal && !app->retry) {
+      result = timui_borland_workbench_publish(frame, &proposal, &queue);
+      if (result != TIMUI_BORLAND_OK) {
+        sample_message_(app, "Publication refused; input remains unclaimed",
+                        true);
+        if (result == TIMUI_BORLAND_OUT_OF_MEMORY ||
+            result == TIMUI_BORLAND_BUSY) {
+          app->proposal = proposal;
+          proposal = NULL;
+          app->retry = true;
+        }
+      }
+    }
+    if (ok && (timui_borland_workbench_draw(app->workbench, frame, &input) !=
+                   TIMUI_BORLAND_OK ||
+               !sample_paint_(app, frame, root, tool)))
+      ok = 0;
+  }
+  ended = timui_end_result(frame);
+  if (ended != TIMUI_OK && ended != TIMUI_ERR_WOULD_BLOCK)
+    ok = 0;
+  timui_borland_workbench_proposal_release(&proposal);
+  if (timui_borland_workbench_queue_pop(&queue, &proposal) ==
+      TIMUI_BORLAND_OK) {
+    TimuiBorlandWorkbenchOutcome outcome =
+        timui_borland_workbench_update(app->workbench, &proposal, &box);
+    if (!sample_outcome_(app, &outcome, box))
+      ok = 0;
+    timui_borland_workbench_outbox_release(&box);
+    timui_request_redraw(app->ui);
+  }
+  timui_borland_workbench_proposal_release(&proposal);
+  ++app->rendered;
+  return ok;
+}
+static void sample_wait_(SampleApp *app) {
+  struct pollfd fds[2];
+  int count = 0, milliseconds = 16;
+  uint64_t now = timui_now_ms(), deadline;
+  TimuiInputStatus input;
+  TimuiBorlandWorkbenchWakeup wakeup;
+  if (app->retry || app->paste_receipt.paste_id) {
+    (void)poll(NULL, 0, 16);
+    return;
+  }
+  if (timui_input_status(app->ui, &input) == TIMUI_OK && input.queued)
+    milliseconds = 0;
+  if (app->workbench &&
+      timui_borland_workbench_wakeup(app->workbench, &wakeup) ==
+          TIMUI_BORLAND_OK &&
+      wakeup.pending) {
+    deadline = wakeup.deadline_ms;
+    if (deadline <= now)
+      milliseconds = 0;
+    else if (deadline - now < (uint64_t)milliseconds)
+      milliseconds = (int)(deadline - now);
+  }
+  if (app->job.state != TURBO_C_JOB_IDLE) {
+    deadline = turbo_c_job_deadline(&app->job);
+    if (deadline <= now)
+      milliseconds = 0;
+    else if (deadline - now < (uint64_t)milliseconds)
+      milliseconds = (int)(deadline - now);
+    if (app->job.pipe_fd >= 0)
+      fds[count++] = (struct pollfd){app->job.pipe_fd, POLLIN, 0};
+  }
+  fds[count++] = (struct pollfd){
+      app->input_pipe[0] >= 0 ? app->input_pipe[0] : STDIN_FILENO, POLLIN, 0};
+  (void)poll(fds, (nfds_t)count, milliseconds);
+}
+static void sample_cleanup_(SampleApp *app) {
+  size_t i;
+  uint64_t stopping = timui_now_ms();
+  bool warned = false;
+  /* Kernel-stalled children can outlive a deadline. Keep the PID/owner and
+   * future polling ticks until release succeeds; never abandon a live group. */
+  if (app->job.state != TURBO_C_JOB_IDLE) {
+    (void)turbo_c_job_cancel(&app->job, timui_now_ms());
+    sample_message_(app, "Cancelling compiler; waiting for process-group reap",
+                    false);
+    while (app->job.state != TURBO_C_JOB_IDLE) {
+      (void)sample_job_poll_(app);
+      if (app->job.state != TURBO_C_JOB_IDLE) {
+        struct pollfd fd = {app->job.pipe_fd, POLLIN, 0};
+        if (!warned && timui_now_ms() - stopping >= 3000 && app->ui) {
+          TimuiFrame *frame = NULL;
+          warned = true;
+          sample_message_(
+              app, "Shutdown blocked: compiler not yet reapable after SIGKILL",
+              false);
+          (void)timui_output_progress(app->ui, timui_now_ms(), NULL);
+          if (timui_begin_nonblocking_result(app->ui, &frame) == TIMUI_OK &&
+              frame) {
+            (void)sample_paint_(app, frame, timui_root(frame),
+                                TIMUI_RECT(0, 0, 0, 0));
+            (void)timui_end_result(frame);
+            (void)timui_output_progress(app->ui, timui_now_ms(), NULL);
+          }
+        }
+        (void)poll(&fd, 1, 16);
+      }
+    }
+  }
+  if (app->ui) {
+    TimuiOutputStatus status;
+    TimuiResult closed = timui_close_result(app->ui, timui_now_ms() + 1000);
+    if (closed != TIMUI_OK || timui_close_release(&app->ui) != TIMUI_OK) {
+      (void)timui_close_abandon(&app->ui, timui_now_ms(), &status);
+      app->failed = true;
+      (void)snprintf(app->error, sizeof app->error,
+                     "Output close did not settle");
+    }
+  }
+  timui_borland_workbench_proposal_release(&app->proposal);
+  timui_borland_workbench_destroy(&app->workbench);
+  (void)timui_borland_text_destroy(&app->path_document);
+  for (i = 0; i < app->file_count; ++i)
+    (void)timui_borland_text_destroy(&app->files[i].text);
+  timui_borland_text_snapshot_release(&app->demo.baseline);
+  timui_borland_scratch_free(&app->scratch);
+  if (app->input_pipe[0] >= 0)
+    (void)close(app->input_pipe[0]);
+  if (app->input_pipe[1] >= 0)
+    (void)close(app->input_pipe[1]);
+}
+static int borland_sample_run(int argc, char **argv, bool turbo) {
+  SampleApp *app;
+  BorlandSampleArgs args;
+  struct sigaction previous[5];
+  size_t installed;
+  TimuiConfig config = TIMUI_CONFIG_INIT;
+  TimuiOutputOptions output = TIMUI_OUTPUT_OPTIONS_INIT;
+  TimuiTheme theme = timui_borland_theme();
+  TimuiBorlandAppearance appearance;
+  TimuiResult opened;
+  int result;
+  if (borland_sample_parse_args(argc, (const char *const *)argv,
+                                turbo ? "new.c" : "untitled.txt",
+                                &args) != TURBO_C_OK) {
+    fprintf(stderr, "Invalid arguments; use --help\n");
+    return 1;
+  }
+  if (args.help) {
+    printf("%s [PATH] [--ascii] [--frames N]\n"
+           "  --demo PATH edits, undoes, saves, reopens and closes the "
+           "selected file.\n"
+           "  --frames N captures bounded interactive frames without scripted "
+           "edits.\n"
+           "  --compile-timeout-ms N  --cancel-compile (Turbo demo only)\n"
+           "  Turbo: CC (default cc) and CFLAGS are literal argv, without "
+           "shell evaluation.\n",
+           turbo ? "turbo_c" : "borland_editor");
+    return 0;
+  }
+  app = (SampleApp *)calloc(1, sizeof *app);
+  if (!app)
+    return 1;
+  app->args = args;
+  app->turbo = turbo;
+  app->job = TURBO_C_JOB_INIT;
+  app->input_pipe[0] = app->input_pipe[1] = -1;
+  app->demo.started = timui_now_ms();
+  sample_stop = 0;
+  if (!sample_signals_(previous, &installed)) {
+    sample_signals_restore_(previous, installed);
+    free(app);
+    return 1;
+  }
+  /* Scripted demo and bounded non-tty capture own an input pipe. Its writer
+   * remains open, so no EOF or inherited shell command can masquerade as keys.
+   */
+  if ((args.demo || (args.frames && !isatty(STDIN_FILENO))) &&
+      (pipe(app->input_pipe) < 0 ||
+       fcntl(app->input_pipe[0], F_SETFD, FD_CLOEXEC) < 0 ||
+       fcntl(app->input_pipe[1], F_SETFD, FD_CLOEXEC) < 0)) {
+    app->failed = true;
+    goto finish;
+  }
+  config.title = turbo ? "Turbo C" : "Borland Editor";
+  config.input_fd = app->input_pipe[0] >= 0 ? app->input_pipe[0] : STDIN_FILENO;
+  config.flags = TIMUI_FLAG_ALT_SCREEN | TIMUI_FLAG_MOUSE |
+                 TIMUI_FLAG_MOUSE_DRAG | TIMUI_FLAG_BRACKETED_PASTE |
+                 TIMUI_FLAG_HIDE_CURSOR;
+  output.mode = TIMUI_OUTPUT_RETAINED;
+  output.max_pending_bytes = 1024u * 1024u;
+  appearance = timui_borland_appearance(args.ascii);
+  if (timui_borland_context_init(&app->context, NULL) != TIMUI_BORLAND_OK ||
+      timui_borland_scratch_init(&app->scratch, &app->context, 128u * 1024u) !=
+          TIMUI_BORLAND_OK) {
+    app->failed = true;
+    goto finish;
+  }
+  opened =
+      timui_open_bounded(&config, &output, timui_now_ms() + 1000, &app->ui);
+  if ((opened != TIMUI_OK && opened != TIMUI_ERR_WOULD_BLOCK) ||
+      timui_routed_input_configure(app->ui, true) != TIMUI_OK ||
+      timui_borland_style_install(&app->context, app->ui, &app->style, &theme,
+                                  &appearance, NULL, 1,
+                                  NULL) != TIMUI_BORLAND_OK) {
+    app->failed = true;
+    goto finish;
+  }
+  while (!app->done && !sample_stop) {
+    TimuiFrame *frame = NULL;
+    TimuiResult progress = timui_output_progress(app->ui, timui_now_ms(), NULL);
+    TimuiResult begun;
+    if ((progress != TIMUI_OK && progress != TIMUI_ERR_WOULD_BLOCK) ||
+        !sample_job_poll_(app)) {
+      sample_message_(app, "Native output or compiler ownership failed", true);
+      app->failed = true;
+      break;
+    }
+    begun = timui_begin_nonblocking_result(app->ui, &frame);
+    if (begun == TIMUI_ERR_EOF)
+      break;
+    if (begun != TIMUI_OK && begun != TIMUI_ERR_WOULD_BLOCK) {
+      sample_message_(app, "Native input failed", true);
+      app->failed = true;
+      break;
+    }
+    if (frame && !sample_frame_(app, frame)) {
+      sample_message_(app, "Frame or workbench transaction refused", true);
+      app->failed = true;
+      break;
+    }
+    if (app->workbench && !sample_demo_step_(app)) {
+      sample_message_(app, "Demo failed: actual routed model/file predicate",
+                      true);
+      app->failed = true;
+      break;
+    }
+    if (args.frames && app->rendered >= args.frames)
+      break;
+    if (!app->done)
+      sample_wait_(app);
+  }
+finish:
+  if (args.demo && !app->failed && app->demo.close != 2) {
+    sample_message_(app, "Demo incomplete: requested workflow was interrupted",
+                    true);
+    app->failed = true;
+  }
+  sample_cleanup_(app);
+  sample_signals_restore_(previous, installed);
+  if (args.demo) {
+    printf("open=%d edit=%d undo=%d redo=%d save=%d reopen=%d close=%d "
+           "shared=%d tiny=%d\n",
+           app->demo.open, app->demo.edit, app->demo.undo, app->demo.redo,
+           app->demo.save, app->demo.reopen, app->demo.close, app->demo.shared,
+           app->demo.tiny);
+    if (turbo && app->compile_finished) {
+      if (app->compile_outcome == TURBO_C_JOB_CANCELLED)
+        printf("compile=cancelled\n");
+      else if (app->compile_outcome == TURBO_C_JOB_TIMED_OUT)
+        printf("compile=timeout\n");
+      else if (app->compile_outcome == TURBO_C_JOB_IO_FAILED)
+        printf("compile=io-failure\n");
+      else
+        printf("compile=%d\n", app->compile_exit);
+      printf("tool_text_bytes=%zu truncated=%d\n", app->tool_len,
+             app->tool_truncated ? 1 : 0);
+      if (app->tool_len)
+        (void)fwrite(app->tool_text, 1, app->tool_len, stdout);
+    }
+  }
+  if (app->error[0])
+    fprintf(stderr, "%s\n", app->error);
+  result = app->failed ? 1 : 0;
+  free(app);
+  return result;
+}
+#endif

@@ -248,6 +248,9 @@ static int processes_(void) {
   CHECK(job.state == TURBO_C_JOB_DONE && job.outcome == TURBO_C_JOB_TIMED_OUT &&
         job.term_signal == SIGKILL);
   CHECK(turbo_c_job_release(&job) == TURBO_C_OK);
+  /* ASan helper teardown can exceed the earlier 50 ms drain window. Keep
+   * the happy orphan's exact output/EOF checks within a larger local grace. */
+  options.kill_grace_ms = 250;
   n = snprintf(cc, sizeof cc, "'%s' --fake orphan", self);
   CHECK(n > 0 && (size_t)n < sizeof cc);
   CHECK(turbo_c_job_start(&job, cc, NULL, "input.c", "output", options,

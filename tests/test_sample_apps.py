@@ -211,6 +211,24 @@ class Samples(unittest.TestCase):
                 self.assertTrue(wait(lambda: p.poll() is not None))
                 self.assertEqual(p.returncode, 0)
 
+    def test_shutdown_cancels_and_reaps_active_compiler(self):
+        with tempfile.TemporaryDirectory(prefix="timui-turbo-shutdown-") as d:
+            path, record = Path(d) / "source.c", Path(d) / "argv.txt"
+            path.write_bytes(b"alpha\r\n")
+            with self.interactive("turbo_c", path, self.compiler_env(record, "--hang")) as (p, fd, wire, wait):
+                self.assertTrue(wait(lambda: b"alpha" in wire))
+                os.write(fd, b"\x1b[20~")
+                self.assertTrue(wait(lambda: record.exists() and b"compiler" in wire))
+                compiler_pid = int(next(line[4:] for line in record.read_text().splitlines()
+                                        if line.startswith("PID:")))
+                os.kill(compiler_pid, 0)
+                p.send_signal(signal.SIGTERM)
+                self.assertTrue(wait(lambda: p.poll() is not None, 2))
+                self.assertEqual(p.returncode, 0)
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(compiler_pid, 0)
+            self.assertEqual(path.read_bytes(), b"alpha\r\n")
+
     def test_turbo_compile_argv_and_safe_output(self):
         with tempfile.TemporaryDirectory(prefix="timui-turbo-sample-") as d:
             path = Path(d) / "source file;$(touch marker).c"

@@ -466,7 +466,7 @@ static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root,
     timui_pop_clip(frame);
   }
   if (tool.h > 0) {
-    char title[128];
+    char title[128], exit_status[32] = "";
     TimuiBorlandFrameSpec spec;
     TimuiBorlandFrameLayout layout;
     size_t offset = 0;
@@ -479,10 +479,12 @@ static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root,
         : app->compile_outcome == TURBO_C_JOB_TIMED_OUT ? "timeout"
         : app->compile_outcome == TURBO_C_JOB_IO_FAILED ? "I/O failure"
                                                         : "finished";
-    (void)snprintf(title, sizeof title, "compiler: %s%s%s (exit %d)", state,
+    if (app->compile_finished && app->compile_outcome != TURBO_C_JOB_IO_FAILED)
+      (void)snprintf(exit_status, sizeof exit_status, " (exit %d)",
+                     app->compile_exit);
+    (void)snprintf(title, sizeof title, "compiler: %s%s%s%s", state,
                    sample_compile_stale_(app) ? " / stale" : "",
-                   app->tool_truncated ? " / truncated" : "",
-                   app->compile_exit);
+                   app->tool_truncated ? " / truncated" : "", exit_status);
     memset(&spec, 0, sizeof spec);
     spec.bounds = tool;
     spec.title = (TimuiBorlandSpan){title, strlen(title)};

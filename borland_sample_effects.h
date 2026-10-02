@@ -212,7 +212,54 @@ static int sample_accept_path_(SampleApp *app, SampleModel *model,
   app->modal = false;
   app->path_id = 0;
   sample_message_(app, "Opened file", false);
-  return 1;
+  return sample_refresh_files_(app);
+}
+/* Owned sidebar requests reach filesystem policy only after model acceptance.
+ * Reuse an opened buffer; creating another view preserves its bytes/history. */
+static int sample_open_list_(SampleApp *app, SampleModel *model,
+                             const TimuiBorlandWorkbenchAction *action) {
+  SampleFile candidate, *existing = NULL;
+  TimuiBorlandSpan path = action->request.bytes;
+  size_t i;
+  if (app->modal || !path.ptr || !path.len || path.len > TURBO_C_PATH_BYTES ||
+      memchr(path.ptr, 0, path.len) || model->value.view_count >= SAMPLE_VIEWS)
+    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  memset(&candidate, 0, sizeof candidate);
+  memcpy(candidate.path, path.ptr, path.len);
+  candidate.path[path.len] = 0;
+  if (!turbo_c_path_valid_(candidate.path))
+    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  for (i = 0; i < app->file_count; ++i)
+    if (!strcmp(app->files[i].path, candidate.path))
+      existing = &app->files[i];
+  if (existing)
+    candidate = *existing;
+  else {
+    if (app->file_count >= SAMPLE_FILES)
+      return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+    candidate.id = sample_id_(app);
+    candidate.generation = 1;
+    if (!candidate.id ||
+        !sample_load_(app, candidate.path, candidate.id, 1, &candidate.text))
+      return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+    sample_title_(candidate.path, candidate.title, sizeof candidate.title);
+    model->documents[model->value.document_count++] =
+        (TimuiBorlandWorkbenchDocument){candidate.id, 1, candidate.text};
+  }
+  model->value.sidebar.focused = false;
+  if (!sample_add_view_(
+          app, model, candidate.text,
+          (TimuiBorlandSpan){candidate.title, strlen(candidate.title)}, 1,
+          app->desktop) ||
+      sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK) {
+    if (!existing)
+      (void)timui_borland_text_destroy(&candidate.text);
+    return 0;
+  }
+  if (!existing)
+    app->files[app->file_count++] = candidate;
+  sample_message_(app, "Opened sidebar file", false);
+  return sample_refresh_files_(app);
 }
 static int sample_reopen_(SampleApp *app, SampleModel *model,
                           const TimuiBorlandWorkbenchAction *action) {
@@ -318,7 +365,7 @@ static int sample_close_(SampleApp *app, SampleModel *model,
   ++app->demo.close;
   if (!model->value.workspace.window_count)
     app->done = true;
-  return 1;
+  return sample_refresh_files_(app);
 }
 static int sample_compile_stale_(SampleApp *app) {
   SampleFile *file;
@@ -415,6 +462,9 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
       ok = 0;
     else if (action.request.kind == TIMUI_BORLAND_WORKBENCH_SAVE)
       ok = sample_save_(app, &action);
+    else if (action.request.kind == TIMUI_BORLAND_WORKBENCH_OPEN)
+      ok =
+          sample_model_(app, &model) && sample_open_list_(app, &model, &action);
     else if (action.request.kind == TIMUI_BORLAND_WORKBENCH_SEARCH)
       ok = sample_model_(app, &model) &&
            sample_search_open_(app, &model, &action, &owned);

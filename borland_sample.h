@@ -58,6 +58,7 @@ typedef struct {
 typedef struct {
   TimuiBorlandContext context;
   TimuiBorlandStyleContext style;
+  TimuiBorlandWorkbenchEditorConfig editor_config;
   TimuiBorlandWorkbench *workbench;
   TimuiBorlandWorkbenchProposal *proposal;
   TimuiBorlandPasteReceipt paste_receipt;
@@ -312,12 +313,33 @@ sample_enabled_(void *userdata,
   return true;
 }
 #define SAMPLE_SPAN(s) ((TimuiBorlandSpan){(s), sizeof(s) - 1u})
+static TimuiBorlandFileList
+sample_files_(SampleApp *app, TimuiBorlandFileEntry entries[SAMPLE_FILES]) {
+  size_t i;
+  for (i = 0; i < app->file_count; ++i) {
+    SampleFile *file = &app->files[i];
+    entries[i] = (TimuiBorlandFileEntry){file->id,
+                                         {file->title, strlen(file->title)},
+                                         {file->path, strlen(file->path)},
+                                         false};
+  }
+  return (TimuiBorlandFileList){entries, app->file_count,
+                                SAMPLE_SPAN("Opened files")};
+}
+static int sample_refresh_files_(SampleApp *app) {
+  TimuiBorlandFileEntry entries[SAMPLE_FILES];
+  TimuiBorlandWorkbenchEditorConfig config = app->editor_config;
+  config.files = sample_files_(app, entries);
+  return timui_borland_workbench_editor_configure(app->workbench, &config) ==
+         TIMUI_BORLAND_OK;
+}
 static int sample_create_(SampleApp *app, TimuiRect bounds) {
   SampleModel model;
   TimuiBorlandWorkbenchOptions options =
       TIMUI_BORLAND_WORKBENCH_OPTIONS_INIT(1, 1);
   TimuiBorlandWorkbenchEditorConfig config;
-  const TimuiBorlandWorkbenchCommand commands[] = {
+  TimuiBorlandFileEntry entries[SAMPLE_FILES];
+  static const TimuiBorlandWorkbenchCommand commands[] = {
       {{SAMPLE_OPEN, SAMPLE_SPAN("Open file"),
         SAMPLE_SPAN("Open a path in a new window"), SAMPLE_SPAN("F3"), 'O'},
        TIMUI_BORLAND_SEMANTIC_APPLICATION,
@@ -354,7 +376,7 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
        TIMUI_BORLAND_SEMANTIC_APPLICATION,
        TIMUI_BORLAND_EDITOR_NONE,
        true}};
-  const TimuiBorlandBinding bindings[] = {
+  static const TimuiBorlandBinding bindings[] = {
       {SAMPLE_OPEN, 0, TIMUI_KEY_F3, 0, 0, false},
       {SAMPLE_REOPEN, 0, TIMUI_KEY_F4, 0, 0, false},
       {SAMPLE_QUIT, 0, TIMUI_KEY_UNKNOWN, 'x', TIMUI_MOD_ALT, false},
@@ -417,6 +439,9 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
   config.repeat_delay_ms = 40;
   /* The facade owns a local clipboard. Terminal bracketed paste still works. */
   config.external_clipboard = false;
+  config.files = sample_files_(app, entries);
+  app->editor_config = config;
+  app->editor_config.files = (TimuiBorlandFileList){NULL, 0, {NULL, 0}};
   if (timui_borland_workbench_editor_create(
           &app->context, &options, &model.value, &config, &app->workbench) !=
       TIMUI_BORLAND_OK)
@@ -457,10 +482,10 @@ static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root,
                          TimuiRect tool) {
   TimuiCellBuffer *buffer = timui_frame_buffer(frame);
   TimuiResolvedStyle status_style, text_style;
-  const char *help =
-      app->turbo
-          ? "F2 Save F3 Open F4 Reopen F7 Close F9 Compile F8 Cancel Alt-X Quit"
-          : "F2 Save F3 Open F4 Reopen F7 Close F10 Menu Alt-X Quit";
+  const char *help = app->turbo ? "F2 Save F3 Open Ctrl-O Files F4 Reopen F7 "
+                                  "Close F9 Compile F8 Cancel Alt-X Quit"
+                                : "F2 Save F3 Open Ctrl-O Files F4 Reopen F7 "
+                                  "Close F10 Menu Alt-X Quit";
   if (app->args.read_only)
     help = "Read-only: F3 Open F4 Reopen F7 Close F10 Menu Alt-X Quit";
   if (timui_borland_part_style(&app->context, &app->style,

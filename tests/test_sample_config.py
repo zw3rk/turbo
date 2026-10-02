@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Runtime controls for supported sample feature switches and explicit stubs."""
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
+"""Runtime controls for supported sample feature switches and explicit stubs."""
 import argparse
 from pathlib import Path
 import subprocess

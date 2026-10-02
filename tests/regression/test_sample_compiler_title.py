@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""A live compiler has no exit result; a finished compiler has a real one."""
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
+"""A live compiler has no exit result; a finished compiler has a real one."""
 import argparse
 import importlib.util
 import os

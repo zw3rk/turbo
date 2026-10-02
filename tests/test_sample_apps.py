@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Drive the actual sample programs; no substitute editor or file effect."""
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
+"""Drive the actual sample programs; no substitute editor or file effect."""
 import argparse
 import contextlib
 import os

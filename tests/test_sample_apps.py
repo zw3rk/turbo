@@ -188,9 +188,27 @@ class Samples(unittest.TestCase):
                 self.assertTrue(wait(lambda: b"Unsaved changes" in wire))
                 self.assertIsNone(p.poll())
                 # A new edit invalidates the prior all-document confirmation.
+                previous_screen = bytes(wire)
                 wire.clear()
                 os.write(fd, b"B\x1bx")
-                self.assertTrue(wait(lambda: b"Unsaved changes" in wire))
+                last_size, cells = -1, b""
+
+                def edited_refusal_visible():
+                    nonlocal last_size, cells
+                    if last_size != len(wire):
+                        raw = Path(d) / "quit-screen.raw"
+                        raw.write_bytes(previous_screen + wire)
+                        rendered = subprocess.run(
+                            [str(Path(ARGS.build).resolve().parent.parent / "vt_render"),
+                             "--cols", "80", "--rows", "24", str(raw)],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            timeout=1, check=False,
+                        )
+                        self.assertEqual(rendered.returncode, 0, rendered.stderr)
+                        cells, last_size = rendered.stdout, len(wire)
+                    return b"EBsecond" in cells and b"Unsaved changes" in cells
+
+                self.assertTrue(wait(edited_refusal_visible), cells)
                 self.assertIsNone(p.poll())
                 os.write(fd, b"\x1bx")
                 self.assertTrue(wait(lambda: p.poll() is not None))

@@ -149,7 +149,7 @@ class Samples(unittest.TestCase):
                 until = time.monotonic() + 3
                 while second.read_bytes() != b"Esecond\r\n" and time.monotonic() < until:
                     pump()
-                self.assertEqual(second.read_bytes(), b"Esecond\r\n")
+                self.assertEqual(second.read_bytes(), b"Esecond\r\n", bytes(transcript[-4096:]))
                 self.assertEqual(first.read_bytes(), b"alpha\r\n")
                 os.write(master, b"\x1bx")  # Borland Alt-X application Quit.
                 until = time.monotonic() + 3
@@ -378,6 +378,24 @@ class Samples(unittest.TestCase):
             self.assertIn(b"truncated=1", p.stdout)
             self.assertLess(len(p.stdout), 128 * 1024)
             self.assertEqual(path.read_bytes(), b"QZalpha\r\n")
+
+    def test_turbo_real_cc_compiles_original_saved_filename(self):
+        with tempfile.TemporaryDirectory(prefix="timui-turbo-real-cc-") as d:
+            path = Path(d) / "source with spaces;$.c"
+            source = b"int main(void) { return 0; }\n"
+            path.write_bytes(source)
+            env = os.environ.copy()
+            env["CC"] = os.environ.get("CC", "cc")
+            env["CFLAGS"] = "-std=c11 -Wall -Wextra"
+            with self.interactive("turbo_c", path, env) as (p, fd, wire, wait):
+                self.assertTrue(wait(lambda: b"int main" in wire))
+                os.write(fd, b"\x1b[20~")
+                self.assertTrue(wait(lambda: b"finished" in wire and b"exit 0" in wire, 8))
+                self.assertTrue(Path(str(path) + ".out").is_file())
+                self.assertEqual(path.read_bytes(), source)
+                os.write(fd, b"\x1bx")
+                self.assertTrue(wait(lambda: p.poll() is not None))
+                self.assertEqual(p.returncode, 0)
 
     def test_public_facade_only(self):
         for name in ("borland_editor.c", "turbo_c.c", "borland_sample.h",

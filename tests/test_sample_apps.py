@@ -226,6 +226,46 @@ class Samples(unittest.TestCase):
                 self.assertEqual(p.returncode, 0)
             self.assertEqual(path.read_bytes(), original)
 
+    def test_find_dialog_selection_and_cancel_keep_routed_tail(self):
+        with tempfile.TemporaryDirectory(prefix="timui-borland-find-") as d:
+            path = Path(d) / "source.txt"
+            path.write_bytes(b"alpha beta alpha\r\n")
+            with self.interactive("borland_editor", path) as (p, fd, wire, wait):
+                self.assertTrue(wait(lambda: b"alpha" in wire))
+                # Both modal barriers retain and reroute the following input.
+                os.write(fd, b"\x06beta\rX\x1bOQ")
+                self.assertTrue(wait(lambda: path.read_bytes() == b"alpha X alpha\r\n"))
+                wire.clear()
+                os.write(fd, b"\x06ignored")
+                self.assertTrue(wait(lambda: b"Find" in wire))
+                os.write(fd, b"\x1b")
+                self.assertTrue(wait(lambda: b"Cancelled" in wire))
+                os.write(fd, b"\x1bOQ\x1bx")
+                self.assertTrue(wait(lambda: p.poll() is not None))
+                self.assertEqual(p.returncode, 0)
+            self.assertEqual(path.read_bytes(), b"alpha X alpha\r\n")
+
+    def test_replace_all_dialog_is_one_undo_unit_and_cancel_preserves_source(self):
+        with tempfile.TemporaryDirectory(prefix="timui-borland-replace-") as d:
+            path = Path(d) / "source.txt"
+            original = b"alpha beta alpha\r\n"
+            path.write_bytes(original)
+            with self.interactive("borland_editor", path) as (p, fd, wire, wait):
+                self.assertTrue(wait(lambda: b"alpha" in wire))
+                os.write(fd, b"\x12alpha\romega\r\x1bOQ")
+                self.assertTrue(wait(lambda: path.read_bytes() == b"omega beta omega\r\n"))
+                os.write(fd, b"\x1b[23~\x1bOQ")  # F11: one undo restores all matches.
+                self.assertTrue(wait(lambda: path.read_bytes() == original))
+                wire.clear()
+                os.write(fd, b"\x12alpha\rdiscarded")
+                self.assertTrue(wait(lambda: b"Replacement" in wire))
+                os.write(fd, b"\x1b")
+                self.assertTrue(wait(lambda: b"Cancelled" in wire))
+                os.write(fd, b"\x1bOQ\x1bx")
+                self.assertTrue(wait(lambda: p.poll() is not None))
+                self.assertEqual(p.returncode, 0)
+            self.assertEqual(path.read_bytes(), original)
+
     def test_compiler_result_stales_after_edit_and_save(self):
         with tempfile.TemporaryDirectory(prefix="timui-turbo-stale-") as d:
             path, record = Path(d) / "source.c", Path(d) / "argv.txt"

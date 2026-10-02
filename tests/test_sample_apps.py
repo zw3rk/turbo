@@ -466,7 +466,8 @@ class Samples(unittest.TestCase):
 
     def test_public_facade_only(self):
         for name in ("borland_editor.c", "turbo_c.c", "borland_sample.h",
-                     "borland_sample_effects.h", "borland_sample_demo.h"):
+                     "borland_sample_effects.h", "borland_sample_search.h",
+                     "borland_sample_demo.h"):
             source = (Path(ARGS.root) / "examples" / name).read_text()
             for forbidden in ("TimuiBorlandTextEdit", "timui_borland_workbench_pack(",
                               "timui_borland_editor_reduce(", "system(", "popen(",

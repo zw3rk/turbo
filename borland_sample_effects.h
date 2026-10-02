@@ -101,15 +101,15 @@ static int sample_confirm_quit_(SampleApp *app) {
                   false);
   return 0;
 }
-static int sample_open_dialog_(SampleApp *app, SampleModel *model,
-                               const TimuiBorlandWorkbenchAction *action) {
+static int sample_dialog_(SampleApp *app, SampleModel *model,
+                          const TimuiBorlandWorkbenchAction *action,
+                          TimuiBorlandSpan title, bool replace) {
   TimuiBorlandTextOptions options;
   TimuiRect rect = app->desktop;
   TimuiBorlandTextBuffer *path = NULL;
   uint64_t id = sample_id_(app);
-  if (app->modal || app->file_count >= SAMPLE_FILES ||
-      model->value.view_count >= SAMPLE_VIEWS || !id ||
-      app->dialog_generation == UINT64_MAX)
+  if ((app->modal && !replace) || model->value.view_count >= SAMPLE_VIEWS ||
+      !id || app->dialog_generation == UINT64_MAX)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   options = sample_text_options_(id, 1);
   options.max_bytes = TURBO_C_PATH_BYTES;
@@ -127,18 +127,24 @@ static int sample_open_dialog_(SampleApp *app, SampleModel *model,
     rect.y += (rect.h - 5) / 2;
     rect.h = 5;
   }
+  if (replace)
+    sample_remove_modal_(app, model);
   model->documents[model->value.document_count++] =
       (TimuiBorlandWorkbenchDocument){id, 1, path};
-  app->restore_window = model->value.workspace.active_window;
-  if (!sample_add_view_(app, model, path,
-                        SAMPLE_SPAN("Open file: Enter accepts / Esc cancels"),
-                        2, rect)) {
+  if (!replace)
+    app->restore_window = model->value.workspace.active_window;
+  if (!sample_add_view_(app, model, path, title, 2, rect)) {
     (void)timui_borland_text_destroy(&path);
     return 0;
   }
   model->views[model->value.view_count - 1u].options.gutter = false;
+  /* Query and replacement are phases of one live modal scope. Only a newly
+   * opened dialog creates a new scope lifetime; its document/view may change.
+   */
+  if (!replace)
+    ++app->dialog_generation;
   model->scopes[1] = (TimuiBorlandScope){
-      2,    ++app->dialog_generation, 1, model->value.workspace.focus, 0, true,
+      2,    app->dialog_generation, 1, model->value.workspace.focus, 0, true,
       false};
   model->value.scope_count = 2;
   model->value.workspace.modal_scope = 2;
@@ -146,10 +152,20 @@ static int sample_open_dialog_(SampleApp *app, SampleModel *model,
     (void)timui_borland_text_destroy(&path);
     return 0;
   }
+  if (replace)
+    (void)timui_borland_text_destroy(&app->path_document);
   app->path_document = path;
   app->path_id = id;
   app->modal = true;
   return 1;
+}
+static int sample_open_dialog_(SampleApp *app, SampleModel *model,
+                               const TimuiBorlandWorkbenchAction *action) {
+  if (app->file_count >= SAMPLE_FILES)
+    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  return sample_dialog_(app, model, action,
+                        SAMPLE_SPAN("Open file: Enter accepts / Esc cancels"),
+                        false);
 }
 static int sample_accept_path_(SampleApp *app, SampleModel *model,
                                const TimuiBorlandWorkbenchAction *action) {
@@ -387,6 +403,7 @@ static int sample_save_(SampleApp *app,
   }
   return 1;
 }
+#include "borland_sample_search.h"
 static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
   TimuiBorlandWorkbenchOwnedAction *owned = NULL;
   while (timui_borland_workbench_outbox_pop(box, &owned) == TIMUI_BORLAND_OK) {
@@ -398,8 +415,14 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
       ok = 0;
     else if (action.request.kind == TIMUI_BORLAND_WORKBENCH_SAVE)
       ok = sample_save_(app, &action);
+    else if (action.request.kind == TIMUI_BORLAND_WORKBENCH_SEARCH)
+      ok = sample_model_(app, &model) &&
+           sample_search_open_(app, &model, &action, &owned);
     else if (action.request.kind == TIMUI_BORLAND_WORKBENCH_CLOSE) {
-      ok = sample_model_(app, &model) && sample_close_(app, &model, &action);
+      ok = sample_model_(app, &model) &&
+           (app->search.request
+                ? sample_search_submit_(app, &model, &action, false)
+                : sample_close_(app, &model, &action));
     } else if (action.request.kind == TIMUI_BORLAND_WORKBENCH_COMMAND) {
       if (action.request.command_id == SAMPLE_CANCEL)
         ok = turbo_c_job_cancel(&app->job, timui_now_ms()) == TURBO_C_OK;
@@ -408,11 +431,15 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
       else if (action.request.command_id == SAMPLE_OPEN)
         ok = sample_open_dialog_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_OPEN_ACCEPT)
-        ok = sample_accept_path_(app, &model, &action);
+        ok = app->search.request
+                 ? sample_search_submit_(app, &model, &action, true)
+                 : sample_accept_path_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_REOPEN)
         ok = sample_reopen_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_MODAL_CANCEL)
-        ok = sample_close_(app, &model, &action);
+        ok = app->search.request
+                 ? sample_search_submit_(app, &model, &action, false)
+                 : sample_close_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_QUIT) {
         bool confirmed = sample_confirm_quit_(app) != 0;
         ok = sample_ack_(app, &model, &action, confirmed) == TIMUI_BORLAND_OK;

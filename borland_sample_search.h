@@ -1,0 +1,136 @@
+/* Application query prompts around the consuming public Search contract.
+ * No input hit math, edit batches or document mutations are assembled here.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
+#ifndef TIMUI_BORLAND_SAMPLE_SEARCH_H
+#define TIMUI_BORLAND_SAMPLE_SEARCH_H
+static int sample_search_ack_(SampleApp *app) {
+  SampleModel model;
+  SampleSearch *search = &app->search;
+  TimuiBorlandResult result;
+  if (!search->ack_pending)
+    return 1;
+  if (search->request || search->ack_owner != app->workbench ||
+      search->workbench_id != app->workbench_id ||
+      search->workbench_generation != app->workbench_generation)
+    goto stale;
+  if (!sample_model_(app, &model))
+    goto retry;
+  if (model.value.workspace.barrier.status !=
+          TIMUI_BORLAND_BARRIER_UNRESOLVED ||
+      model.value.workspace.barrier.id != search->barrier_id ||
+      model.value.workspace.barrier.event_id != search->event_id)
+    goto stale;
+  if (model.value.workspace.epoch == UINT64_MAX)
+    goto stale;
+  sample_remove_modal_(app, &model);
+  ++model.value.workspace.epoch;
+  result = timui_borland_workbench_editor_barrier_ack(
+      app->workbench, search->barrier_id, search->event_id, true,
+      model.value.workspace.epoch, &model.value);
+  if (result == TIMUI_BORLAND_OUT_OF_MEMORY || result == TIMUI_BORLAND_BUSY)
+    goto retry;
+  if (result != TIMUI_BORLAND_OK)
+    goto stale;
+  (void)timui_borland_text_destroy(&app->path_document);
+  app->path_id = 0;
+  app->modal = false;
+  memset(search, 0, sizeof *search);
+  return 1;
+retry:
+  sample_message_(
+      app, "Search completed; acknowledgement allocation retry pending", false);
+  app->retry = true;
+  return 0;
+stale:
+  sample_message_(app, "Search acknowledgement identity/limit refused", true);
+  app->failed = app->done = true;
+  return 0;
+}
+static int sample_search_open_(SampleApp *app, SampleModel *model,
+                               const TimuiBorlandWorkbenchAction *action,
+                               TimuiBorlandWorkbenchOwnedAction **owned) {
+  if (app->search.request || app->search.ack_pending || app->modal)
+    return 0;
+  if (!sample_dialog_(
+          app, model, action,
+          action->request.search_operation == TIMUI_BORLAND_SEARCH_FIND
+              ? SAMPLE_SPAN("Find: Enter searches / Esc cancels")
+              : SAMPLE_SPAN("Replace query: Enter continues / Esc cancels"),
+          false))
+    return 0;
+  app->search.operation = action->request.search_operation;
+  app->search.request = *owned;
+  *owned = NULL; /* Survives outbox release until completion or cleanup. */
+  return 1;
+}
+static int sample_search_submit_(SampleApp *app, SampleModel *model,
+                                 const TimuiBorlandWorkbenchAction *action,
+                                 bool accepted) {
+  TimuiBorlandTextSnapshot prompt;
+  TimuiBorlandSearchCompletion completion = {0};
+  TimuiBorlandSearchOutcome outcome;
+  SampleSearch *search = &app->search;
+  char message[160];
+  if (!app->modal || !app->path_document || !search->request ||
+      timui_borland_text_snapshot(app->path_document, &prompt) !=
+          TIMUI_BORLAND_OK ||
+      prompt.length > TURBO_C_PATH_BYTES)
+    return 0;
+  if (accepted && !search->replacement && !prompt.length) {
+    sample_message_(app, "Search query is empty; enter text or Esc to cancel",
+                    false);
+    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  }
+  if (accepted && search->operation != TIMUI_BORLAND_SEARCH_FIND &&
+      !search->replacement) {
+    memcpy(search->query, prompt.bytes.ptr, prompt.length);
+    search->query_len = prompt.length;
+    search->query[prompt.length] = 0;
+    if (!sample_dialog_(
+            app, model, action,
+            SAMPLE_SPAN("Replacement: Enter replaces all / Esc cancels"), true))
+      return 0;
+    search->replacement = true;
+    return 1;
+  }
+  completion.expected_current_model_epoch = model->value.epoch;
+  completion.barrier_id = model->value.workspace.barrier.id;
+  completion.barrier_event_id = action->request.event_id;
+  completion.accepted = accepted;
+  completion.operation = search->operation == TIMUI_BORLAND_SEARCH_FIND
+                             ? TIMUI_BORLAND_SEARCH_FIND
+                             : TIMUI_BORLAND_SEARCH_REPLACE_ALL;
+  completion.query = search->replacement
+                         ? (TimuiBorlandSpan){search->query, search->query_len}
+                         : prompt.bytes;
+  if (search->replacement)
+    completion.replacement = prompt.bytes;
+  completion.find_case = TIMUI_BORLAND_FIND_EXACT;
+  outcome = timui_borland_workbench_search_complete(
+      app->workbench, &search->request, &completion);
+  /* Completion consumes on EVERY result. Only this authenticated ACK can
+   * retry after OOM; the accepted Search must never be invoked a second time.
+   */
+  search->ack_pending = true;
+  search->ack_owner = app->workbench;
+  search->workbench_id = app->workbench_id;
+  search->workbench_generation = app->workbench_generation;
+  search->barrier_id = completion.barrier_id;
+  search->event_id = completion.barrier_event_id;
+  if (outcome.result == TIMUI_BORLAND_CANCELLED)
+    sample_message_(app, "Cancelled Search", false);
+  else if (outcome.result != TIMUI_BORLAND_OK) {
+    (void)snprintf(message, sizeof message, "Search refused: %s",
+                   timui_borland_error_string(outcome.result));
+    sample_message_(app, message, false);
+  } else
+    sample_message_(app,
+                    completion.operation == TIMUI_BORLAND_SEARCH_FIND
+                        ? outcome.found ? "Find matched" : "Find: no match"
+                        : "Replace All completed (one Undo)",
+                    false);
+  (void)sample_search_ack_(app);
+  return !app->failed;
+}
+#endif

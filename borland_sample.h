@@ -40,6 +40,15 @@ typedef struct {
   bool dirty;
 } SampleConfirmation;
 typedef struct {
+  TimuiBorlandWorkbenchOwnedAction *request;
+  TimuiBorlandSearchOperation operation;
+  char query[TURBO_C_PATH_BYTES + 1u];
+  size_t query_len;
+  bool replacement, ack_pending;
+  TimuiBorlandWorkbench *ack_owner;
+  uint64_t workbench_id, workbench_generation, barrier_id, event_id;
+} SampleSearch;
+typedef struct {
   int open, edit, undo, redo, save, reopen, close, shared, tiny;
   unsigned stage;
   bool sent;
@@ -58,6 +67,8 @@ typedef struct {
   uint64_t next_id, dialog_generation, restore_window;
   TimuiBorlandTextBuffer *path_document;
   uint64_t path_id;
+  uint64_t workbench_id, workbench_generation;
+  SampleSearch search;
   bool modal, turbo, done, failed;
   bool retry;
   BorlandSampleArgs args;
@@ -286,7 +297,9 @@ sample_enabled_(void *userdata,
     return app->modal;
   if (app->modal && (command == SAMPLE_OPEN || command == SAMPLE_REOPEN ||
                      command == SAMPLE_QUIT || command == SAMPLE_COMPILE ||
-                     command == TIMUI_BORLAND_COMMAND_SAVE))
+                     command == TIMUI_BORLAND_COMMAND_SAVE ||
+                     command == TIMUI_BORLAND_COMMAND_FIND ||
+                     command == TIMUI_BORLAND_COMMAND_REPLACE))
     return false;
   if (command == SAMPLE_CANCEL)
     return app->job.state == TURBO_C_JOB_RUNNING ||
@@ -404,9 +417,13 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
   config.repeat_delay_ms = 40;
   /* The facade owns a local clipboard. Terminal bracketed paste still works. */
   config.external_clipboard = false;
-  return timui_borland_workbench_editor_create(
-             &app->context, &options, &model.value, &config, &app->workbench) ==
-         TIMUI_BORLAND_OK;
+  if (timui_borland_workbench_editor_create(
+          &app->context, &options, &model.value, &config, &app->workbench) !=
+      TIMUI_BORLAND_OK)
+    return 0;
+  app->workbench_id = options.id;
+  app->workbench_generation = options.generation;
+  return 1;
 }
 
 /* Effects and demo helpers use the public facade/model above; no editor input
@@ -583,7 +600,7 @@ static int sample_frame_(SampleApp *app, TimuiFrame *frame) {
   memset(&input, 0, sizeof input);
   input.now_ms = timui_now_ms();
   if (ok) {
-    if (!sample_settle_(app))
+    if (!sample_search_ack_(app) || !sample_settle_(app))
       app->retry = true;
     else if (!proposal) {
       result = timui_borland_workbench_reduce(app->workbench, frame, &input,
@@ -711,6 +728,7 @@ static void sample_cleanup_(SampleApp *app) {
     }
   }
   timui_borland_workbench_proposal_release(&app->proposal);
+  timui_borland_workbench_action_release(&app->search.request);
   timui_borland_workbench_destroy(&app->workbench);
   (void)timui_borland_text_destroy(&app->path_document);
   for (i = 0; i < app->file_count; ++i)

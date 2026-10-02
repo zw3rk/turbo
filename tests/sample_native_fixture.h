@@ -58,8 +58,14 @@ static bool sample_native_keys_(SampleApp *app, const char *keys) {
     if (!sample_native_step_(app))
       return false;
     assert(timui_input_status(app->ui, &input) == TIMUI_OK);
-    if (!input.queued)
+    if (!input.queued && !input.maintenance_pending)
       return true;
+    if (!input.queued && input.maintenance_pending) {
+      uint64_t delay = input.maintenance_delay_ms;
+      if (delay > 50)
+        delay = 50;
+      (void)poll(NULL, 0, (int)delay + 1);
+    }
   }
   return false;
 }

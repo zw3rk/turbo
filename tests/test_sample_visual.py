@@ -99,7 +99,9 @@ def main():
                 raw, text, png = [output / f"{name}.{suffix}" for suffix in ("raw", "txt", "png")]
                 env = os.environ.copy()
                 env["TERM"] = "xterm-256color"
-                env["CC"] = f"'{build / 'borland/samples/sample_fake_compiler'}' --hang"
+                compiler_record = Path(directory) / f"{name}.argv"
+                env["CC"] = (f"'{build / 'borland/samples/sample_fake_compiler'}' "
+                             f"--record '{compiler_record}' --hang")
                 env["CFLAGS"] = ""
                 keys = (b"\x1bOR" + os.fsencode(path) + b"\r\x1b[15;5~"
                         if case == "three" else b"\x1bOR" if case == "modal"
@@ -119,6 +121,10 @@ def main():
                 assert b"\x1b[?25h" in wire, (name, "missing final cursor restoration")
                 assert b"\x1b[?1049l" in wire and b"\x1b[?2004l" in wire, (name, "missing final terminal mode restoration")
                 assert path.read_bytes() == source, (name, "capture changed source bytes")
+                if case == "tool":
+                    assert compiler_record.is_file(), (name, "compiler was not launched")
+                    record = compiler_record.read_bytes()
+                    assert b"STDIN:EOF" in record and os.fsencode(path) in record, (name, record)
                 if rows >= 25:
                     grid = rendered.stdout
                     assert b"File  Edit  Search  Window  Help" in grid, (name, grid)
@@ -143,6 +149,8 @@ def main():
                 assert width > 0 and height == rows * 20, (name, width, height)
                 entries.append({"case": name, "columns": cols, "rows": rows,
                                 "command": command, "input_hex": keys.hex(),
+                                "environment": {key: env[key] for key in ("TERM", "CC", "CFLAGS")},
+                                "compiler_record": compiler_record.read_text() if case == "tool" else None,
                                 "capture": {"kind": "native PTY", "keys_after_seconds": 0.2,
                                             "termination_after_seconds": 1.8,
                                             "drain_deadline_seconds": 6, "child_exit": child_exit},
@@ -160,6 +168,8 @@ def main():
                   "source_sha256": hashlib.sha256(source).hexdigest(),
                   "producer_sources": {str(path.relative_to(root)): digest(path) for path in source_paths},
                   "tools": {name: digest(build / name) for name in ("vt_render", "vt_gif")},
+                  "capture_script_sha256": digest(__file__),
+                  "compiler_fixture_sha256": digest(build / "borland/samples/sample_fake_compiler"),
                   "samples": {name: digest(build / "borland/samples" / name) for name in ("borland_editor", "turbo_c")},
                   "cases": entries}
     (output / "manifest.json").write_text(json.dumps(provenance, indent=2) + "\n")

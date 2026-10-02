@@ -245,6 +245,22 @@ class Samples(unittest.TestCase):
                 self.assertEqual(p.returncode, 0)
             self.assertEqual(path.read_bytes(), b"alpha X alpha\r\n")
 
+    def test_byte_limit_refusal_remains_visible_below_app_status(self):
+        with tempfile.TemporaryDirectory(prefix="timui-borland-cap-status-") as d:
+            path = Path(d) / "full.txt"
+            original = b"A" * (1024 * 1024)
+            path.write_bytes(original)
+            with self.interactive("borland_editor", path) as (p, fd, wire, wait):
+                self.assertTrue(wait(lambda: b"AAAA" in wire))
+                wire.clear()
+                os.write(fd, b"Z")
+                self.assertTrue(wait(lambda: b"limit" in wire.lower()), bytes(wire[-512:]))
+                self.assertIsNone(p.poll())
+                self.assertEqual(path.read_bytes(), original)
+                os.write(fd, b"\x1bx")
+                self.assertTrue(wait(lambda: p.poll() is not None))
+                self.assertEqual(p.returncode, 0)
+
     def test_replace_all_dialog_is_one_undo_unit_and_cancel_preserves_source(self):
         with tempfile.TemporaryDirectory(prefix="timui-borland-replace-") as d:
             path = Path(d) / "source.txt"

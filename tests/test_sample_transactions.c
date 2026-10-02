@@ -20,9 +20,10 @@ static void *sample_test_alloc_(void *context, size_t size) {
     ++state->live;
   return ptr;
 }
-static void *sample_test_realloc_(void *context, void *ptr, size_t size) {
+static void *sample_test_realloc_(void *context, void *ptr, size_t old_size, size_t size) {
   SampleTestAllocator *state = (SampleTestAllocator *)context;
   void *out;
+  (void)old_size;
   if (state->deny)
     return NULL;
   out = realloc(ptr, size);
@@ -30,8 +31,9 @@ static void *sample_test_realloc_(void *context, void *ptr, size_t size) {
     ++state->live;
   return out;
 }
-static void sample_test_free_(void *context, void *ptr) {
+static void sample_test_free_(void *context, void *ptr, size_t size) {
   SampleTestAllocator *state = (SampleTestAllocator *)context;
+  (void)size;
   if (ptr) {
     assert(state->live);
     --state->live;

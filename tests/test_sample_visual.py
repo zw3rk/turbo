@@ -29,6 +29,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--build", required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--root", default=".")
     parser.add_argument("--case", choices=("normal", "readonly", "three", "modal", "tool"))
     args = parser.parse_args()
     build = Path(args.build).resolve()
@@ -96,8 +97,15 @@ def main():
                                 "png_sha256": digest(png), "png_pixels": [width, height],
                                 "capture_stderr": capture.stderr.decode(errors="replace"),
                                 "raster_stderr": raster.stderr.decode(errors="replace")})
+    root = Path(args.root).resolve()
+    source_paths = [root / "include/timui.h", root / "include/timui_borland.h"]
+    source_paths += sorted((root / "src").glob("timui_*.c"))
+    source_paths += sorted((root / "src/borland").glob("*.[ch]"))
+    source_paths += sorted((root / "examples").glob("borland_sample*.h"))
+    source_paths += [root / "examples/borland_editor.c", root / "examples/turbo_c.c", root / "examples/turbo_c_adapter.h"]
     provenance = {"scope": "Real native sample/VT cell and bundled-font raster QA",
                   "source_sha256": hashlib.sha256(source).hexdigest(),
+                  "producer_sources": {str(path.relative_to(root)): digest(path) for path in source_paths},
                   "tools": {name: digest(build / name) for name in ("pty_drive", "vt_render", "vt_gif")},
                   "samples": {name: digest(build / "borland/samples" / name) for name in ("borland_editor", "turbo_c")},
                   "cases": entries}

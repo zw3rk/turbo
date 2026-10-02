@@ -432,6 +432,20 @@ class Samples(unittest.TestCase):
                     self.assertTrue(wait(lambda: p.poll() is not None))
                     self.assertEqual(p.returncode, 0)
 
+    def test_read_only_refuses_edit_save_compile_without_stalling_quit(self):
+        with tempfile.TemporaryDirectory(prefix="timui-borland-readonly-tail-") as d:
+            path, record = Path(d) / "source.c", Path(d) / "argv.txt"
+            original = b"alpha\r\n"
+            path.write_bytes(original)
+            for name in ("borland_editor", "turbo_c"):
+                with self.interactive(name, path, self.compiler_env(record), args=("--read-only",)) as (p, fd, wire, wait):
+                    self.assertTrue(wait(lambda: b"Read-only" in wire))
+                    os.write(fd, b"E\x1bOQ\x1b[20~\x1bx")
+                    self.assertTrue(wait(lambda: p.poll() is not None), bytes(wire[-1024:]))
+                    self.assertEqual(p.returncode, 0)
+                    self.assertEqual(path.read_bytes(), original)
+                    self.assertFalse(record.exists())
+
     def test_public_facade_only(self):
         for name in ("borland_editor.c", "turbo_c.c", "borland_sample.h",
                      "borland_sample_effects.h", "borland_sample_demo.h"):

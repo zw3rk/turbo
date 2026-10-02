@@ -314,6 +314,25 @@ class Samples(unittest.TestCase):
             p = self.run_app("turbo_c", "--demo", path, env=env)
             self.assertNotEqual(p.returncode, 0)
             self.assertFalse((Path(d) / "marker").exists())
+            path.write_bytes(b"alpha\r\n")
+            env["CC"] = str(Path(d) / "missing compiler")
+            p = self.run_app("turbo_c", "--demo", path, env=env)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn(b"Compile refused", p.stderr)
+            self.assertNotIn(b"compile=0", p.stdout)
+            self.assertEqual(path.read_bytes(), b"QZalpha\r\n")
+
+    def test_turbo_output_cap_is_visible_and_job_finishes(self):
+        with tempfile.TemporaryDirectory(prefix="timui-turbo-cap-") as d:
+            path, record = Path(d) / "source.c", Path(d) / "argv.txt"
+            path.write_bytes(b"alpha\r\n")
+            p = self.run_app("turbo_c", "--demo", path,
+                             env=self.compiler_env(record, "--flood"))
+            self.assertEqual(p.returncode, 0, p.stderr.decode(errors="replace"))
+            self.assertIn(b"compile=0", p.stdout)
+            self.assertIn(b"truncated=1", p.stdout)
+            self.assertLess(len(p.stdout), 128 * 1024)
+            self.assertEqual(path.read_bytes(), b"QZalpha\r\n")
 
     def test_public_facade_only(self):
         for name in ("borland_editor.c", "turbo_c.c", "borland_sample.h",

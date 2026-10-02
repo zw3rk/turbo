@@ -18,6 +18,7 @@ import sys
 import tempfile
 import termios
 import time
+from PIL import Image, ImageDraw
 
 
 def digest(path):
@@ -113,6 +114,25 @@ def capture_native(command, keys, env, cols, rows):
     return bytes(wire), bytes(error), child.returncode
 
 
+def contact_sheet(output, entries):
+    columns = min(5, len(entries))
+    card_width, card_height = 336, 224
+    sheet = Image.new("RGB", (columns * card_width,
+                              ((len(entries) + columns - 1) // columns) * card_height),
+                      (24, 24, 24))
+    labels = ImageDraw.Draw(sheet)
+    for i, entry in enumerate(entries):
+        x, y = (i % columns) * card_width, (i // columns) * card_height
+        labels.text((x + 8, y + 6), entry["case"], fill=(235, 235, 235))
+        with Image.open(output / f'{entry["case"]}.png') as original:
+            thumbnail = original.convert("RGB")
+            thumbnail.thumbnail((card_width - 16, card_height - 32), Image.Resampling.NEAREST)
+            sheet.paste(thumbnail, (x + (card_width - thumbnail.width) // 2, y + 26))
+    path = output / "contact-sheet.png"
+    sheet.save(path)
+    return {"file": path.name, "sha256": digest(path), "pixels": list(sheet.size)}
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--build", required=True)
@@ -168,11 +188,13 @@ def main():
                     grid = rendered.stdout
                     assert b"File  Edit  Search  Window  Help" in grid, (name, grid)
                     assert b"qa-source.c" in grid, (name, grid)
-                    assert b"INS Saved" in grid, (name, grid)
+                    assert (b"RO Saved" if case == "readonly" else b"INS Saved") in grid, (name, grid)
                     if case == "readonly":
                         assert b"Read-only" in grid, (name, grid)
                     elif case == "three":
-                        assert grid.count(b"qa-source.c") == 3, (name, grid)
+                        # Number 10 leaves eight title cells in its 80x25 pane.
+                        assert lines[1][20:].count("qa-sourc") == 3, (name, lines[1])
+                        assert sum(line[:20].strip() == "qa-source.c" for line in lines) == 1, (name, grid)
                     elif case == "modal":
                         assert b"Open file: Enter accepts" in grid, (name, grid)
                     elif case == "tool":
@@ -204,13 +226,15 @@ def main():
     source_paths += sorted((root / "examples").glob("borland_sample*.h"))
     source_paths += [root / "examples/borland_editor.c", root / "examples/turbo_c.c", root / "examples/turbo_c_adapter.h"]
     provenance = {"scope": "Real native sample/VT cell and bundled-font raster QA",
+                  "producer_commit": run(["git", "-C", str(root), "rev-parse", "HEAD"]).stdout.decode().strip(),
                   "source_sha256": hashlib.sha256(source).hexdigest(),
                   "producer_sources": {str(path.relative_to(root)): digest(path) for path in source_paths},
                   "tools": {name: digest(build / name) for name in ("vt_render", "vt_gif")},
                   "capture_script_sha256": digest(__file__),
                   "compiler_fixture_sha256": digest(build / "borland/samples/sample_fake_compiler"),
                   "samples": {name: digest(build / "borland/samples" / name) for name in ("borland_editor", "turbo_c")},
-                  "cases": entries}
+                  "cases": entries,
+                  "contact_sheet": contact_sheet(output, entries)}
     (output / "manifest.json").write_text(json.dumps(provenance, indent=2) + "\n")
     print(f"native sample VT cells + rasters: {len(entries)} cases PASS")
 

@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
 import argparse
+import errno
 import fcntl
 import hashlib
 import json
@@ -13,6 +14,7 @@ import select
 import signal
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import time
@@ -33,45 +35,82 @@ def run(command, *, data=None, env=None):
 
 def capture_native(command, keys, env, cols, rows):
     """Keep draining through actual close; a timeout is not a successful capture."""
+    assert (callable(getattr(os, "waitid", None)) and
+            all(hasattr(os, name) for name in ("P_PID", "WEXITED", "WNOHANG", "WNOWAIT"))), \
+        "native capture requires waitid/WNOWAIT (qualified pinned Nix Python)"
     master, slave = pty.openpty()
-    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-    child = subprocess.Popen(command, stdin=slave, stdout=slave,
-                             stderr=subprocess.PIPE, env=env, start_new_session=True)
+    try:
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        child = subprocess.Popen(command, stdin=slave, stdout=slave,
+                                 stderr=subprocess.PIPE, env=env, start_new_session=True)
+    except BaseException:
+        os.close(slave)
+        os.close(master)
+        raise
     os.close(slave)
     wire = bytearray()
+    error = bytearray()
+    streams = {master: wire, child.stderr.fileno(): error}
     started = time.monotonic()
     sent_keys = False
     signalled = False
+    settled = False
+    leader_done = False
     try:
+        for descriptor in streams:
+            os.set_blocking(descriptor, False)
         while time.monotonic() - started < 6:
             elapsed = time.monotonic() - started
-            if not sent_keys and elapsed >= 0.2 and wire:
+            # WNOWAIT holds the leader identity until owned-group cleanup. Do
+            # not poll/wait (or Popen.send_signal, which polls) before cleanup.
+            leader_done = os.waitid(os.P_PID, child.pid,
+                                    os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+            if leader_done and not streams:
+                settled = True
+                break
+            if not leader_done and not sent_keys and elapsed >= 0.2 and wire:
                 assert os.write(master, keys) == len(keys)
                 sent_keys = True
-            if not signalled and elapsed >= 1.8:
-                child.send_signal(signal.SIGTERM)
+            if not leader_done and not signalled and elapsed >= 1.8:
+                os.kill(child.pid, signal.SIGTERM)
                 signalled = True
-            if select.select([master], [], [], 0.01)[0]:
+            # One bounded read per ready stream keeps PTY and final stderr
+            # fair under the same deadline, including inherited descriptors.
+            for descriptor in select.select(list(streams), [], [], 0.01)[0]:
                 try:
-                    data = os.read(master, 65536)
-                except OSError:
+                    data = os.read(descriptor, 65536)
+                except BlockingIOError:
+                    continue
+                except OSError as failure:
+                    if descriptor != master or failure.errno != errno.EIO:
+                        raise
                     data = b""
-                wire.extend(data)
-                if not data and child.poll() is not None:
-                    break
-            if child.poll() is not None and not select.select([master], [], [], 0)[0]:
-                break
-        if child.poll() is None:
-            raise AssertionError((command, "native child did not finish bounded close"))
-        error = child.stderr.read()
-        assert child.returncode == 0, (command, child.returncode, error)
-        return bytes(wire), error, child.returncode
+                if data:
+                    streams[descriptor].extend(data)
+                else:
+                    del streams[descriptor]
+        if not settled:
+            raise AssertionError((command, "native streams did not finish bounded close"))
     finally:
-        if child.poll() is None:
-            os.killpg(child.pid, signal.SIGKILL)
-            child.wait(timeout=1)
-        child.stderr.close()
-        os.close(master)
+        try:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except PermissionError as failure:
+                # Darwin reports EPERM for a held group with only zombies.
+                # Cleanup was still attempted; live/other-platform refusal
+                # remains an error. The leader has not been reaped or reused.
+                if sys.platform != "darwin" or failure.errno != errno.EPERM or not leader_done:
+                    raise
+        finally:
+            try:
+                child.wait(timeout=1)
+            finally:
+                child.stderr.close()
+                os.close(master)
+    assert child.returncode == 0, (command, child.returncode, bytes(error))
+    return bytes(wire), bytes(error), child.returncode
 
 
 def main():

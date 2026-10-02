@@ -254,7 +254,8 @@ class Samples(unittest.TestCase):
                 self.assertTrue(wait(lambda: b"AAAA" in wire))
                 wire.clear()
                 os.write(fd, b"Z")
-                self.assertTrue(wait(lambda: b"limit" in wire.lower()), bytes(wire[-512:]))
+                self.assertTrue(wait(lambda: b"limit" in wire.lower(),
+                                     seconds=8 if ARGS.sanitizer else 3), bytes(wire[-512:]))
                 self.assertIsNone(p.poll())
                 self.assertEqual(path.read_bytes(), original)
                 os.write(fd, b"\x1bx")
@@ -427,5 +428,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--build", required=True)
     parser.add_argument("--root", default=".")
+    parser.add_argument("--sanitizer", action="store_true",
+                        help="Allow the approved 8-second sanitized 1MiB status wait")
     ARGS, remaining = parser.parse_known_args()
     unittest.main(argv=[__file__, *remaining])

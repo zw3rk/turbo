@@ -53,10 +53,12 @@ int main(void) {
   {
     const char *readonly[] = {"sample", "--read-only", "source.c"};
     const char *refused[] = {"sample", "--read-only", "--demo", "source.c"};
-    CHECK(borland_sample_parse_args(3, readonly, "untitled.c", &parsed) == TURBO_C_OK);
+    CHECK(borland_sample_parse_args(3, readonly, "untitled.c", &parsed) ==
+          TURBO_C_OK);
     CHECK(parsed.read_only && !parsed.demo && !strcmp(parsed.path, "source.c"));
     saved = parsed;
-    CHECK(borland_sample_parse_args(4, refused, "untitled.c", &parsed) == TURBO_C_INVALID_ARGUMENT);
+    CHECK(borland_sample_parse_args(4, refused, "untitled.c", &parsed) ==
+          TURBO_C_INVALID_ARGUMENT);
     CHECK(!memcmp(&parsed, &saved, sizeof parsed));
   }
   CHECK(borland_sample_printable(tool, sizeof tool - 1u, output,

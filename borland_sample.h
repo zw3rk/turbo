@@ -255,6 +255,8 @@ static int sample_add_view_(SampleApp *app, SampleModel *model,
                                       &view.state) != TIMUI_BORLAND_OK)
     return 0;
   view.options = TIMUI_BORLAND_EDITOR_OPTIONS_INIT;
+  view.options.read_only = app->args.read_only && scope == 1;
+  view.options.writable = !view.options.read_only;
   view.title = title;
   view.frame_flags = TIMUI_BORLAND_FRAME_CLOSE | TIMUI_BORLAND_FRAME_ZOOM |
                      TIMUI_BORLAND_FRAME_RESIZE | TIMUI_BORLAND_FRAME_HSCROLL |
@@ -289,6 +291,8 @@ sample_enabled_(void *userdata,
   if (command == SAMPLE_CANCEL)
     return app->job.state == TURBO_C_JOB_RUNNING ||
            app->job.state == TURBO_C_JOB_STOPPING;
+  if (command == TIMUI_BORLAND_COMMAND_SAVE)
+    return context->writable;
   if (command == SAMPLE_COMPILE)
     return app->turbo && app->job.state == TURBO_C_JOB_IDLE &&
            context->writable;
@@ -440,6 +444,8 @@ static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root,
       app->turbo
           ? "F2 Save F3 Open F4 Reopen F7 Close F9 Compile F8 Cancel Alt-X Quit"
           : "F2 Save F3 Open F4 Reopen F7 Close F10 Menu Alt-X Quit";
+  if (app->args.read_only)
+    help = "Read-only: F3 Open F4 Reopen F7 Close F10 Menu Alt-X Quit";
   if (timui_borland_part_style(&app->context, &app->style,
                                TIMUI_BORLAND_PART_STATUS, 0, NULL, NULL, NULL,
                                &status_style) != TIMUI_BORLAND_OK ||
@@ -732,11 +738,13 @@ static int borland_sample_run(int argc, char **argv, bool turbo) {
     return 1;
   }
   if (args.help) {
-    printf("%s [PATH] [--ascii] [--frames N]\n"
+    printf("%s [PATH] [--ascii] [--read-only] [--frames N]\n"
            "  --demo PATH edits, undoes, saves, reopens and closes the "
            "selected file.\n"
            "  --frames N captures bounded interactive frames without scripted "
            "edits.\n"
+           "  --read-only disables file edits, Save and Compile; app dialogs "
+           "remain editable.\n"
            "  --compile-timeout-ms N  --cancel-compile (Turbo demo only)\n"
            "  Turbo: CC (default cc) and CFLAGS are literal argv, without "
            "shell evaluation.\n",

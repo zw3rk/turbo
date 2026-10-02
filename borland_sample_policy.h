@@ -9,7 +9,7 @@
 typedef struct {
   const char *path;
   uint64_t frames, compile_timeout_ms;
-  int demo, ascii, cancel_compile, help;
+  int demo, ascii, cancel_compile, help, read_only;
 } BorlandSampleArgs;
 
 static inline int borland_sample_number_(const char *text, uint64_t limit,
@@ -60,6 +60,8 @@ static inline TurboCResult borland_sample_parse_args(int argc,
       value.demo = 1;
     else if (!literal_path && !strcmp(arg, "--ascii"))
       value.ascii = 1;
+    else if (!literal_path && !strcmp(arg, "--read-only"))
+      value.read_only = 1;
     else if (!literal_path && !strcmp(arg, "--cancel-compile"))
       value.cancel_compile = 1;
     else if (!literal_path && !strcmp(arg, "--frames")) {
@@ -78,7 +80,8 @@ static inline TurboCResult borland_sample_parse_args(int argc,
       explicit_path = 1;
     }
   }
-  if ((value.demo && !explicit_path) || (value.cancel_compile && !value.demo))
+  if ((value.demo && (!explicit_path || value.read_only)) ||
+      (value.cancel_compile && !value.demo))
     return TURBO_C_INVALID_ARGUMENT;
   *out = value;
   return TURBO_C_OK;

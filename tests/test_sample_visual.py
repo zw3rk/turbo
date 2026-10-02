@@ -3,13 +3,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
 import argparse
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import pty
+import select
+import signal
 import struct
 import subprocess
 import tempfile
+import termios
+import time
 
 
 def digest(path):
@@ -23,6 +29,49 @@ def run(command, *, data=None, env=None):
     if result.returncode:
         raise AssertionError((command, result.returncode, result.stderr))
     return result
+
+
+def capture_native(command, keys, env, cols, rows):
+    """Keep draining through actual close; a timeout is not a successful capture."""
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+    child = subprocess.Popen(command, stdin=slave, stdout=slave,
+                             stderr=subprocess.PIPE, env=env, start_new_session=True)
+    os.close(slave)
+    wire = bytearray()
+    started = time.monotonic()
+    sent_keys = False
+    signalled = False
+    try:
+        while time.monotonic() - started < 6:
+            elapsed = time.monotonic() - started
+            if not sent_keys and elapsed >= 0.2 and wire:
+                assert os.write(master, keys) == len(keys)
+                sent_keys = True
+            if not signalled and elapsed >= 1.8:
+                child.send_signal(signal.SIGTERM)
+                signalled = True
+            if select.select([master], [], [], 0.01)[0]:
+                try:
+                    data = os.read(master, 65536)
+                except OSError:
+                    data = b""
+                wire.extend(data)
+                if not data and child.poll() is not None:
+                    break
+            if child.poll() is not None and not select.select([master], [], [], 0)[0]:
+                break
+        if child.poll() is None:
+            raise AssertionError((command, "native child did not finish bounded close"))
+        error = child.stderr.read()
+        assert child.returncode == 0, (command, child.returncode, error)
+        return bytes(wire), error, child.returncode
+    finally:
+        if child.poll() is None:
+            os.killpg(child.pid, signal.SIGKILL)
+            child.wait(timeout=1)
+        child.stderr.close()
+        os.close(master)
 
 
 def main():
@@ -56,12 +105,11 @@ def main():
                         if case == "three" else b"\x1bOR" if case == "modal"
                         else b"\x1b[20~" if case == "tool" else b"")
                 program = build / "borland/samples" / ("turbo_c" if case == "tool" else "borland_editor")
-                command = [str(build / "pty_drive"), "--cols", str(cols), "--rows", str(rows),
-                           "--run-ms", "1800", "--settle-ms", "10000", "--delay-ms", "1",
-                           "--out", str(raw), "--", str(program), str(path)]
+                command = [str(program), str(path)]
                 if case == "readonly":
                     command.append("--read-only")
-                capture = run(command, data=keys, env=env)
+                captured, capture_error, child_exit = capture_native(command, keys, env, cols, rows)
+                raw.write_bytes(captured)
                 rendered = run([str(build / "vt_render"), "--cols", str(cols), "--rows", str(rows), str(raw)])
                 text.write_bytes(rendered.stdout)
                 lines = rendered.stdout.decode("utf-8").splitlines()
@@ -95,9 +143,12 @@ def main():
                 assert width > 0 and height == rows * 20, (name, width, height)
                 entries.append({"case": name, "columns": cols, "rows": rows,
                                 "command": command, "input_hex": keys.hex(),
+                                "capture": {"kind": "native PTY", "keys_after_seconds": 0.2,
+                                            "termination_after_seconds": 1.8,
+                                            "drain_deadline_seconds": 6, "child_exit": child_exit},
                                 "raw_sha256": digest(raw), "cells_sha256": digest(text),
                                 "png_sha256": digest(png), "png_pixels": [width, height],
-                                "capture_stderr": capture.stderr.decode(errors="replace"),
+                                "capture_stderr": capture_error.decode(errors="replace"),
                                 "raster_stderr": raster.stderr.decode(errors="replace")})
     root = Path(args.root).resolve()
     source_paths = [root / "include/timui.h", root / "include/timui_borland.h"]
@@ -108,7 +159,7 @@ def main():
     provenance = {"scope": "Real native sample/VT cell and bundled-font raster QA",
                   "source_sha256": hashlib.sha256(source).hexdigest(),
                   "producer_sources": {str(path.relative_to(root)): digest(path) for path in source_paths},
-                  "tools": {name: digest(build / name) for name in ("pty_drive", "vt_render", "vt_gif")},
+                  "tools": {name: digest(build / name) for name in ("vt_render", "vt_gif")},
                   "samples": {name: digest(build / "borland/samples" / name) for name in ("borland_editor", "turbo_c")},
                   "cases": entries}
     (output / "manifest.json").write_text(json.dumps(provenance, indent=2) + "\n")

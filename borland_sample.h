@@ -188,12 +188,13 @@ static TimuiBorlandResult sample_ack_(SampleApp *app, SampleModel *model,
                                       const TimuiBorlandWorkbenchAction *action,
                                       bool accepted) {
   uint64_t epoch = model->value.workspace.epoch;
-  if (epoch == UINT64_MAX)
+  if (accepted && epoch == UINT64_MAX)
     return TIMUI_BORLAND_LIMIT;
-  model->value.workspace.epoch = epoch + 1u;
+  model->value.workspace.epoch = accepted ? epoch + 1u : epoch;
   return timui_borland_workbench_editor_barrier_ack(
       app->workbench, model->value.workspace.barrier.id,
-      action->request.event_id, accepted, epoch + 1u, &model->value);
+      action->request.event_id, accepted, model->value.workspace.epoch,
+      &model->value);
 }
 static TimuiBorlandTextOptions sample_text_options_(uint64_t id,
                                                     uint64_t generation) {

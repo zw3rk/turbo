@@ -61,6 +61,27 @@ class Samples(unittest.TestCase):
             env=env, timeout=12, check=False,
         )
 
+    def screen_predicate(self, directory, previous, wire, present, absent=()):
+        last_size, cells = -1, b""
+
+        def visible():
+            nonlocal last_size, cells
+            if last_size != len(wire):
+                raw = Path(directory) / "search-screen.raw"
+                raw.write_bytes(previous + wire)
+                rendered = subprocess.run(
+                    [str(Path(ARGS.build).resolve().parent.parent / "vt_render"),
+                     "--cols", "80", "--rows", "24", str(raw)],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    timeout=1, check=False,
+                )
+                self.assertEqual(rendered.returncode, 0, rendered.stderr)
+                cells, last_size = rendered.stdout, len(wire)
+            return (all(value in cells for value in present)
+                    and all(value not in cells for value in absent))
+
+        return visible
+
     def test_generic_roundtrip_and_shared_views(self):
         with tempfile.TemporaryDirectory(prefix="timui-borland-sample-") as d:
             path = Path(d) / "file with spaces;$.txt"
@@ -253,11 +274,16 @@ class Samples(unittest.TestCase):
                 # Both modal barriers retain and reroute the following input.
                 os.write(fd, b"\x06beta\rX\x1bOQ")
                 self.assertTrue(wait(lambda: path.read_bytes() == b"alpha X alpha\r\n"))
+                previous_screen = bytes(wire)
                 wire.clear()
                 os.write(fd, b"\x06ignored")
                 self.assertTrue(wait(lambda: b"Find" in wire))
                 os.write(fd, b"\x1b")
-                self.assertTrue(wait(lambda: b"Cancelled" in wire))
+                self.assertTrue(wait(self.screen_predicate(
+                    d, previous_screen, wire,
+                    (b"Cancelled Search", b"alpha X alpha"), (b"Find:",))))
+                self.assertIsNone(p.poll())
+                self.assertEqual(path.read_bytes(), b"alpha X alpha\r\n")
                 os.write(fd, b"\x1bOQ\x1bx")
                 self.assertTrue(wait(lambda: p.poll() is not None))
                 self.assertEqual(p.returncode, 0)
@@ -291,11 +317,18 @@ class Samples(unittest.TestCase):
                 self.assertTrue(wait(lambda: path.read_bytes() == b"omega beta omega\r\n"))
                 os.write(fd, b"\x1b[23~\x1bOQ")  # F11: one undo restores all matches.
                 self.assertTrue(wait(lambda: path.read_bytes() == original))
+                previous_screen = bytes(wire)
                 wire.clear()
                 os.write(fd, b"\x12alpha\rdiscarded")
-                self.assertTrue(wait(lambda: b"Replacement" in wire))
+                self.assertTrue(wait(self.screen_predicate(
+                    d, previous_screen, wire,
+                    (b"Replacement: Enter replaces all", b"discarded"))))
                 os.write(fd, b"\x1b")
-                self.assertTrue(wait(lambda: b"Cancelled" in wire))
+                self.assertTrue(wait(self.screen_predicate(
+                    d, previous_screen, wire,
+                    (b"Cancelled Search", b"alpha beta alpha"), (b"Replacement:",))))
+                self.assertIsNone(p.poll())
+                self.assertEqual(path.read_bytes(), original)
                 os.write(fd, b"\x1bOQ\x1bx")
                 self.assertTrue(wait(lambda: p.poll() is not None))
                 self.assertEqual(p.returncode, 0)

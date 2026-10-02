@@ -20,7 +20,8 @@ int main(int argc, char **argv) {
     return 9;
   for (i = 0; i < argc; ++i)
     fprintf(record, "%s\n", argv[i]);
-  fprintf(record, "STDIN:%s\n", read(STDIN_FILENO, &c, 1) == 0 ? "EOF" : "DATA");
+  fprintf(record, "STDIN:%s\n",
+          read(STDIN_FILENO, &c, 1) == 0 ? "EOF" : "DATA");
   if (fclose(record))
     return 10;
   fputs("compiler stdout:one\nstdout:two\n\033]52;c;compiler\a\n", stdout);

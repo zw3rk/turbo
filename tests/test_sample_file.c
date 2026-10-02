@@ -8,7 +8,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "../../examples/borland_sample_file.h"
-#define CHECK(x) do { if (!(x)) { fprintf(stderr, "sample file:%d: %s\n", __LINE__, #x); return 1; } } while (0)
+#define CHECK(x)                                                               \
+  do {                                                                         \
+    if (!(x)) {                                                                \
+      fprintf(stderr, "sample file:%d: %s\n", __LINE__, #x);                   \
+      return 1;                                                                \
+    }                                                                          \
+  } while (0)
 int main(void) {
   char directory[] = "/tmp/timui-sample-file-XXXXXX";
   char path[256], link[256], absent[256];
@@ -21,10 +27,12 @@ int main(void) {
   CHECK(snprintf(link, sizeof link, "%s/link.c", directory) > 0);
   CHECK(snprintf(absent, sizeof absent, "%s/absent.c", directory) > 0);
   fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
-  CHECK(fd >= 0 && write(fd, bytes, sizeof bytes - 1u) == (ssize_t)(sizeof bytes - 1u));
+  CHECK(fd >= 0 &&
+        write(fd, bytes, sizeof bytes - 1u) == (ssize_t)(sizeof bytes - 1u));
   CHECK(close(fd) == 0);
   CHECK(borland_sample_read_file(path, 0, &loaded) == TURBO_C_OK);
-  CHECK(loaded.len == sizeof bytes - 1u && !memcmp(loaded.ptr, bytes, loaded.len));
+  CHECK(loaded.len == sizeof bytes - 1u &&
+        !memcmp(loaded.ptr, bytes, loaded.len));
   CHECK(loaded.ptr[loaded.len] == 0);
   saved = loaded;
   CHECK(borland_sample_read_file(path, 0, &loaded) == TURBO_C_BUSY);

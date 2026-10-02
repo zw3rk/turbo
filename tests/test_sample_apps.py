@@ -20,10 +20,10 @@ ARGS = None
 
 class Samples(unittest.TestCase):
     @contextlib.contextmanager
-    def interactive(self, name, path, env=None):
+    def interactive(self, name, path, env=None, args=()):
         master, slave = pty.openpty()
         child = subprocess.Popen(
-            [str(Path(ARGS.build).resolve() / name), str(path)],
+            [str(Path(ARGS.build).resolve() / name), str(path), *args],
             stdin=slave, stdout=slave, stderr=subprocess.PIPE,
             env=env, start_new_session=True,
         )
@@ -413,6 +413,23 @@ class Samples(unittest.TestCase):
                 os.write(fd, b"\x1bx")
                 self.assertTrue(wait(lambda: p.poll() is not None))
                 self.assertEqual(p.returncode, 0)
+
+    def test_read_only_files_keep_open_dialog_editable_and_quit_reachable(self):
+        with tempfile.TemporaryDirectory(prefix="timui-borland-readonly-") as d:
+            first, second, record = Path(d) / "first.c", Path(d) / "second.c", Path(d) / "argv.txt"
+            first.write_bytes(b"alpha\r\n")
+            second.write_bytes(b"second\r\n")
+            for name in ("borland_editor", "turbo_c"):
+                with self.interactive(name, first, self.compiler_env(record), args=("--read-only",)) as (p, fd, wire, wait):
+                    self.assertTrue(wait(lambda: b"alpha" in wire))
+                    os.write(fd, b"E\x1bOQ\x1b[20~\x1bOR" + os.fsencode(second) + b"\rZ\x1bOQ")
+                    self.assertTrue(wait(lambda: b"second" in wire))
+                    self.assertEqual(first.read_bytes(), b"alpha\r\n")
+                    self.assertEqual(second.read_bytes(), b"second\r\n")
+                    self.assertFalse(record.exists())
+                    os.write(fd, b"\x1bx")
+                    self.assertTrue(wait(lambda: p.poll() is not None))
+                    self.assertEqual(p.returncode, 0)
 
     def test_public_facade_only(self):
         for name in ("borland_editor.c", "turbo_c.c", "borland_sample.h",

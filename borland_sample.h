@@ -481,42 +481,57 @@ static int sample_job_poll_(SampleApp *app) {
   return 1;
 }
 static int sample_command_help_(SampleApp *app, TimuiFrame *frame,
-                                 TimuiRect rect, TimuiStyle style) {
-  static const uint64_t editor[] = {
-      TIMUI_BORLAND_COMMAND_SAVE, SAMPLE_OPEN, TIMUI_BORLAND_COMMAND_FILES,
-      SAMPLE_REOPEN, TIMUI_BORLAND_COMMAND_CLOSE, TIMUI_BORLAND_COMMAND_MENU,
-      SAMPLE_QUIT};
-  static const uint64_t turbo[] = {
-      TIMUI_BORLAND_COMMAND_SAVE, SAMPLE_OPEN, TIMUI_BORLAND_COMMAND_FILES,
-      SAMPLE_REOPEN, TIMUI_BORLAND_COMMAND_CLOSE, SAMPLE_COMPILE, SAMPLE_CANCEL,
-      SAMPLE_QUIT};
-  static const uint64_t readonly[] = {
-      SAMPLE_OPEN, SAMPLE_REOPEN, TIMUI_BORLAND_COMMAND_CLOSE,
-      TIMUI_BORLAND_COMMAND_MENU, SAMPLE_QUIT};
-  const uint64_t *ids = app->args.read_only ? readonly : app->turbo ? turbo : editor;
-  size_t count = app->args.read_only
-                     ? sizeof readonly / sizeof readonly[0]
-                     : app->turbo ? sizeof turbo / sizeof turbo[0]
-                                  : sizeof editor / sizeof editor[0];
+                                TimuiRect rect, TimuiStyle style) {
+  static const uint64_t editor[] = {TIMUI_BORLAND_COMMAND_SAVE,
+                                    SAMPLE_OPEN,
+                                    TIMUI_BORLAND_COMMAND_FILES,
+                                    SAMPLE_REOPEN,
+                                    TIMUI_BORLAND_COMMAND_CLOSE,
+                                    TIMUI_BORLAND_COMMAND_MENU,
+                                    SAMPLE_QUIT};
+  static const uint64_t turbo[] = {TIMUI_BORLAND_COMMAND_SAVE,
+                                   SAMPLE_OPEN,
+                                   TIMUI_BORLAND_COMMAND_FILES,
+                                   SAMPLE_REOPEN,
+                                   TIMUI_BORLAND_COMMAND_CLOSE,
+                                   SAMPLE_COMPILE,
+                                   SAMPLE_CANCEL,
+                                   SAMPLE_QUIT};
+  static const uint64_t readonly[] = {SAMPLE_OPEN, SAMPLE_REOPEN,
+                                      TIMUI_BORLAND_COMMAND_CLOSE,
+                                      TIMUI_BORLAND_COMMAND_MENU, SAMPLE_QUIT};
+  const uint64_t *ids = app->args.read_only ? readonly
+                        : app->turbo        ? turbo
+                                            : editor;
+  size_t count = app->args.read_only ? sizeof readonly / sizeof readonly[0]
+                 : app->turbo        ? sizeof turbo / sizeof turbo[0]
+                                     : sizeof editor / sizeof editor[0];
   TimuiTextSpan spans[32];
-  TimuiTextBlockOptions options = {TIMUI_TEXT_WRAP_NONE, TIMUI_TEXT_ALIGN_START, 1};
+  TimuiTextBlockOptions options = {TIMUI_TEXT_WRAP_NONE, TIMUI_TEXT_ALIGN_START,
+                                   1};
   int at = 0;
   size_t i;
   if (app->args.read_only)
-    spans[at++] = (TimuiTextSpan){{"Read-only: ", 11}, style, NULL,
-                                  TIMUI_TEXT_SPAN_STYLE};
+    spans[at++] = (TimuiTextSpan){
+        {"Read-only: ", 11}, style, NULL, TIMUI_TEXT_SPAN_STYLE};
   for (i = 0; i < count; ++i) {
     TimuiBorlandCommand command;
-    if (timui_borland_workbench_editor_command(app->workbench, ids[i], &command) !=
-        TIMUI_BORLAND_OK)
+    if (timui_borland_workbench_editor_command(app->workbench, ids[i],
+                                               &command) != TIMUI_BORLAND_OK)
       return 0;
     if (command.shortcut.len) {
-      spans[at++] = (TimuiTextSpan){{command.shortcut.ptr, command.shortcut.len},
-                                    style, NULL, TIMUI_TEXT_SPAN_STYLE};
-      spans[at++] = (TimuiTextSpan){{" ", 1}, style, NULL, TIMUI_TEXT_SPAN_STYLE};
+      spans[at++] =
+          (TimuiTextSpan){{command.shortcut.ptr, command.shortcut.len},
+                          style,
+                          NULL,
+                          TIMUI_TEXT_SPAN_STYLE};
+      spans[at++] =
+          (TimuiTextSpan){{" ", 1}, style, NULL, TIMUI_TEXT_SPAN_STYLE};
     }
-    spans[at++] = (TimuiTextSpan){{command.label.ptr, command.label.len}, style,
-                                  NULL, TIMUI_TEXT_SPAN_STYLE};
+    spans[at++] = (TimuiTextSpan){{command.label.ptr, command.label.len},
+                                  style,
+                                  NULL,
+                                  TIMUI_TEXT_SPAN_STYLE};
     spans[at++] = (TimuiTextSpan){{" ", 1}, style, NULL, TIMUI_TEXT_SPAN_STYLE};
   }
   (void)timui_text_block(frame, rect, spans, at, options);

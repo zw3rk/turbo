@@ -134,6 +134,14 @@ class RunSample(unittest.TestCase):
 
     def resumed(self, child, fd, wire, status, columns=80, rows=25):
         self.assertTrue(self.wait(fd, wire, lambda:
+            status.encode() + b"; press Enter to return to the IDE" in wire),
+            bytes(wire[-1500:]))
+        self.pump(fd, wire, 0.12)
+        self.assertEqual(wire.count(b"\x1b[?1049h"), 1,
+                         "Run hid the user screen before acknowledgement")
+        self.assertIsNone(child.poll())
+        os.write(fd, b"\n")
+        self.assertTrue(self.wait(fd, wire, lambda:
             wire.count(b"\x1b[?1049h") >= 2
             and status in self.screen(wire, columns, rows)), bytes(wire[-1500:]))
         self.assertIsNone(child.poll())

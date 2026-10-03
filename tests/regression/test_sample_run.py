@@ -337,6 +337,32 @@ class RunSample(unittest.TestCase):
                     path.read_bytes() == b"alpha!?\r\n"))
                 self.quit(child, fd, wire, before)
 
+    def test_optional_emacs_help_describes_its_subset(self):
+        for extra in ((), ("--keys", "emacs")):
+            with self.subTest(keys=extra), tempfile.TemporaryDirectory(prefix="timui-run-key-help-") as directory:
+                with self.app(directory, extra=extra) as (child, fd, wire, path, record, executed, entered, before):
+                    os.write(fd, b"\x1bOP")
+                    self.assertTrue(self.wait(fd, wire, lambda:
+                        "Help: Esc/F1 closes" in self.screen(wire)))
+                    os.write(fd, b"\x1b[1;5F")
+                    if extra:
+                        self.assertTrue(self.wait(fd, wire, lambda:
+                            "One clipboard; no kill ring." in self.screen(wire)))
+                        screen = self.screen(wire)
+                        self.assertIn("Ctrl-A/E line start/end", screen)
+                        self.assertIn("Ctrl-B/F left/right", screen)
+                        self.assertIn("Ctrl-P/N up/down", screen)
+                        self.assertIn("Ctrl-D delete; Ctrl-K kill line", screen)
+                        self.assertIn("Ctrl-Y paste; Ctrl-W/Alt-W cut/copy", screen)
+                        self.assertIn("Alt-B/F words", screen)
+                    else:
+                        self.assertTrue(self.wait(fd, wire, lambda:
+                            "Use arrows/PgUp/PgDn" in self.screen(wire)))
+                        self.assertNotIn("One clipboard; no kill ring", self.screen(wire))
+                    self.assertEqual(path.read_bytes(), b"alpha\r\n")
+                    os.write(fd, b"\x1b[27u")
+                    self.quit(child, fd, wire, before)
+
     def test_readonly_and_editor_do_not_run(self):
         for name, extra in (("turbo_c", ("--read-only",)), ("borland_editor", ())):
             with self.subTest(sample=name), tempfile.TemporaryDirectory(prefix="timui-run-disabled-") as directory:

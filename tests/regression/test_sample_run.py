@@ -316,6 +316,27 @@ class RunSample(unittest.TestCase):
                 self.assertTrue(self.wait(fd, wire, lambda: path.read_bytes() == b"Zalpha\r\n"))
                 self.quit(child, fd, wire, before)
 
+    def test_emacs_profile_and_function_keys_survive_run(self):
+        with tempfile.TemporaryDirectory(prefix="timui-run-emacs-") as directory:
+            with self.app(directory, extra=("--keys", "emacs")) as (child, fd, wire, path, record, executed, entered, before):
+                os.write(fd, b"\x05!\x01\x0b\x19\x05\x1bOQ")
+                self.assertTrue(self.wait(fd, wire, lambda:
+                    path.read_bytes() == b"alpha!\r\n"))
+                os.write(fd, b"\x1bOP")
+                self.assertTrue(self.wait(fd, wire, lambda:
+                    "Help: Esc/F1 closes" in self.screen(wire)))
+                os.write(fd, b"\x1b[27u" + RUN)
+                output = self.ready(fd, wire, executed)
+                self.assertEqual(record.read_bytes(), b"alpha!\r\n")
+                os.write(fd, b"emacs\n")
+                self.resumed(child, fd, wire, "Run exited: 7")
+                self.assertEqual(entered.read_bytes(), b"emacs")
+                self.assertFalse(output.exists())
+                os.write(fd, b"\x01\x0b\x19\x05?\x1bOQ")
+                self.assertTrue(self.wait(fd, wire, lambda:
+                    path.read_bytes() == b"alpha!?\r\n"))
+                self.quit(child, fd, wire, before)
+
     def test_readonly_and_editor_do_not_run(self):
         for name, extra in (("turbo_c", ("--read-only",)), ("borland_editor", ())):
             with self.subTest(sample=name), tempfile.TemporaryDirectory(prefix="timui-run-disabled-") as directory:

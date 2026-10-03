@@ -710,9 +710,11 @@ static int sample_outcome_(SampleApp *app,
   }
   return outcome->result == TIMUI_BORLAND_OK && sample_effects_(app, box);
 }
-/* Controlled frame wiring. The facade owns ordered routing,
- * editor hit math, mutations, shared-view rebase, paste and clipboard state. */
-static int sample_frame_(SampleApp *app, TimuiFrame *frame) {
+/* Controlled frame wiring. The facade owns ordered routing, editor hit math,
+ * mutations, shared-view rebase, paste and clipboard state.
+ * Private explicit UI time for the native clock seam; I/O keeps real time.
+ * See docs/research/turbo-c-testing/REVIEW.md, C07/C08. */
+static int sample_frame_at_(SampleApp *app, TimuiFrame *frame, uint64_t now_ms) {
   TimuiRect root = timui_root(frame), tool = TIMUI_RECT(0, 0, 0, 0);
   TimuiBorlandWorkbenchEditorInput input;
   TimuiBorlandWorkbenchProposal *proposal = app->proposal, *slot[1] = {NULL};
@@ -743,7 +745,7 @@ static int sample_frame_(SampleApp *app, TimuiFrame *frame) {
                 app->workbench, app->desktop) != TIMUI_BORLAND_OK)
     ok = 0;
   memset(&input, 0, sizeof input);
-  input.now_ms = timui_now_ms();
+  input.now_ms = now_ms;
   if (ok) {
     if (!sample_search_ack_(app) || !sample_settle_(app))
       app->retry = true;
@@ -793,6 +795,9 @@ static int sample_frame_(SampleApp *app, TimuiFrame *frame) {
   timui_borland_workbench_proposal_release(&proposal);
   ++app->rendered;
   return ok;
+}
+static int sample_frame_(SampleApp *app, TimuiFrame *frame) {
+  return sample_frame_at_(app, frame, timui_now_ms());
 }
 /* Query the configured output terminal between frames. Scripted demos own
  * their geometry; non-tty and transient zero-size reports keep the accepted

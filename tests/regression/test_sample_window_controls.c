@@ -35,8 +35,8 @@ static int controls_painted_close_(SampleApp *app, int y) {
   return found;
 }
 
-static TimuiBorlandWindowState controls_front_(SampleApp *app,
-                                               TimuiBorlandFrameLayout *layout) {
+static TimuiBorlandWindowState
+controls_front_(SampleApp *app, TimuiBorlandFrameLayout *layout) {
   SampleModel model;
   TimuiBorlandFrameSpec spec = {0};
   TimuiBorlandWindowState window;
@@ -67,7 +67,7 @@ static TimuiBorlandWindowState controls_front_(SampleApp *app,
 }
 
 static void controls_mouse_(SampleApp *app, int code, int x, int y,
-                             bool release) {
+                            bool release) {
   char input[80];
   int length = snprintf(input, sizeof input, "\033[<%d;%d;%d%c", code, x + 1,
                         y + 1, release ? 'm' : 'M');
@@ -77,8 +77,9 @@ static void controls_mouse_(SampleApp *app, int code, int x, int y,
     SampleModel model;
     assert(timui_input_status(app->ui, &status) == TIMUI_OK);
     assert(sample_model_(app, &model));
-    fprintf(stderr, "mouse code=%d at %d,%d release=%d stalled: queued=%d "
-                    "maintenance=%d retry=%d failed=%d capture=%d error=%s\n",
+    fprintf(stderr,
+            "mouse code=%d at %d,%d release=%d stalled: queued=%d "
+            "maintenance=%d retry=%d failed=%d capture=%d error=%s\n",
             code, x, y, release, status.queued, status.maintenance_pending,
             app->retry, app->failed, model.value.workspace.capture.kind,
             app->error);
@@ -89,8 +90,8 @@ static void controls_mouse_(SampleApp *app, int code, int x, int y,
 static void controls_burst_drag_(SampleApp *app, int x, int y, int dy) {
   char input[160];
   int length = snprintf(input, sizeof input,
-                        "\033[<0;%d;%dM\033[<32;%d;%dM\033[<0;%d;%dm",
-                        x + 1, y + 1, x + 1, y + dy + 1, x + 1, y + dy + 1);
+                        "\033[<0;%d;%dM\033[<32;%d;%dM\033[<0;%d;%dm", x + 1,
+                        y + 1, x + 1, y + dy + 1, x + 1, y + dy + 1);
   assert(length > 0 && (size_t)length < sizeof input);
   assert(sample_native_keys_(app, input));
 }
@@ -122,9 +123,10 @@ int main(void) {
   app = sample_native_open_(path, sink, NULL);
   before = controls_front_(app, &layout);
   printf("initial logical rectangle %d,%d %dx%d; visible title %d,%d %dx%d; "
-         "close glyph %d,%d\n", before.rect.x, before.rect.y, before.rect.w,
-         before.rect.h, layout.title.x, layout.title.y, layout.title.w,
-         layout.title.h, layout.close.x, layout.close.y);
+         "close glyph %d,%d\n",
+         before.rect.x, before.rect.y, before.rect.w, before.rect.h,
+         layout.title.x, layout.title.y, layout.title.w, layout.title.h,
+         layout.close.x, layout.close.y);
   fflush(stdout);
   x = layout.title.x + layout.title.w / 2;
   y = layout.title.y;
@@ -135,8 +137,8 @@ int main(void) {
   controls_settled_(app, 2);
   after = controls_front_(app, &layout);
   printf("after downward drag rectangle %d,%d %dx%d; close glyph %d,%d\n",
-         after.rect.x, after.rect.y, after.rect.w, after.rect.h,
-         layout.close.x, layout.close.y);
+         after.rect.x, after.rect.y, after.rect.w, after.rect.h, layout.close.x,
+         layout.close.y);
   fflush(stdout);
   assert(after.id == before.id);
   /* Control: moving upward does change the window, then moving downward

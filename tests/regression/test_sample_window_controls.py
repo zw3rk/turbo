@@ -57,6 +57,9 @@ class WindowControls(unittest.TestCase):
                     fixture.settle(fd, wire)
                     self.assertEqual(len(circles()), 2)
                     initial_y = circles()[-1][1]
+                    print(f"{name} 299x81: circle={circles()[-1]}, "
+                          f"drag=({screen()[initial_y].index(path.name) + len(path.name) // 2}, "
+                          f"{initial_y})", flush=True)
                     self.assertEqual(drag(5), initial_y)
                     self.assertEqual(drag(-2), initial_y - 2)
                     self.assertEqual(drag(2), initial_y)

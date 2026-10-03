@@ -449,7 +449,8 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
   options.max_effect_bytes = 16u * 1024u * 1024u;
   memset(&config, 0, sizeof config);
   config.style = app->style;
-  config.keymap = TIMUI_BORLAND_KEYMAP_BORLAND;
+  config.keymap = app->args.emacs_keys ? TIMUI_BORLAND_KEYMAP_EMACS
+                                       : TIMUI_BORLAND_KEYMAP_BORLAND;
   config.commands = commands;
   config.command_count = sizeof commands / sizeof commands[0];
   config.bindings = bindings;
@@ -896,6 +897,7 @@ static int borland_sample_run(int argc, char **argv, bool turbo) {
   }
   if (args.help) {
     printf("%s [PATH] [--ascii] [--read-only] [--frames N]\n"
+           "  --keys borland|emacs selects editing keys (default borland).\n"
            "  --demo PATH edits, undoes, saves, reopens and closes the "
            "selected file.\n"
            "  --frames N captures bounded interactive frames without scripted "

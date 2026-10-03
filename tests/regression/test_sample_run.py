@@ -227,10 +227,9 @@ class RunSample(unittest.TestCase):
                 os.write(fd, release + b"Z\x1bOQ")
                 self.assertTrue(self.wait(fd, wire, lambda:
                     path.read_bytes() == b"alZpha\r\n"), bytes(wire[-1600:]))
-                # Wheel packets must not create a capture that steals a later
-                # content click. An empty scrollbar range is a valid no-op.
-                os.write(fd, f"\x1b[<64;{column + 1};{row + 1}M".encode())
+                # Wheel down/up must not steal a later content click.
                 os.write(fd, f"\x1b[<65;{column + 1};{row + 1}M".encode())
+                os.write(fd, f"\x1b[<64;{column + 1};{row + 1}M".encode())
                 os.write(fd, press + release + b"Y\x1bOQ")
                 self.assertTrue(self.wait(fd, wire, lambda:
                     path.read_bytes() == b"alYZpha\r\n"))

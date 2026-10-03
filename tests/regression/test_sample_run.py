@@ -145,10 +145,10 @@ class RunSample(unittest.TestCase):
             wire.count(b"\x1b[?1049h") >= 2
             and status in self.screen(wire, columns, rows)), bytes(wire[-1500:]))
         self.assertIsNone(child.poll())
-        os.write(fd, b"\x1b[21~")
+        os.write(fd, b"\x1b[21~\r")
         self.assertTrue(self.wait(fd, wire, lambda:
             "Open file" in self.screen(wire, columns, rows)))
-        os.write(fd, b"\x1b[27u")
+        os.write(fd, b"\x1b[27u\x1b[27u")
 
     def quit(self, child, fd, wire, before):
         os.write(fd, b"\x1bx")

@@ -215,7 +215,8 @@ class RunSample(unittest.TestCase):
                 os.write(fd, b"\n")
                 self.assertTrue(self.wait(fd, wire, lambda:
                     wire.count(b"\x1b[?1049h") == 2
-                    and "Run exited: 7" in self.screen(wire)))
+                    and "Run exited: 7" in self.screen(wire)
+                    and "alpha" in self.screen(wire)))
                 lines = self.screen(wire).splitlines()
                 row = max(i for i, line in enumerate(lines) if "alpha" in line)
                 column = lines[row].index("alpha") + 2

@@ -316,6 +316,153 @@ static void help_registry_(bool turbo) {
   preserved_(app, &before, true);
   close_(&fixture);
 }
+static bool rect_equal_(TimuiRect a, TimuiRect b) {
+  return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+static bool windows_preserved_(const SampleModel *before,
+                               const SampleModel *after, const char *key) {
+  size_t i, j;
+  bool same = true;
+  for (i = 0; i < before->value.workspace.window_count; ++i) {
+    const TimuiBorlandWindowState *old = &before->windows[i];
+    for (j = 0; j < after->value.workspace.window_count; ++j)
+      if (after->windows[j].id == old->id)
+        break;
+    assert(j < after->value.workspace.window_count);
+    if (!rect_equal_(old->rect, after->windows[j].rect) ||
+        !rect_equal_(old->restore_rect, after->windows[j].restore_rect) ||
+        old->maximized != after->windows[j].maximized) {
+      fprintf(stderr,
+              "Help %s moved window %llu: (%d,%d,%d,%d) -> "
+              "(%d,%d,%d,%d)\n",
+              key, (unsigned long long)old->id, old->rect.x, old->rect.y,
+              old->rect.w, old->rect.h, after->windows[j].rect.x,
+              after->windows[j].rect.y, after->windows[j].rect.w,
+              after->windows[j].rect.h);
+      same = false;
+    }
+  }
+  return same;
+}
+static bool modal_window_command_(bool turbo, size_t which) {
+  static const char *keys[] = {"\033[15;5~", "\033[15;2~", "\033[17~",
+                               "\033[17;2~"};
+  static const char *names[] = {"Tile", "Cascade", "Next", "Previous"};
+  ClassicFixture fixture = open_(turbo, false);
+  SampleApp *app = fixture.app;
+  ClassicSource before, after;
+  SampleModel help, changed;
+  size_t i;
+  bool kept, moved = false;
+  app->args.path = fixture.path;
+  before = source_(app);
+  /* Positive: the same layout/cycling command remains effective normally. */
+  assert(sample_native_keys_(app, keys[which]));
+  after = source_(app);
+  if (which < 2) {
+    for (i = 0; i < before.model.value.workspace.window_count; ++i) {
+      size_t j;
+      for (j = 0; j < after.model.value.workspace.window_count; ++j)
+        if (after.model.windows[j].id == before.model.windows[i].id)
+          break;
+      assert(j < after.model.value.workspace.window_count);
+      moved = moved || !rect_equal_(before.model.windows[i].rect,
+                                    after.model.windows[j].rect);
+    }
+    assert(moved);
+  } else
+    assert(before.model.value.workspace.active_window !=
+           after.model.value.workspace.active_window);
+  assert(before.length == after.length &&
+         !memcmp(before.bytes, after.bytes, before.length) &&
+         before.revision == after.revision &&
+         before.state_id == after.state_id);
+  /* Cascade must start from a different arrangement in its negative control. */
+  if (which == 1) {
+    assert(sample_native_keys_(app, keys[0]));
+    after = source_(app);
+  }
+  before = after;
+  assert(sample_native_keys_(app, "\033OP") && app->modal &&
+         help_painted_(app) && sample_model_(app, &help));
+  assert(sample_native_keys_(app, keys[which]) && app->modal &&
+         sample_model_(app, &changed));
+  kept = windows_preserved_(&before.model, &changed, names[which]);
+  if (changed.value.workspace.active_window !=
+          help.value.workspace.active_window ||
+      !help_painted_(app)) {
+    fprintf(stderr, "Help %s changed active window %llu -> %llu or hid Help\n",
+            names[which],
+            (unsigned long long)help.value.workspace.active_window,
+            (unsigned long long)changed.value.workspace.active_window);
+    kept = false;
+  }
+  for (i = 0; i < help.value.workspace.window_count; ++i)
+    if (help.windows[i].id != changed.windows[i].id)
+      kept = false;
+  preserved_(app, &before, false);
+  assert(sample_native_keys_(app, "\033[27u") && !app->modal);
+  after = source_(app);
+  kept = windows_preserved_(&before.model, &after.model, names[which]) && kept;
+  preserved_(app, &before, true);
+  close_(&fixture);
+  return kept;
+}
+static void help_search_history_(void) {
+  ClassicFixture fixture = open_(true, false);
+  SampleApp *app = fixture.app;
+  ClassicSource before, edited;
+  TimuiBorlandTextSnapshot prompt;
+  TimuiBorlandWorkbenchOwnedAction *search;
+  uint64_t prompt_id, prompt_revision, prompt_state;
+  app->args.path = fixture.path;
+  /* Two separate edits, then one Undo populate both sides of history. */
+  assert(sample_native_keys_(app, "Z\033[CX"));
+  edited = source_(app);
+  assert(sample_native_keys_(app, "\033[23~"));
+  assert(timui_borland_text_can_undo(app->files[0].text) &&
+         timui_borland_text_can_redo(app->files[0].text));
+  before = source_(app);
+  assert(sample_native_keys_(app, "\033OP\033[23~\033[24~\032\031") &&
+         app->modal && help_painted_(app));
+  preserved_(app, &before, false);
+  assert(timui_borland_text_can_undo(app->files[0].text) &&
+         timui_borland_text_can_redo(app->files[0].text));
+  assert(sample_native_keys_(app, "\033[27u") && !app->modal);
+  preserved_(app, &before, true);
+  /* F1 while a populated Search prompt is live preserves its owned request. */
+  assert(sample_native_keys_(app, "\006alp") && app->modal &&
+         app->search.request);
+  search = app->search.request;
+  prompt_id = app->path_id;
+  assert(timui_borland_text_snapshot(app->path_document, &prompt) ==
+         TIMUI_BORLAND_OK);
+  prompt_revision = prompt.revision;
+  prompt_state = prompt.state_id;
+  assert(sample_native_keys_(app, "\033OP") && app->modal &&
+         !help_painted_(app) && app->path_id == prompt_id &&
+         app->search.request == search);
+  assert(timui_borland_text_snapshot(app->path_document, &prompt) ==
+             TIMUI_BORLAND_OK &&
+         prompt.length == 3 && !memcmp(prompt.bytes.ptr, "alp", 3) &&
+         prompt.revision == prompt_revision && prompt.state_id == prompt_state);
+  preserved_(app, &before, false);
+  assert(sample_native_keys_(app, "\033[27u") && !app->modal);
+  preserved_(app, &before, true);
+  /* The original redo and both undo units still carry their exact bytes. */
+  assert(sample_native_keys_(app, "\033[24~"));
+  {
+    ClassicSource redone = source_(app);
+    assert(redone.length == edited.length &&
+           !memcmp(redone.bytes, edited.bytes, edited.length));
+  }
+  assert(sample_native_keys_(app, "\033[23~\033[23~"));
+  {
+    ClassicSource undone = source_(app);
+    assert(undone.length == 5 && !memcmp(undone.bytes, "alpha", 5));
+  }
+  close_(&fixture);
+}
 static void defaults_(bool turbo) {
   ClassicFixture fixture = open_(turbo, false);
   SampleApp *app = fixture.app;
@@ -430,9 +577,17 @@ static void compiler_(const char *compiler) {
   assert(unlink(record) == 0);
 }
 int main(int argc, char **argv) {
+  size_t i;
+  bool kept = true;
   (void)borland_sample_run;
   (void)sample_native_open_;
   assert(argc == 2);
+  help_search_history_();
+  for (i = 0; i < 4; ++i) {
+    kept = modal_window_command_(false, i) && kept;
+    kept = modal_window_command_(true, i) && kept;
+  }
+  assert(kept);
   help_(false, false);
   help_(true, false);
   help_(true, true);

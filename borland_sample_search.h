@@ -57,7 +57,7 @@ static int sample_search_open_(SampleApp *app, SampleModel *model,
           action->request.search_operation == TIMUI_BORLAND_SEARCH_FIND
               ? SAMPLE_SPAN("Find: Enter searches / Esc cancels")
               : SAMPLE_SPAN("Replace query: Enter continues / Esc cancels"),
-          false))
+          false, (TimuiBorlandSpan){NULL, 0}, false))
     return 0;
   app->search.operation = action->request.search_operation;
   app->search.request = *owned;
@@ -89,7 +89,8 @@ static int sample_search_submit_(SampleApp *app, SampleModel *model,
     search->query[prompt.length] = 0;
     if (!sample_dialog_(
             app, model, action,
-            SAMPLE_SPAN("Replacement: Enter replaces all / Esc cancels"), true))
+            SAMPLE_SPAN("Replacement: Enter replaces all / Esc cancels"), true,
+            (TimuiBorlandSpan){NULL, 0}, false))
       return 0;
     search->replacement = true;
     return 1;

@@ -8,6 +8,7 @@ static void sample_menu_config_(TimuiBorlandWorkbenchEditorConfig *config) {
       {0, 2, SAMPLE_SPAN("File"), 'f', false},
       {0, 3, SAMPLE_SPAN("Edit"), 'e', false},
       {0, 4, SAMPLE_SPAN("Search"), 's', false},
+      {0, 7, SAMPLE_SPAN("Compile"), 'c', false},
       {0, 5, SAMPLE_SPAN("Window"), 'w', false},
       {0, 6, SAMPLE_SPAN("Help"), 'h', false}};
   static const TimuiBorlandMenuEntry file[] = {
@@ -36,17 +37,18 @@ static void sample_menu_config_(TimuiBorlandWorkbenchEditorConfig *config) {
       {TIMUI_BORLAND_COMMAND_TILE, 0, {NULL, 0}, 0, false},
       {TIMUI_BORLAND_COMMAND_CASCADE, 0, {NULL, 0}, 0, false}};
   static const TimuiBorlandMenuEntry help[] = {
-      {TIMUI_BORLAND_COMMAND_MENU, 0, {NULL, 0}, 0, false},
+      {SAMPLE_HELP, 0, {NULL, 0}, 0, false}};
+  static const TimuiBorlandMenuEntry compile[] = {
       {SAMPLE_COMPILE, 0, {NULL, 0}, 0, false},
-      {SAMPLE_CANCEL, 0, {NULL, 0}, 0, false},
-      {SAMPLE_QUIT, 0, {NULL, 0}, 0, false}};
+      {SAMPLE_CANCEL, 0, {NULL, 0}, 0, false}};
   static const TimuiBorlandMenuDefinition menus[] = {
       {1, root, sizeof root / sizeof root[0]},
       {2, file, sizeof file / sizeof file[0]},
       {3, edit, sizeof edit / sizeof edit[0]},
       {4, search, sizeof search / sizeof search[0]},
       {5, window, sizeof window / sizeof window[0]},
-      {6, help, sizeof help / sizeof help[0]}};
+      {6, help, sizeof help / sizeof help[0]},
+      {7, compile, sizeof compile / sizeof compile[0]}};
   config->menus = menus;
   config->menu_count = sizeof menus / sizeof menus[0];
   config->menu_root_id = 1;

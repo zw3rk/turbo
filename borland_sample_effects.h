@@ -103,7 +103,8 @@ static int sample_confirm_quit_(SampleApp *app) {
 }
 static int sample_dialog_(SampleApp *app, SampleModel *model,
                           const TimuiBorlandWorkbenchAction *action,
-                          TimuiBorlandSpan title, bool replace) {
+                          TimuiBorlandSpan title, bool replace,
+                          TimuiBorlandSpan initial, bool read_only) {
   TimuiBorlandTextOptions options;
   TimuiRect rect = app->desktop;
   TimuiBorlandTextBuffer *path = NULL;
@@ -113,19 +114,20 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   options = sample_text_options_(id, 1);
   options.max_bytes = TURBO_C_PATH_BYTES;
-  options.max_lines = 16;
+  options.max_lines = read_only ? 64 : 16;
   options.max_history_bytes = 512u * 1024u;
-  if (timui_borland_text_create(&app->context, &options,
-                                (TimuiBorlandSpan){NULL, 0},
-                                &path) != TIMUI_BORLAND_OK)
+  if (timui_borland_text_create(&app->context, &options, initial, &path) !=
+      TIMUI_BORLAND_OK)
     return 0;
-  if (rect.w > 60) {
-    rect.x += (rect.w - 60) / 2;
-    rect.w = 60;
+  if (rect.w > (read_only ? 72 : 60)) {
+    int width = read_only ? 72 : 60;
+    rect.x += (rect.w - width) / 2;
+    rect.w = width;
   }
-  if (rect.h > 5) {
-    rect.y += (rect.h - 5) / 2;
-    rect.h = 5;
+  if (rect.h > (read_only ? 18 : 5)) {
+    int height = read_only ? 18 : 5;
+    rect.y += (rect.h - height) / 2;
+    rect.h = height;
   }
   if (replace)
     sample_remove_modal_(app, model);
@@ -138,6 +140,10 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
     return 0;
   }
   model->views[model->value.view_count - 1u].options.gutter = false;
+  if (read_only) {
+    model->views[model->value.view_count - 1u].options.read_only = true;
+    model->views[model->value.view_count - 1u].options.writable = false;
+  }
   /* Query and replacement are phases of one live modal scope. Only a newly
    * opened dialog creates a new scope lifetime; its document/view may change.
    */
@@ -165,7 +171,7 @@ static int sample_open_dialog_(SampleApp *app, SampleModel *model,
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   return sample_dialog_(app, model, action,
                         SAMPLE_SPAN("Open file: Enter accepts / Esc cancels"),
-                        false);
+                        false, (TimuiBorlandSpan){NULL, 0}, false);
 }
 static int sample_accept_path_(SampleApp *app, SampleModel *model,
                                const TimuiBorlandWorkbenchAction *action) {
@@ -327,6 +333,7 @@ static int sample_close_(SampleApp *app, SampleModel *model,
       return 0;
     (void)timui_borland_text_destroy(&app->path_document);
     app->modal = false;
+    app->help_visible = false;
     app->path_id = 0;
     return 1;
   }
@@ -450,6 +457,7 @@ static int sample_save_(SampleApp *app,
   }
   return 1;
 }
+#include "borland_sample_help.h"
 #include "borland_sample_search.h"
 static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
   TimuiBorlandWorkbenchOwnedAction *owned = NULL;
@@ -480,6 +488,8 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
         ok = 0;
       else if (action.request.command_id == SAMPLE_OPEN)
         ok = sample_open_dialog_(app, &model, &action);
+      else if (action.request.command_id == SAMPLE_HELP)
+        ok = sample_help_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_OPEN_ACCEPT)
         ok = app->search.request
                  ? sample_search_submit_(app, &model, &action, true)

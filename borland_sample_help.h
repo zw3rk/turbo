@@ -1,0 +1,62 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
+ * Sample Help uses the owned registry and the stock read-only modal editor. */
+#ifndef TIMUI_BORLAND_SAMPLE_HELP_H
+#define TIMUI_BORLAND_SAMPLE_HELP_H
+static int sample_help_(SampleApp *app, SampleModel *model,
+                        const TimuiBorlandWorkbenchAction *action) {
+  static const uint64_t ids[] = {SAMPLE_HELP,
+                                 TIMUI_BORLAND_COMMAND_SAVE,
+                                 SAMPLE_OPEN,
+                                 TIMUI_BORLAND_COMMAND_CLOSE,
+                                 TIMUI_BORLAND_COMMAND_ZOOM,
+                                 TIMUI_BORLAND_COMMAND_NEXT_WINDOW,
+                                 TIMUI_BORLAND_COMMAND_PREVIOUS_WINDOW,
+                                 TIMUI_BORLAND_COMMAND_MENU,
+                                 SAMPLE_QUIT,
+                                 SAMPLE_REOPEN,
+                                 TIMUI_BORLAND_COMMAND_FIND,
+                                 TIMUI_BORLAND_COMMAND_REPLACE,
+                                 TIMUI_BORLAND_COMMAND_UNDO,
+                                 TIMUI_BORLAND_COMMAND_REDO};
+  char text[TURBO_C_PATH_BYTES + 1u];
+  size_t i, at = 0;
+  int n;
+  if (app->help_visible)
+    return sample_close_(app, model, action);
+  for (i = 0; i < sizeof ids / sizeof ids[0] + (app->turbo ? 2u : 0u); ++i) {
+    uint64_t id = i < sizeof ids / sizeof ids[0]    ? ids[i]
+                  : i == sizeof ids / sizeof ids[0] ? SAMPLE_COMPILE
+                                                    : SAMPLE_CANCEL;
+    TimuiBorlandCommand command;
+    if (timui_borland_workbench_editor_command(app->workbench, id, &command) !=
+        TIMUI_BORLAND_OK)
+      return 0;
+    n = snprintf(text + at, sizeof text - at, "%.*s%s%.*s\n",
+                 (int)command.shortcut.len,
+                 command.shortcut.ptr ? command.shortcut.ptr : "",
+                 command.shortcut.len ? "  " : "Menu: ", (int)command.label.len,
+                 command.label.ptr);
+    if (n < 0 || (size_t)n >= sizeof text - at)
+      return 0;
+    at += (size_t)n;
+  }
+  n = snprintf(text + at, sizeof text - at,
+               "\nF4 Go to Cursor / F7 Trace Into / F8 Step Over:\n"
+               "reserved; this sample has no debugger.\n"
+               "Ctrl-F9 Run: unavailable.\n"
+               "%sF11/F12 Undo/Redo are sample extensions.\n"
+               "Reopen: File menu. Cancel compiler: Compile menu.\n"
+               "Use arrows/PgUp/PgDn to scroll this Help.\n",
+               app->turbo ? "Alt-F9 also invokes Make (single-file CC build).\n"
+                          : "");
+  if (n < 0 || (size_t)n >= sizeof text - at)
+    return 0;
+  at += (size_t)n;
+  if (!sample_dialog_(app, model, action, SAMPLE_SPAN("Help: Esc/F1 closes"),
+                      false, (TimuiBorlandSpan){text, at}, true))
+    return 0;
+  app->help_visible = app->modal && app->path_document != NULL;
+  return 1;
+}
+#endif

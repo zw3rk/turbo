@@ -138,7 +138,7 @@ def main():
     parser.add_argument("--build", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--root", default=".")
-    parser.add_argument("--case", choices=("normal", "readonly", "three", "modal", "tool"))
+    parser.add_argument("--case", choices=("normal", "readonly", "three", "modal", "tool", "help"))
     args = parser.parse_args()
     build = Path(args.build).resolve()
     output = Path(args.out).resolve()
@@ -151,7 +151,7 @@ def main():
         path = Path(directory) / "qa-source.c"
         path.write_bytes(source)
         for cols, rows in ((80, 25), (100, 30), (140, 42), (3, 2)):
-            for case in ("normal", "readonly", "three", "modal", "tool"):
+            for case in ("normal", "readonly", "three", "modal", "tool", "help"):
                 if args.case and case != args.case:
                     continue
                 name = f"{case}-{cols}x{rows}"
@@ -164,7 +164,8 @@ def main():
                 env["CFLAGS"] = ""
                 keys = (b"\x1bOR" + os.fsencode(path) + b"\r\x1b[15;5~"
                         if case == "three" else b"\x1bOR" if case == "modal"
-                        else b"\x1b[20~" if case == "tool" else b"")
+                        else b"\x1b[20~" if case == "tool"
+                        else b"\x1bOP" if case == "help" else b"")
                 program = build / "borland/samples" / ("turbo_c" if case == "tool" else "borland_editor")
                 command = [str(program), str(path)]
                 if case == "readonly":
@@ -186,9 +187,9 @@ def main():
                     assert b"STDIN:EOF" in record and os.fsencode(path) in record, (name, record)
                 if rows >= 25:
                     grid = rendered.stdout
-                    assert b"File  Edit  Search  Window  Help" in grid, (name, grid)
+                    assert b"File  Edit  Search  Compile  Window  Help" in grid, (name, grid)
                     assert b"qa-source.c" in grid, (name, grid)
-                    assert (b"RO Saved" if case == "readonly" else b"INS Saved") in grid, (name, grid)
+                    assert (b"RO Saved" if case in ("readonly", "help") else b"INS Saved") in grid, (name, grid)
                     if case == "readonly":
                         assert b"Read-only" in grid, (name, grid)
                     elif case == "three":
@@ -199,6 +200,9 @@ def main():
                         assert b"Open file: Enter accepts" in grid, (name, grid)
                     elif case == "tool":
                         assert b"compiler:" in grid and b"^[]52" in grid, (name, grid)
+                    elif case == "help":
+                        assert b"Help: Esc/F1 closes" in grid and b"F1  Help" in grid, (name, grid)
+                        assert b"F4  Reopen" not in grid and b"F8  Cancel" not in grid, (name, grid)
                 # Rasterize only after real-cell predicates pass. Bundled fonts,
                 # captured application colours, and this tool's VT model are the
                 # evidence scope; historical Turbo C font/RGB parity is not.

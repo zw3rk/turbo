@@ -151,14 +151,14 @@ static int sample_demo_step_(SampleApp *app) {
       sample_demo_next_(app);
     break;
   case 8:
-    if (!sample_demo_send_(app, "\033[18~"))
+    if (!sample_demo_send_(app, "\033[13;3~"))
       return 0;
     if (app->demo.close == 1 && model.value.view_count == 1 &&
         app->file_count == 1)
       sample_demo_next_(app);
     break;
   case 9:
-    if (!sample_demo_send_(app, "\033OS"))
+    if (!sample_demo_send_(app, "\033[21~fr"))
       return 0;
     if (app->demo.reopen == 1 && sample_demo_matches_(app, "QZ", false) &&
         app->files[0].generation == 2 &&
@@ -176,7 +176,7 @@ static int sample_demo_step_(SampleApp *app) {
     break;
   case 11:
     if (app->args.cancel_compile && app->tool_len && !app->demo.sent &&
-        !sample_demo_send_(app, "\033[19~"))
+        !sample_demo_send_(app, "\033[21~cc"))
       return 0;
     if (app->compile_finished) {
       if (sample_compile_stale_(app) ||
@@ -188,7 +188,7 @@ static int sample_demo_step_(SampleApp *app) {
     }
     break;
   case 12:
-    if (!sample_demo_send_(app, "\033[18~"))
+    if (!sample_demo_send_(app, "\033[13;3~"))
       return 0;
     break;
   default:

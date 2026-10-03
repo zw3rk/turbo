@@ -17,7 +17,8 @@ enum {
   SAMPLE_COMPILE,
   SAMPLE_CANCEL,
   SAMPLE_OPEN_ACCEPT,
-  SAMPLE_MODAL_CANCEL
+  SAMPLE_MODAL_CANCEL,
+  SAMPLE_HELP
 };
 typedef struct {
   uint64_t id, generation, save_serial;
@@ -70,7 +71,7 @@ typedef struct {
   uint64_t path_id;
   uint64_t workbench_id, workbench_generation;
   SampleSearch search;
-  bool modal, turbo, done, failed;
+  bool modal, help_visible, turbo, done, failed;
   bool retry;
   BorlandSampleArgs args;
   Timui *ui;
@@ -294,7 +295,11 @@ sample_enabled_(void *userdata,
                 const TimuiBorlandWorkbenchEnabledContext *context) {
   const SampleApp *app = (const SampleApp *)userdata;
   uint64_t command = context->command_id;
-  if (command == SAMPLE_OPEN_ACCEPT || command == SAMPLE_MODAL_CANCEL)
+  if (command == SAMPLE_HELP)
+    return !app->modal || app->help_visible;
+  if (command == SAMPLE_OPEN_ACCEPT)
+    return app->modal && !app->help_visible;
+  if (command == SAMPLE_MODAL_CANCEL)
     return app->modal;
   if (app->modal && (command == SAMPLE_OPEN || command == SAMPLE_REOPEN ||
                      command == SAMPLE_QUIT || command == SAMPLE_COMPILE ||
@@ -346,8 +351,11 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
        TIMUI_BORLAND_SEMANTIC_APPLICATION,
        TIMUI_BORLAND_EDITOR_NONE,
        true},
-      {{SAMPLE_REOPEN, SAMPLE_SPAN("Reopen file"),
-        SAMPLE_SPAN("Reload the current saved path"), SAMPLE_SPAN("F4"), 'R'},
+      {{SAMPLE_REOPEN,
+        SAMPLE_SPAN("Reopen file"),
+        SAMPLE_SPAN("Reload the current saved path"),
+        {NULL, 0},
+        'R'},
        TIMUI_BORLAND_SEMANTIC_APPLICATION,
        TIMUI_BORLAND_EDITOR_NONE,
        true},
@@ -356,14 +364,17 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
        TIMUI_BORLAND_SEMANTIC_APPLICATION,
        TIMUI_BORLAND_EDITOR_NONE,
        true},
-      {{SAMPLE_COMPILE, SAMPLE_SPAN("Compile"),
-        SAMPLE_SPAN("Save exact request then run CC"), SAMPLE_SPAN("F9"), 'C'},
+      {{SAMPLE_COMPILE, SAMPLE_SPAN("Make"),
+        SAMPLE_SPAN("Save then compile and link with CC"), SAMPLE_SPAN("F9"),
+        'M'},
        TIMUI_BORLAND_SEMANTIC_SAVE,
        TIMUI_BORLAND_EDITOR_NONE,
        false},
-      {{SAMPLE_CANCEL, SAMPLE_SPAN("Cancel compiler"),
-        SAMPLE_SPAN("Cancel and reap the compiler group"), SAMPLE_SPAN("F8"),
-        'K'},
+      {{SAMPLE_CANCEL,
+        SAMPLE_SPAN("Cancel compiler"),
+        SAMPLE_SPAN("Cancel and reap the compiler group"),
+        {NULL, 0},
+        'C'},
        TIMUI_BORLAND_SEMANTIC_APPLICATION,
        TIMUI_BORLAND_EDITOR_NONE,
        false},
@@ -376,16 +387,21 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
         SAMPLE_SPAN("Dismiss the path dialog"), SAMPLE_SPAN("Esc"), 'D'},
        TIMUI_BORLAND_SEMANTIC_APPLICATION,
        TIMUI_BORLAND_EDITOR_NONE,
+       true},
+      {{SAMPLE_HELP, SAMPLE_SPAN("Help"),
+        SAMPLE_SPAN("Show sample commands and available keys"),
+        SAMPLE_SPAN("F1"), 'H'},
+       TIMUI_BORLAND_SEMANTIC_APPLICATION,
+       TIMUI_BORLAND_EDITOR_NONE,
        true}};
   static const TimuiBorlandBinding bindings[] = {
+      {SAMPLE_HELP, 0, TIMUI_KEY_F1, 0, 0, false},
       {SAMPLE_OPEN, 0, TIMUI_KEY_F3, 0, 0, false},
-      {SAMPLE_REOPEN, 0, TIMUI_KEY_F4, 0, 0, false},
       {SAMPLE_QUIT, 0, TIMUI_KEY_UNKNOWN, 'x', TIMUI_MOD_ALT, false},
       {SAMPLE_COMPILE, 0, TIMUI_KEY_F9, 0, 0, false},
-      {SAMPLE_CANCEL, 0, TIMUI_KEY_F8, 0, 0, false},
+      {SAMPLE_COMPILE, 0, TIMUI_KEY_F9, 0, TIMUI_MOD_ALT, false},
       {SAMPLE_OPEN_ACCEPT, 2, TIMUI_KEY_ENTER, 0, 0, false},
       {SAMPLE_MODAL_CANCEL, 2, TIMUI_KEY_ESCAPE, 0, 0, false},
-      {TIMUI_BORLAND_COMMAND_CLOSE, 0, TIMUI_KEY_F7, 0, 0, false},
       {TIMUI_BORLAND_COMMAND_UNDO, 0, TIMUI_KEY_F11, 0, 0, false},
       {TIMUI_BORLAND_COMMAND_REDO, 0, TIMUI_KEY_F12, 0, 0, false}};
   SampleFile *file = &app->files[0];
@@ -482,24 +498,28 @@ static int sample_job_poll_(SampleApp *app) {
 }
 static int sample_command_help_(SampleApp *app, TimuiFrame *frame,
                                 TimuiRect rect, TimuiStyle style) {
-  static const uint64_t editor[] = {TIMUI_BORLAND_COMMAND_SAVE,
+  static const uint64_t editor[] = {SAMPLE_HELP,
+                                    TIMUI_BORLAND_COMMAND_SAVE,
                                     SAMPLE_OPEN,
-                                    TIMUI_BORLAND_COMMAND_FILES,
-                                    SAMPLE_REOPEN,
                                     TIMUI_BORLAND_COMMAND_CLOSE,
+                                    TIMUI_BORLAND_COMMAND_NEXT_WINDOW,
+                                    TIMUI_BORLAND_COMMAND_ZOOM,
                                     TIMUI_BORLAND_COMMAND_MENU,
                                     SAMPLE_QUIT};
-  static const uint64_t turbo[] = {TIMUI_BORLAND_COMMAND_SAVE,
+  static const uint64_t turbo[] = {SAMPLE_HELP,
+                                   TIMUI_BORLAND_COMMAND_SAVE,
                                    SAMPLE_OPEN,
-                                   TIMUI_BORLAND_COMMAND_FILES,
-                                   SAMPLE_REOPEN,
                                    TIMUI_BORLAND_COMMAND_CLOSE,
+                                   TIMUI_BORLAND_COMMAND_NEXT_WINDOW,
                                    SAMPLE_COMPILE,
-                                   SAMPLE_CANCEL,
+                                   TIMUI_BORLAND_COMMAND_MENU,
                                    SAMPLE_QUIT};
-  static const uint64_t readonly[] = {SAMPLE_OPEN, SAMPLE_REOPEN,
+  static const uint64_t readonly[] = {SAMPLE_HELP,
+                                      SAMPLE_OPEN,
                                       TIMUI_BORLAND_COMMAND_CLOSE,
-                                      TIMUI_BORLAND_COMMAND_MENU, SAMPLE_QUIT};
+                                      TIMUI_BORLAND_COMMAND_NEXT_WINDOW,
+                                      TIMUI_BORLAND_COMMAND_MENU,
+                                      SAMPLE_QUIT};
   const uint64_t *ids = app->args.read_only ? readonly
                         : app->turbo        ? turbo
                                             : editor;

@@ -24,7 +24,8 @@ static void sample_barrier_case_(bool dirty, bool empty_path) {
     assert(timui_borland_text_snapshot(app->files[0].text, &source) ==
            TIMUI_BORLAND_OK);
     assert(source.length == 5 && !memcmp(source.bytes.ptr, "alpha", 5));
-    assert(sample_native_keys_(app, "\033[18~")); /* F7 closes the modal. */
+    assert(
+        sample_native_keys_(app, "\033[13;3~")); /* Alt-F3 closes the modal. */
     assert(!app->modal);
     assert(sample_native_keys_(app, "\033x") && app->done);
   } else if (dirty) {

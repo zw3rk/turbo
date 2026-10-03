@@ -76,6 +76,7 @@ typedef struct {
   BorlandSampleArgs args;
   Timui *ui;
   int input_pipe[2];
+  int terminal_w, terminal_h, terminal_px_w, terminal_px_h;
   size_t rendered;
   TimuiRect desktop;
   TurboCJob job;
@@ -757,6 +758,34 @@ static int sample_frame_(SampleApp *app, TimuiFrame *frame) {
   ++app->rendered;
   return ok;
 }
+/* Query the configured output terminal between frames. Scripted demos own
+ * their geometry; non-tty and transient zero-size reports keep the accepted
+ * size. Cache only a successful atomic resize, including the first query. */
+static TimuiResult sample_resize_(SampleApp *app, int output_fd,
+                                  const TimuiOutputStatus *output) {
+  int w = 0, h = 0, px_w = 0, px_h = 0;
+  TimuiResult result;
+  if (app->args.demo ||
+      timui_term_size_pixels(output_fd, &w, &h, &px_w, &px_h) != TIMUI_OK ||
+      w <= 0 || h <= 0)
+    return TIMUI_OK;
+  if (w == app->terminal_w && h == app->terminal_h &&
+      px_w == app->terminal_px_w && px_h == app->terminal_px_h)
+    return TIMUI_OK;
+  /* Finish owned output before changing its geometry. Keep new input queued
+   * until the next frame can reduce it against the current terminal size. */
+  if (output->lifecycle != TIMUI_OUTPUT_LIVE || output->physical_debt)
+    return TIMUI_ERR_WOULD_BLOCK;
+  result = timui_ui_resize_pixels(app->ui, w, h, px_w, px_h);
+  if (result != TIMUI_OK)
+    return result;
+  app->terminal_w = w;
+  app->terminal_h = h;
+  app->terminal_px_w = px_w;
+  app->terminal_px_h = px_h;
+  timui_full_redraw(app->ui);
+  return TIMUI_OK;
+}
 static void sample_wait_(SampleApp *app) {
   struct pollfd fds[2];
   int count = 0, milliseconds = 16;
@@ -929,11 +958,25 @@ static int borland_sample_run(int argc, char **argv, bool turbo) {
   }
   while (!app->done && !sample_stop) {
     TimuiFrame *frame = NULL;
-    TimuiResult progress = timui_output_progress(app->ui, timui_now_ms(), NULL);
-    TimuiResult begun;
+    TimuiOutputStatus status;
+    TimuiResult progress =
+        timui_output_progress(app->ui, timui_now_ms(), &status);
+    TimuiResult begun, resized;
     if ((progress != TIMUI_OK && progress != TIMUI_ERR_WOULD_BLOCK) ||
         !sample_job_poll_(app)) {
       sample_message_(app, "Native output or compiler ownership failed", true);
+      app->failed = true;
+      break;
+    }
+    resized = sample_resize_(app, config.output_fd, &status);
+    if (resized == TIMUI_ERR_WOULD_BLOCK ||
+        resized == TIMUI_ERR_OUT_OF_MEMORY) {
+      /* Queued input must not turn a deferred resize into a busy loop. */
+      (void)poll(NULL, 0, 16);
+      continue;
+    }
+    if (resized != TIMUI_OK) {
+      sample_message_(app, "Native terminal resize failed", true);
       app->failed = true;
       break;
     }

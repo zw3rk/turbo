@@ -714,7 +714,8 @@ static int sample_outcome_(SampleApp *app,
  * mutations, shared-view rebase, paste and clipboard state.
  * Private explicit UI time for the native clock seam; I/O keeps real time.
  * See docs/research/turbo-c-testing/REVIEW.md, C07/C08. */
-static int sample_frame_at_(SampleApp *app, TimuiFrame *frame, uint64_t now_ms) {
+static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
+                            uint64_t now_ms) {
   TimuiRect root = timui_root(frame), tool = TIMUI_RECT(0, 0, 0, 0);
   TimuiBorlandWorkbenchEditorInput input;
   TimuiBorlandWorkbenchProposal *proposal = app->proposal, *slot[1] = {NULL};

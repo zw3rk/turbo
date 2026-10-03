@@ -72,6 +72,9 @@ static int sample_run_prepare_(SampleApp *app) {
     if (timui_borland_workbench_editor_replace(app->workbench, &model.value) !=
         TIMUI_BORLAND_OK)
       return 0;
+    /* Accepted replacement expires nested title borrows from the old model. */
+    if (!sample_model_(app, &model))
+      return 0;
   }
   memset(&model.value.workspace.capture, 0,
          sizeof model.value.workspace.capture);

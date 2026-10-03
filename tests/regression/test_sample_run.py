@@ -204,6 +204,37 @@ class RunSample(unittest.TestCase):
                 self.assertFalse(entered.exists())
                 self.quit(child, fd, wire, before)
 
+    def test_first_mouse_click_after_run_has_no_old_capture(self):
+        with tempfile.TemporaryDirectory(prefix="timui-run-mouse-") as directory:
+            with self.app(directory) as (child, fd, wire, path, record, executed, entered, before):
+                os.write(fd, RUN)
+                self.ready(fd, wire, executed)
+                os.write(fd, b"word\n")
+                self.assertTrue(self.wait(fd, wire, lambda:
+                    b"Run exited: 7; press Enter to return to the IDE" in wire))
+                os.write(fd, b"\n")
+                self.assertTrue(self.wait(fd, wire, lambda:
+                    wire.count(b"\x1b[?1049h") == 2
+                    and "Run exited: 7" in self.screen(wire)))
+                lines = self.screen(wire).splitlines()
+                row = max(i for i, line in enumerate(lines) if "alpha" in line)
+                column = lines[row].index("alpha") + 2
+                press = f"\x1b[<0;{column + 1};{row + 1}M".encode()
+                release = f"\x1b[<0;{column + 1};{row + 1}m".encode()
+                os.write(fd, press)
+                self.pump(fd, wire, 0.08)
+                os.write(fd, release + b"Z\x1bOQ")
+                self.assertTrue(self.wait(fd, wire, lambda:
+                    path.read_bytes() == b"alZpha\r\n"), bytes(wire[-1600:]))
+                # Wheel packets must not create a capture that steals a later
+                # content click. An empty scrollbar range is a valid no-op.
+                os.write(fd, f"\x1b[<64;{column + 1};{row + 1}M".encode())
+                os.write(fd, f"\x1b[<65;{column + 1};{row + 1}M".encode())
+                os.write(fd, press + release + b"Y\x1bOQ")
+                self.assertTrue(self.wait(fd, wire, lambda:
+                    path.read_bytes() == b"alYZpha\r\n"))
+                self.quit(child, fd, wire, before)
+
     def test_save_refusal_keeps_document_dirty_and_does_not_build(self):
         with tempfile.TemporaryDirectory(prefix="timui-run-save-fail-") as directory:
             with self.app(directory) as (child, fd, wire, path, record, executed, entered, before):

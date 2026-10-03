@@ -57,6 +57,16 @@ static int sample_help_(SampleApp *app, SampleModel *model,
   if (n < 0 || (size_t)n >= sizeof text - at)
     return 0;
   at += (size_t)n;
+  if (app->args.emacs_keys) {
+    n = snprintf(text + at, sizeof text - at,
+                 "\nEmacs: Ctrl-A/E line start/end; Ctrl-B/F left/right.\n"
+                 "Ctrl-P/N up/down; Ctrl-D delete; Ctrl-K kill line.\n"
+                 "Ctrl-Y paste; Ctrl-W/Alt-W cut/copy; Alt-B/F words.\n"
+                 "One clipboard; no kill ring.\n");
+    if (n < 0 || (size_t)n >= sizeof text - at)
+      return 0;
+    at += (size_t)n;
+  }
   if (!sample_dialog_(app, model, action, SAMPLE_SPAN("Help: Esc/F1 closes"),
                       false, (TimuiBorlandSpan){text, at}, true))
     return 0;

@@ -305,7 +305,11 @@ sample_enabled_(void *userdata,
                      command == SAMPLE_QUIT || command == SAMPLE_COMPILE ||
                      command == TIMUI_BORLAND_COMMAND_SAVE ||
                      command == TIMUI_BORLAND_COMMAND_FIND ||
-                     command == TIMUI_BORLAND_COMMAND_REPLACE))
+                     command == TIMUI_BORLAND_COMMAND_REPLACE ||
+                     command == TIMUI_BORLAND_COMMAND_TILE ||
+                     command == TIMUI_BORLAND_COMMAND_CASCADE ||
+                     command == TIMUI_BORLAND_COMMAND_NEXT_WINDOW ||
+                     command == TIMUI_BORLAND_COMMAND_PREVIOUS_WINDOW))
     return false;
   if (command == SAMPLE_CANCEL)
     return app->job.state == TURBO_C_JOB_RUNNING ||

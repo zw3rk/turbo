@@ -40,6 +40,7 @@ static void sample_menu_config_(TimuiBorlandWorkbenchEditorConfig *config) {
       {SAMPLE_HELP, 0, {NULL, 0}, 0, false}};
   static const TimuiBorlandMenuEntry compile[] = {
       {SAMPLE_COMPILE, 0, {NULL, 0}, 0, false},
+      {SAMPLE_RUN, 0, {NULL, 0}, 0, false},
       {SAMPLE_CANCEL, 0, {NULL, 0}, 0, false}};
   static const TimuiBorlandMenuDefinition menus[] = {
       {1, root, sizeof root / sizeof root[0]},

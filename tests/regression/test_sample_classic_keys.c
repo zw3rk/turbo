@@ -488,7 +488,7 @@ static void defaults_(bool turbo) {
   }
   assert(binding_(app, TIMUI_KEY_F9, 0) == SAMPLE_COMPILE &&
          binding_(app, TIMUI_KEY_F9, TIMUI_MOD_ALT) == SAMPLE_COMPILE &&
-         !binding_(app, TIMUI_KEY_F9, TIMUI_MOD_CTRL));
+         binding_(app, TIMUI_KEY_F9, TIMUI_MOD_CTRL) == SAMPLE_RUN);
   assert(timui_borland_workbench_editor_command(app->workbench, SAMPLE_REOPEN,
                                                 &command) == TIMUI_BORLAND_OK &&
          !command.shortcut.len);

@@ -51,8 +51,10 @@ static int compile_(int argc, char **argv) {
   if (mode && !strcmp(mode, "badexec")) {
     static const char invalid[] = "echo UNEXPECTED_SHELL_EXEC\n";
     int fd = open(argv[4], O_WRONLY | O_CREAT | O_TRUNC, 0700);
-    if (fd < 0 || write(fd, invalid, sizeof invalid - 1) !=
-                      (ssize_t)(sizeof invalid - 1) || close(fd) != 0)
+    if (fd < 0 ||
+        write(fd, invalid, sizeof invalid - 1) !=
+            (ssize_t)(sizeof invalid - 1) ||
+        close(fd) != 0)
       return 92;
     return 0;
   }

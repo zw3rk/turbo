@@ -24,10 +24,11 @@ static int sample_help_(SampleApp *app, SampleModel *model,
   int n;
   if (app->help_visible)
     return sample_close_(app, model, action);
-  for (i = 0; i < sizeof ids / sizeof ids[0] + (app->turbo ? 2u : 0u); ++i) {
-    uint64_t id = i < sizeof ids / sizeof ids[0]    ? ids[i]
-                  : i == sizeof ids / sizeof ids[0] ? SAMPLE_COMPILE
-                                                    : SAMPLE_CANCEL;
+  for (i = 0; i < sizeof ids / sizeof ids[0] + (app->turbo ? 3u : 0u); ++i) {
+    uint64_t id = i < sizeof ids / sizeof ids[0]         ? ids[i]
+                  : i == sizeof ids / sizeof ids[0]      ? SAMPLE_COMPILE
+                  : i == sizeof ids / sizeof ids[0] + 1u ? SAMPLE_RUN
+                                                         : SAMPLE_CANCEL;
     TimuiBorlandCommand command;
     if (timui_borland_workbench_editor_command(app->workbench, id, &command) !=
         TIMUI_BORLAND_OK)
@@ -41,15 +42,18 @@ static int sample_help_(SampleApp *app, SampleModel *model,
       return 0;
     at += (size_t)n;
   }
-  n = snprintf(text + at, sizeof text - at,
-               "\nF4 Go to Cursor / F7 Trace Into / F8 Step Over:\n"
-               "reserved; this sample has no debugger.\n"
-               "Ctrl-F9 Run: unavailable.\n"
-               "%sF11/F12 Undo/Redo are sample extensions.\n"
-               "Reopen: File menu. Cancel compiler: Compile menu.\n"
-               "Use arrows/PgUp/PgDn to scroll this Help.\n",
-               app->turbo ? "Alt-F9 also invokes Make (single-file CC build).\n"
-                          : "");
+  n = snprintf(
+      text + at, sizeof text - at,
+      "\nF4 Go to Cursor / F7 Trace Into / F8 Step Over:\n"
+      "reserved; this sample has no debugger.\n"
+      "%s"
+      "%sF11/F12 Undo/Redo are sample extensions.\n"
+      "Reopen: File menu. Cancel compiler: Compile menu.\n"
+      "Use arrows/PgUp/PgDn to scroll this Help.\n",
+      app->turbo ? "Run uses terminal input; Ctrl-C stops the program.\n"
+                   "Enter returns from its user screen to the IDE.\n"
+                 : "Ctrl-F9 Run: unavailable in the editor.\n",
+      app->turbo ? "Alt-F9 also invokes Make (single-file CC build).\n" : "");
   if (n < 0 || (size_t)n >= sizeof text - at)
     return 0;
   at += (size_t)n;

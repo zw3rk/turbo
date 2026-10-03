@@ -6,6 +6,7 @@
 #define TIMUI_BORLAND_SAMPLE_H
 #include "borland_sample_file.h"
 #include "borland_sample_policy.h"
+#include "turbo_c_run_adapter.h"
 #include <poll.h>
 
 #define SAMPLE_FILES 8u
@@ -15,6 +16,7 @@ enum {
   SAMPLE_REOPEN,
   SAMPLE_QUIT,
   SAMPLE_COMPILE,
+  SAMPLE_RUN,
   SAMPLE_CANCEL,
   SAMPLE_OPEN_ACCEPT,
   SAMPLE_MODAL_CANCEL,
@@ -56,6 +58,14 @@ typedef struct {
   uint64_t started;
   TimuiBorlandOwnedTextSnapshot *baseline;
 } SampleDemo;
+typedef enum {
+  SAMPLE_RUN_IDLE,
+  SAMPLE_RUN_BUILDING,
+  SAMPLE_RUN_READY,
+  SAMPLE_RUN_CLOSING,
+  SAMPLE_RUN_RUNNING,
+  SAMPLE_RUN_USER_SCREEN
+} SampleRunPhase;
 typedef struct {
   TimuiBorlandContext context;
   TimuiBorlandStyleContext style;
@@ -87,6 +97,10 @@ typedef struct {
   int compile_exit;
   TurboCJobOutcome compile_outcome;
   bool compile_finished;
+  bool run_supported;
+  SampleRunPhase run_phase;
+  TurboCRun run;
+  char run_directory[64], run_executable[80];
   uint64_t confirm_document, confirm_generation, confirm_state, confirm_save;
   int confirm_kind;
   SampleConfirmation quit_confirmation[SAMPLE_FILES];
@@ -302,24 +316,26 @@ sample_enabled_(void *userdata,
     return app->modal && !app->help_visible;
   if (command == SAMPLE_MODAL_CANCEL)
     return app->modal;
-  if (app->modal && (command == SAMPLE_OPEN || command == SAMPLE_REOPEN ||
-                     command == SAMPLE_QUIT || command == SAMPLE_COMPILE ||
-                     command == TIMUI_BORLAND_COMMAND_SAVE ||
-                     command == TIMUI_BORLAND_COMMAND_FIND ||
-                     command == TIMUI_BORLAND_COMMAND_REPLACE ||
-                     command == TIMUI_BORLAND_COMMAND_TILE ||
-                     command == TIMUI_BORLAND_COMMAND_CASCADE ||
-                     command == TIMUI_BORLAND_COMMAND_NEXT_WINDOW ||
-                     command == TIMUI_BORLAND_COMMAND_PREVIOUS_WINDOW))
+  if (app->modal &&
+      (command == SAMPLE_OPEN || command == SAMPLE_REOPEN ||
+       command == SAMPLE_QUIT || command == SAMPLE_COMPILE ||
+       command == SAMPLE_RUN || command == TIMUI_BORLAND_COMMAND_SAVE ||
+       command == TIMUI_BORLAND_COMMAND_FIND ||
+       command == TIMUI_BORLAND_COMMAND_REPLACE ||
+       command == TIMUI_BORLAND_COMMAND_TILE ||
+       command == TIMUI_BORLAND_COMMAND_CASCADE ||
+       command == TIMUI_BORLAND_COMMAND_NEXT_WINDOW ||
+       command == TIMUI_BORLAND_COMMAND_PREVIOUS_WINDOW))
     return false;
   if (command == SAMPLE_CANCEL)
     return app->job.state == TURBO_C_JOB_RUNNING ||
            app->job.state == TURBO_C_JOB_STOPPING;
   if (command == TIMUI_BORLAND_COMMAND_SAVE)
     return context->writable;
-  if (command == SAMPLE_COMPILE)
+  if (command == SAMPLE_COMPILE || command == SAMPLE_RUN)
     return app->turbo && app->job.state == TURBO_C_JOB_IDLE &&
-           context->writable;
+           app->run_phase == SAMPLE_RUN_IDLE && context->writable &&
+           (command != SAMPLE_RUN || app->run_supported);
   return true;
 }
 #define SAMPLE_SPAN(s) ((TimuiBorlandSpan){(s), sizeof(s) - 1u})
@@ -375,6 +391,12 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
        TIMUI_BORLAND_SEMANTIC_SAVE,
        TIMUI_BORLAND_EDITOR_NONE,
        false},
+      {{SAMPLE_RUN, SAMPLE_SPAN("Run"),
+        SAMPLE_SPAN("Save, build and run with terminal input"),
+        SAMPLE_SPAN("Ctrl-F9"), 'R'},
+       TIMUI_BORLAND_SEMANTIC_SAVE,
+       TIMUI_BORLAND_EDITOR_NONE,
+       false},
       {{SAMPLE_CANCEL,
         SAMPLE_SPAN("Cancel compiler"),
         SAMPLE_SPAN("Cancel and reap the compiler group"),
@@ -405,6 +427,7 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
       {SAMPLE_QUIT, 0, TIMUI_KEY_UNKNOWN, 'x', TIMUI_MOD_ALT, false},
       {SAMPLE_COMPILE, 0, TIMUI_KEY_F9, 0, 0, false},
       {SAMPLE_COMPILE, 0, TIMUI_KEY_F9, 0, TIMUI_MOD_ALT, false},
+      {SAMPLE_RUN, 0, TIMUI_KEY_F9, 0, TIMUI_MOD_CTRL, false},
       {SAMPLE_OPEN_ACCEPT, 2, TIMUI_KEY_ENTER, 0, 0, false},
       {SAMPLE_MODAL_CANCEL, 2, TIMUI_KEY_ESCAPE, 0, 0, false},
       {TIMUI_BORLAND_COMMAND_UNDO, 0, TIMUI_KEY_F11, 0, 0, false},
@@ -496,6 +519,18 @@ static int sample_job_poll_(SampleApp *app) {
     app->compile_outcome = app->job.outcome;
     app->compile_exit =
         app->job.term_signal ? 128 + app->job.term_signal : app->job.exit_code;
+    if (app->run_phase == SAMPLE_RUN_BUILDING) {
+      if (app->compile_outcome == TURBO_C_JOB_EXITED && !app->compile_exit)
+        app->run_phase = SAMPLE_RUN_READY;
+      else {
+        char message[128];
+        (void)snprintf(message, sizeof message, "Run build failed: %d",
+                       app->compile_exit);
+        sample_message_(app, message, true);
+        sample_run_artifact_remove_(app);
+        app->run_phase = SAMPLE_RUN_IDLE;
+      }
+    }
     if (turbo_c_job_release(&app->job) != TURBO_C_OK)
       return 0;
     timui_request_redraw(app->ui);
@@ -787,6 +822,7 @@ static TimuiResult sample_resize_(SampleApp *app, int output_fd,
   timui_full_redraw(app->ui);
   return TIMUI_OK;
 }
+#include "borland_sample_run.h"
 static void sample_wait_(SampleApp *app) {
   struct pollfd fds[2];
   int count = 0, milliseconds = 16;
@@ -855,6 +891,7 @@ static void sample_cleanup_(SampleApp *app) {
       }
     }
   }
+  sample_run_cleanup_(app);
   if (app->ui) {
     TimuiOutputStatus status;
     TimuiResult closed = timui_close_result(app->ui, timui_now_ms() + 1000);
@@ -885,9 +922,6 @@ static int borland_sample_run(int argc, char **argv, bool turbo) {
   size_t installed;
   TimuiConfig config = TIMUI_CONFIG_INIT;
   TimuiOutputOptions output = TIMUI_OUTPUT_OPTIONS_INIT;
-  TimuiTheme theme = timui_borland_theme();
-  TimuiBorlandAppearance appearance;
-  TimuiResult opened;
   int result;
   if (borland_sample_parse_args(argc, (const char *const *)argv,
                                 turbo ? "new.c" : "untitled.txt",
@@ -916,6 +950,7 @@ static int borland_sample_run(int argc, char **argv, bool turbo) {
   app->args = args;
   app->turbo = turbo;
   app->job = TURBO_C_JOB_INIT;
+  app->run = TURBO_C_RUN_INIT;
   app->input_pipe[0] = app->input_pipe[1] = -1;
   app->demo.started = timui_now_ms();
   sample_stop = 0;
@@ -939,31 +974,37 @@ static int borland_sample_run(int argc, char **argv, bool turbo) {
   config.flags = TIMUI_FLAG_ALT_SCREEN | TIMUI_FLAG_MOUSE |
                  TIMUI_FLAG_MOUSE_DRAG | TIMUI_FLAG_BRACKETED_PASTE |
                  TIMUI_FLAG_HIDE_CURSOR;
+  app->run_supported = !args.demo && !args.frames && isatty(config.input_fd) &&
+                       isatty(config.output_fd) &&
+                       tcgetpgrp(config.input_fd) == getpgrp();
   output.mode = TIMUI_OUTPUT_RETAINED;
   output.max_pending_bytes = 1024u * 1024u;
-  appearance = timui_borland_appearance(args.ascii);
   if (timui_borland_context_init(&app->context, NULL) != TIMUI_BORLAND_OK ||
       timui_borland_scratch_init(&app->scratch, &app->context, 128u * 1024u) !=
           TIMUI_BORLAND_OK) {
     app->failed = true;
     goto finish;
   }
-  opened =
-      timui_open_bounded(&config, &output, timui_now_ms() + 1000, &app->ui);
-  if ((opened != TIMUI_OK && opened != TIMUI_ERR_WOULD_BLOCK) ||
-      timui_routed_input_configure(app->ui, true) != TIMUI_OK ||
-      timui_borland_style_install(&app->context, app->ui, &app->style, &theme,
-                                  &appearance, NULL, 1,
-                                  NULL) != TIMUI_BORLAND_OK) {
+  if (!sample_ui_open_(app, &config, &output)) {
     app->failed = true;
     goto finish;
   }
   while (!app->done && !sample_stop) {
     TimuiFrame *frame = NULL;
     TimuiOutputStatus status;
-    TimuiResult progress =
-        timui_output_progress(app->ui, timui_now_ms(), &status);
+    TimuiResult progress;
     TimuiResult begun, resized;
+    if (app->run_phase == SAMPLE_RUN_CLOSING ||
+        app->run_phase == SAMPLE_RUN_RUNNING ||
+        app->run_phase == SAMPLE_RUN_USER_SCREEN) {
+      if (!sample_run_step_(app, &config, &output)) {
+        app->failed = true;
+        break;
+      }
+      (void)poll(NULL, 0, 16);
+      continue;
+    }
+    progress = timui_output_progress(app->ui, timui_now_ms(), &status);
     if ((progress != TIMUI_OK && progress != TIMUI_ERR_WOULD_BLOCK) ||
         !sample_job_poll_(app)) {
       sample_message_(app, "Native output or compiler ownership failed", true);
@@ -992,6 +1033,10 @@ static int borland_sample_run(int argc, char **argv, bool turbo) {
     }
     if (frame && !sample_frame_(app, frame)) {
       sample_message_(app, "Frame or workbench transaction refused", true);
+      app->failed = true;
+      break;
+    }
+    if (app->run_phase == SAMPLE_RUN_READY && !sample_run_prepare_(app)) {
       app->failed = true;
       break;
     }

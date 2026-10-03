@@ -386,6 +386,30 @@ static int sample_compile_stale_(SampleApp *app) {
          source.revision != app->compile_tag.revision ||
          file->save_serial != app->compile_tag.save_serial;
 }
+static void sample_run_artifact_remove_(SampleApp *app) {
+  if (app->run_executable[0])
+    (void)unlink(app->run_executable);
+  if (app->run_directory[0])
+    (void)rmdir(app->run_directory);
+  app->run_executable[0] = app->run_directory[0] = 0;
+}
+static int sample_run_artifact_(SampleApp *app) {
+  int length;
+  sample_run_artifact_remove_(app);
+  memcpy(app->run_directory, "/tmp/timui-run-XXXXXX",
+         sizeof "/tmp/timui-run-XXXXXX");
+  if (!mkdtemp(app->run_directory)) {
+    app->run_directory[0] = 0;
+    return 0;
+  }
+  length = snprintf(app->run_executable, sizeof app->run_executable,
+                    "%s/program", app->run_directory);
+  if (length < 0 || (size_t)length >= sizeof app->run_executable) {
+    sample_run_artifact_remove_(app);
+    return 0;
+  }
+  return 1;
+}
 static int sample_save_(SampleApp *app,
                         const TimuiBorlandWorkbenchAction *action) {
   SampleFile *file = sample_file_(app, action->request.document_id,
@@ -427,14 +451,27 @@ static int sample_save_(SampleApp *app,
   ++file->save_serial;
   ++app->demo.save;
   sample_message_(app, "Saved exact requested snapshot", false);
-  if (action->request.command_id == SAMPLE_COMPILE) {
+  if (action->request.command_id == SAMPLE_COMPILE ||
+      action->request.command_id == SAMPLE_RUN) {
     char output[TURBO_C_PATH_BYTES + 32u];
+    bool run = action->request.command_id == SAMPLE_RUN;
+    const char *executable = output;
     int n = snprintf(output, sizeof output, "%s.out", file->path);
     TurboCJobOptions options = {app->args.compile_timeout_ms, 80,
                                 TURBO_C_OUTPUT_BYTES};
+    if (run) {
+      if (!sample_run_artifact_(app)) {
+        sample_message_(app, "Run refused: cannot create build directory",
+                        true);
+        return 1;
+      }
+      executable = app->run_executable;
+    }
     if (n < 0 || (size_t)n >= sizeof output ||
-        turbo_c_job_start(&app->job, NULL, getenv("CFLAGS"), file->path, output,
-                          options, timui_now_ms()) != TURBO_C_OK) {
+        turbo_c_job_start(&app->job, NULL, getenv("CFLAGS"), file->path,
+                          executable, options, timui_now_ms()) != TURBO_C_OK) {
+      if (run)
+        sample_run_artifact_remove_(app);
       sample_message_(
           app, "Compile refused: invalid CC/CFLAGS or spawn failure", true);
       return 1;
@@ -454,6 +491,8 @@ static int sample_save_(SampleApp *app,
     app->tool_len = 0;
     app->tool_text[0] = 0;
     app->compile_finished = false;
+    if (run)
+      app->run_phase = SAMPLE_RUN_BUILDING;
   }
   return 1;
 }

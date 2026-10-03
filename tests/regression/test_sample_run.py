@@ -235,6 +235,32 @@ class RunSample(unittest.TestCase):
                     path.read_bytes() == b"alYZpha\r\n"))
                 self.quit(child, fd, wire, before)
 
+    def test_run_during_held_mouse_cancels_old_gesture(self):
+        with tempfile.TemporaryDirectory(prefix="timui-run-held-mouse-") as directory:
+            with self.app(directory) as (child, fd, wire, path, record, executed, entered, before):
+                lines = self.screen(wire).splitlines()
+                row = max(i for i, line in enumerate(lines) if "alpha" in line)
+                column = lines[row].index("alpha") + 2
+                os.write(fd, f"\x1b[<0;{column + 1};{row + 1}M".encode() + RUN)
+                self.ready(fd, wire, executed)
+                os.write(fd, b"held\n")
+                self.assertTrue(self.wait(fd, wire, lambda:
+                    b"Run exited: 7; press Enter to return to the IDE" in wire))
+                os.write(fd, b"\n")
+                self.assertTrue(self.wait(fd, wire, lambda:
+                    wire.count(b"\x1b[?1049h") == 2
+                    and "Run exited: 7" in self.screen(wire)
+                    and "alpha" in self.screen(wire)))
+                lines = self.screen(wire).splitlines()
+                row = max(i for i, line in enumerate(lines) if "alpha" in line)
+                column = lines[row].index("alpha") + 2
+                press = f"\x1b[<0;{column + 1};{row + 1}M".encode()
+                release = f"\x1b[<0;{column + 1};{row + 1}m".encode()
+                os.write(fd, press + release + b"Y\x1bOQ")
+                self.assertTrue(self.wait(fd, wire, lambda:
+                    path.read_bytes() == b"alYpha\r\n"), bytes(wire[-1600:]))
+                self.quit(child, fd, wire, before)
+
     def test_save_refusal_keeps_document_dirty_and_does_not_build(self):
         with tempfile.TemporaryDirectory(prefix="timui-run-save-fail-") as directory:
             with self.app(directory) as (child, fd, wire, path, record, executed, entered, before):

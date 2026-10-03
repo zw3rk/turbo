@@ -204,12 +204,26 @@ static bool help_painted_(SampleApp *app) {
          TIMUI_OK);
   return seen;
 }
+static TimuiBorlandTextSnapshot help_text_(SampleApp *app,
+                                           char text[TURBO_C_PATH_BYTES + 1u]) {
+  TimuiBorlandTextSnapshot source;
+  assert(app->modal && app->path_document);
+  assert(timui_borland_text_snapshot(app->path_document, &source) ==
+             TIMUI_BORLAND_OK &&
+         source.length <= TURBO_C_PATH_BYTES);
+  memcpy(text, source.bytes.ptr, source.length);
+  text[source.length] = 0;
+  return source;
+}
 static void help_(bool turbo, bool read_only) {
   ClassicFixture fixture = open_(turbo, read_only);
   SampleApp *app = fixture.app;
   ClassicSource before;
   SampleModel model;
   TimuiBorlandTextSnapshot prompt;
+  char text[TURBO_C_PATH_BYTES + 1u];
+  uint64_t help_revision, help_state;
+  size_t help_length;
   uint64_t help, prompt_id;
   size_t i;
   app->args.path = fixture.path;
@@ -223,9 +237,21 @@ static void help_(bool turbo, bool read_only) {
       break;
   assert(i < model.value.view_count && model.views[i].options.read_only &&
          !model.views[i].options.writable);
+  prompt = help_text_(app, text);
+  help_revision = prompt.revision;
+  help_state = prompt.state_id;
+  help_length = prompt.length;
+  assert(strstr(text, "F1  Help") && strstr(text, "F2  Save") &&
+         strstr(text, "F3  Open file") && strstr(text, "Menu: Reopen file") &&
+         !strstr(text, "F4  Reopen") && !strstr(text, "F8  Cancel"));
+  if (turbo)
+    assert(strstr(text, "F9  Make") && strstr(text, "Menu: Cancel compiler"));
   assert(sample_native_keys_(app, "Z\033[C\r\033OQ\033[20~"));
   assert(app->modal && help_painted_(app) &&
          app->job.state == TURBO_C_JOB_IDLE);
+  prompt = help_text_(app, text);
+  assert(prompt.revision == help_revision && prompt.state_id == help_state &&
+         prompt.length == help_length);
   preserved_(app, &before, false);
   assert(sample_native_keys_(app, "\033[27u") && !app->modal &&
          !help_painted_(app));
@@ -246,6 +272,46 @@ static void help_(bool turbo, bool read_only) {
   assert(timui_borland_text_snapshot(app->path_document, &prompt) ==
              TIMUI_BORLAND_OK &&
          prompt.length == 3 && !memcmp(prompt.bytes.ptr, "abc", 3));
+  assert(sample_native_keys_(app, "\033[27u") && !app->modal);
+  preserved_(app, &before, true);
+  close_(&fixture);
+}
+static void help_registry_(bool turbo) {
+  ClassicFixture fixture = open_(turbo, false);
+  SampleApp *app = fixture.app;
+  TimuiBorlandWorkbenchEditorConfig config = app->editor_config;
+  TimuiBorlandWorkbenchCommand commands[16];
+  TimuiBorlandBinding bindings[32];
+  ClassicSource before;
+  char text[TURBO_C_PATH_BYTES + 1u];
+  size_t i;
+  app->args.path = fixture.path;
+  assert(config.command_count <= 16 && config.binding_count <= 32);
+  memcpy(commands, config.commands, config.command_count * sizeof *commands);
+  memcpy(bindings, config.bindings, config.binding_count * sizeof *bindings);
+  for (i = 0; i < config.command_count; ++i)
+    if (commands[i].descriptor.id == SAMPLE_OPEN) {
+      commands[i].descriptor.label = (TimuiBorlandSpan){"Load", 4};
+      commands[i].descriptor.shortcut = (TimuiBorlandSpan){"Alt-P", 5};
+    }
+  for (i = 0; i < config.binding_count; ++i)
+    if (bindings[i].command_id == SAMPLE_OPEN) {
+      bindings[i].key = TIMUI_KEY_UNKNOWN;
+      bindings[i].codepoint = 'p';
+      bindings[i].mods = TIMUI_MOD_ALT;
+    }
+  config.keymap = TIMUI_BORLAND_KEYMAP_MODERN;
+  config.commands = commands;
+  config.bindings = bindings;
+  assert(timui_borland_workbench_editor_configure(app->workbench, &config) ==
+         TIMUI_BORLAND_OK);
+  before = source_(app);
+  assert(sample_native_keys_(app, "\033OP") && app->modal &&
+         help_painted_(app));
+  (void)help_text_(app, text);
+  assert(strstr(text, "Ctrl-S  Save") && strstr(text, "Alt-P  Load") &&
+         !strstr(text, "F2  Save") && !strstr(text, "F3  Open file") &&
+         !strstr(text, "F4  Reopen") && !strstr(text, "F8  Cancel"));
   assert(sample_native_keys_(app, "\033[27u") && !app->modal);
   preserved_(app, &before, true);
   close_(&fixture);
@@ -370,6 +436,8 @@ int main(int argc, char **argv) {
   help_(false, false);
   help_(true, false);
   help_(true, true);
+  help_registry_(false);
+  help_registry_(true);
   defaults_(false);
   defaults_(true);
   compiler_(argv[1]);

@@ -176,7 +176,7 @@ static int sample_demo_step_(SampleApp *app) {
     break;
   case 11:
     if (app->args.cancel_compile && app->tool_len && !app->demo.sent &&
-        !sample_demo_send_(app, "\033[21~cc"))
+        !sample_demo_send_(app, "\033[21~\033[Acc"))
       return 0;
     if (app->compile_finished) {
       if (sample_compile_stale_(app) ||

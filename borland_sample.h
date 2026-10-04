@@ -453,7 +453,6 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
       {TIMUI_BORLAND_COMMAND_UNDO, 0, TIMUI_KEY_F11, 0, 0, false},
       {TIMUI_BORLAND_COMMAND_REDO, 0, TIMUI_KEY_F12, 0, 0, false}};
   SampleFile *file = &app->files[0];
-  TimuiRect second = bounds;
   memset(&model, 0, sizeof model);
   model.value.views = model.views;
   model.value.documents = model.documents;
@@ -471,18 +470,9 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
   app->file_count = 1;
   model.documents[0] = (TimuiBorlandWorkbenchDocument){file->id, 1, file->text};
   model.value.document_count = 1;
-  if (bounds.w > 8 && bounds.h > 5) {
-    second.x += 3;
-    second.y += 2;
-    second.w -= 3;
-    second.h -= 2;
-  }
   if (!sample_add_view_(app, &model, file->text,
                         (TimuiBorlandSpan){file->title, strlen(file->title)}, 1,
-                        bounds) ||
-      !sample_add_view_(app, &model, file->text,
-                        (TimuiBorlandSpan){file->title, strlen(file->title)}, 1,
-                        second))
+                        bounds))
     return 0;
   model.scopes[0].initial_focus = model.value.workspace.focus;
   options.bounds = bounds;

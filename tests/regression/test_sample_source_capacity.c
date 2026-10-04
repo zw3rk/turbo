@@ -1,6 +1,9 @@
 /* Source-view limits reserve independent compiler and modal slots.
  * Issue: docs/handoff/2026-10-04-turbo-menu-save-as.md.
  * Drive real Open/Search input with the Save As fixture's coherent UI clock.
+ * Observed RED: F3 at 16 sources plus a tool dismissed its filename prompt
+ * and admitted a seventeenth source. The final-slot positive already passed
+ * after the separate modal-capacity fix; no assertion was adjusted.
  * SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 #define main source_capacity_save_as_controls_main_
@@ -32,8 +35,7 @@ static void capacity_open_(SaveAsFixture *fixture, size_t sources) {
         app->desktop));
   sample_active_(&model, active);
   ++model.value.workspace.epoch;
-  assert(timui_borland_workbench_editor_replace(app->workbench,
-                                                 &model.value) ==
+  assert(timui_borland_workbench_editor_replace(app->workbench, &model.value) ==
          TIMUI_BORLAND_OK);
   app->compile_finished = true;
   app->compile_outcome = TURBO_C_JOB_EXITED;
@@ -43,7 +45,8 @@ static void capacity_open_(SaveAsFixture *fixture, size_t sources) {
   keys_(fixture, "");
   assert(sample_model_(app, &model));
   assert(model.value.view_count == sources + 1u &&
-         model.value.document_count == 2 && source_count_(app, &model) == sources);
+         model.value.document_count == 2 &&
+         source_count_(app, &model) == sources);
   assert(model.value.workspace.active_window == active && app->tool_visible);
   text_bytes_(app->files[0].text, "alpha");
   text_bytes_(app->tool_document, "output\n");
@@ -84,7 +87,8 @@ static void refuse_extra_source_(bool sidebar) {
     assert(fixture.app->modal && fixture.app->path_document);
     keys_(&fixture, fixture.original);
     keys_(&fixture, "\r");
-    assert(fixture.app->modal); /* Refusal retains the prompt and original model. */
+    assert(fixture.app
+               ->modal); /* Refusal retains the prompt and original model. */
   }
   assert(sample_model_(fixture.app, &model));
   assert(source_count_(fixture.app, &model) == SAMPLE_VIEWS &&
@@ -115,7 +119,8 @@ static void replace_full_modal_(void) {
          model.value.document_count == 3);
   keys_(&fixture, "alpha\r");
   assert(fixture.app->modal && fixture.app->search.request &&
-         fixture.app->search.replacement && fixture.app->path_id != first_prompt);
+         fixture.app->search.replacement &&
+         fixture.app->path_id != first_prompt);
   text_bytes_(fixture.app->path_document, "");
   assert(sample_model_(fixture.app, &model));
   assert(source_count_(fixture.app, &model) == SAMPLE_VIEWS &&
@@ -151,6 +156,7 @@ int main(int argc, char **argv) {
   assert(!strcmp(which, "all") || !strcmp(which, "last") ||
          !strcmp(which, "sidebar") || !strcmp(which, "prompt") ||
          !strcmp(which, "replace"));
-  puts("source capacity: final slot / overflow refusal / modal replacement PASS");
+  puts("source capacity: final slot / overflow refusal / modal replacement "
+       "PASS");
   return 0;
 }

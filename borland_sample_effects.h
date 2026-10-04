@@ -140,6 +140,10 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
     return 0;
   }
   model->views[model->value.view_count - 1u].options.gutter = false;
+  if (action->request.command_id == SAMPLE_SAVE_AS) {
+    model->views[model->value.view_count - 1u].state.anchor = 0;
+    model->views[model->value.view_count - 1u].state.cursor = initial.len;
+  }
   if (read_only) {
     model->views[model->value.view_count - 1u].options.read_only = true;
     model->views[model->value.view_count - 1u].options.writable = false;
@@ -335,6 +339,8 @@ static int sample_close_(SampleApp *app, SampleModel *model,
     app->modal = false;
     app->help_visible = false;
     app->path_id = 0;
+    timui_borland_text_snapshot_release(&app->save_as.snapshot);
+    memset(&app->save_as, 0, sizeof app->save_as);
     return 1;
   }
   if (!file)
@@ -496,6 +502,7 @@ static int sample_save_(SampleApp *app,
   }
   return 1;
 }
+#include "borland_sample_save_as.h"
 #include "borland_sample_help.h"
 #include "borland_sample_search.h"
 static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
@@ -527,11 +534,15 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
         ok = 0;
       else if (action.request.command_id == SAMPLE_OPEN)
         ok = sample_open_dialog_(app, &model, &action);
+      else if (action.request.command_id == SAMPLE_SAVE_AS)
+        ok = sample_save_as_open_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_HELP)
         ok = sample_help_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_OPEN_ACCEPT)
         ok = app->search.request
                  ? sample_search_submit_(app, &model, &action, true)
+             : app->save_as.snapshot
+                 ? sample_save_as_submit_(app, &model, &action)
                  : sample_accept_path_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_REOPEN)
         ok = sample_reopen_(app, &model, &action);

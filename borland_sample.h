@@ -20,7 +20,8 @@ enum {
   SAMPLE_CANCEL,
   SAMPLE_OPEN_ACCEPT,
   SAMPLE_MODAL_CANCEL,
-  SAMPLE_HELP
+  SAMPLE_HELP,
+  SAMPLE_SAVE_AS
 };
 typedef struct {
   uint64_t id, generation, save_serial;
@@ -52,6 +53,13 @@ typedef struct {
   uint64_t workbench_id, workbench_generation, barrier_id, event_id;
 } SampleSearch;
 typedef struct {
+  TimuiBorlandOwnedTextSnapshot *snapshot;
+  TimuiBorlandWorkbenchActionDraft origin;
+  uint64_t barrier_id, event_id, request_id;
+  bool ack_pending, model_acked, save_completed;
+  char path[TURBO_C_PATH_BYTES + 1u], title[256];
+} SampleSaveAs;
+typedef struct {
   int open, edit, undo, redo, save, reopen, close, shared, tiny;
   unsigned stage;
   bool sent;
@@ -81,6 +89,7 @@ typedef struct {
   uint64_t path_id;
   uint64_t workbench_id, workbench_generation;
   SampleSearch search;
+  SampleSaveAs save_as;
   bool modal, help_visible, turbo, done, failed;
   bool retry;
   BorlandSampleArgs args;
@@ -316,21 +325,21 @@ sample_enabled_(void *userdata,
     return app->modal && !app->help_visible;
   if (command == SAMPLE_MODAL_CANCEL)
     return app->modal;
-  if (app->modal &&
-      (command == SAMPLE_OPEN || command == SAMPLE_REOPEN ||
-       command == SAMPLE_QUIT || command == SAMPLE_COMPILE ||
-       command == SAMPLE_RUN || command == TIMUI_BORLAND_COMMAND_SAVE ||
-       command == TIMUI_BORLAND_COMMAND_FIND ||
-       command == TIMUI_BORLAND_COMMAND_REPLACE ||
-       command == TIMUI_BORLAND_COMMAND_TILE ||
-       command == TIMUI_BORLAND_COMMAND_CASCADE ||
-       command == TIMUI_BORLAND_COMMAND_NEXT_WINDOW ||
-       command == TIMUI_BORLAND_COMMAND_PREVIOUS_WINDOW))
+  if (app->modal && (command == SAMPLE_OPEN || command == SAMPLE_SAVE_AS ||
+                     command == SAMPLE_REOPEN || command == SAMPLE_QUIT ||
+                     command == SAMPLE_COMPILE || command == SAMPLE_RUN ||
+                     command == TIMUI_BORLAND_COMMAND_SAVE ||
+                     command == TIMUI_BORLAND_COMMAND_FIND ||
+                     command == TIMUI_BORLAND_COMMAND_REPLACE ||
+                     command == TIMUI_BORLAND_COMMAND_TILE ||
+                     command == TIMUI_BORLAND_COMMAND_CASCADE ||
+                     command == TIMUI_BORLAND_COMMAND_NEXT_WINDOW ||
+                     command == TIMUI_BORLAND_COMMAND_PREVIOUS_WINDOW))
     return false;
   if (command == SAMPLE_CANCEL)
     return app->job.state == TURBO_C_JOB_RUNNING ||
            app->job.state == TURBO_C_JOB_STOPPING;
-  if (command == TIMUI_BORLAND_COMMAND_SAVE)
+  if (command == TIMUI_BORLAND_COMMAND_SAVE || command == SAMPLE_SAVE_AS)
     return context->writable;
   if (command == SAMPLE_COMPILE || command == SAMPLE_RUN)
     return app->turbo && app->job.state == TURBO_C_JOB_IDLE &&
@@ -418,6 +427,14 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
       {{SAMPLE_HELP, SAMPLE_SPAN("Help"),
         SAMPLE_SPAN("Show sample commands and available keys"),
         SAMPLE_SPAN("F1"), 'H'},
+       TIMUI_BORLAND_SEMANTIC_APPLICATION,
+       TIMUI_BORLAND_EDITOR_NONE,
+       true},
+      {{SAMPLE_SAVE_AS,
+        SAMPLE_SPAN("Save As..."),
+        SAMPLE_SPAN("Save the current buffer under another path"),
+        {NULL, 0},
+        'A'},
        TIMUI_BORLAND_SEMANTIC_APPLICATION,
        TIMUI_BORLAND_EDITOR_NONE,
        true}};
@@ -748,7 +765,8 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
   memset(&input, 0, sizeof input);
   input.now_ms = now_ms;
   if (ok) {
-    if (!sample_search_ack_(app) || !sample_settle_(app))
+    if (!sample_search_ack_(app) || !sample_save_as_ack_(app) ||
+        !sample_settle_(app))
       app->retry = true;
     else if (!proposal) {
       result = timui_borland_workbench_reduce(app->workbench, frame, &input,
@@ -910,6 +928,7 @@ static void sample_cleanup_(SampleApp *app) {
   }
   timui_borland_workbench_proposal_release(&app->proposal);
   timui_borland_workbench_action_release(&app->search.request);
+  timui_borland_text_snapshot_release(&app->save_as.snapshot);
   timui_borland_workbench_destroy(&app->workbench);
   (void)timui_borland_text_destroy(&app->path_document);
   for (i = 0; i < app->file_count; ++i)

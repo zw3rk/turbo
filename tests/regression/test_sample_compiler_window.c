@@ -72,8 +72,7 @@ static void compiler_drain_(CompilerFixture *fixture) {
         !app->paste_receipt.paste_id && !app->retry && !app->search.request &&
         !app->search.ack_pending && !model.paste.active &&
         !model.paste.draining &&
-        model.workspace.barrier.status !=
-            TIMUI_BORLAND_BARRIER_UNRESOLVED &&
+        model.workspace.barrier.status != TIMUI_BORLAND_BARRIER_UNRESOLVED &&
         model.workspace.capture.kind == TIMUI_BORLAND_GESTURE_NONE &&
         !wakeup.pending)
       return;
@@ -125,8 +124,8 @@ static void compiler_open_(CompilerFixture *fixture) {
   assert(timui_borland_context_init(&fixture->app->context, NULL) ==
          TIMUI_BORLAND_OK);
   assert(timui_borland_scratch_init(&fixture->app->scratch,
-                                    &fixture->app->context, 128u * 1024u) ==
-         TIMUI_BORLAND_OK);
+                                    &fixture->app->context,
+                                    128u * 1024u) == TIMUI_BORLAND_OK);
   config.flags = 0;
   config.input_fd = fixture->app->input_pipe[0];
   config.output_fd = fixture->sink;
@@ -136,9 +135,9 @@ static void compiler_open_(CompilerFixture *fixture) {
   assert(timui_open_bounded(&config, &output, timui_now_ms() + 1000,
                             &fixture->app->ui) == TIMUI_OK);
   assert(timui_routed_input_configure(fixture->app->ui, true) == TIMUI_OK);
-  assert(timui_borland_style_install(
-             &fixture->app->context, fixture->app->ui, &fixture->app->style,
-             &theme, &appearance, NULL, 1, NULL) == TIMUI_BORLAND_OK);
+  assert(timui_borland_style_install(&fixture->app->context, fixture->app->ui,
+                                     &fixture->app->style, &theme, &appearance,
+                                     NULL, 1, NULL) == TIMUI_BORLAND_OK);
   assert(timui_ui_resize(fixture->app->ui, 100, 30) == TIMUI_OK);
   compiler_drain_(fixture);
 }
@@ -306,7 +305,7 @@ static void compiler_managed_close_(bool mouse) {
   compiler_preserved_(fixture.app, &source, true);
   compiler_keys_(&fixture, "\033[23~"); /* F11 still undoes source edit */
   assert(timui_borland_text_snapshot(fixture.app->files[0].text,
-                                    &source.source) == TIMUI_BORLAND_OK);
+                                     &source.source) == TIMUI_BORLAND_OK);
   assert(source.source.length == 9 &&
          memcmp(source.source.bytes.ptr, "original\n", 9) == 0);
   compiler_close_(&fixture);
@@ -319,7 +318,8 @@ int main(void) {
   compiler_open_(&control);
   compiler_keys_(&control, "\033[13;3~");
   assert(sample_model_(control.app, &model));
-  assert(model.value.workspace.window_count == 1 && control.app->file_count == 1);
+  assert(model.value.workspace.window_count == 1 &&
+         control.app->file_count == 1);
   compiler_close_(&control);
   compiler_managed_close_(false);
   compiler_managed_close_(true);

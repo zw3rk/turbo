@@ -36,9 +36,8 @@ static void sync_drain_(SaveAsFixture *fixture) {
         !output.physical_debt && !output.redraw_pending &&
         !timui_redraw_pending(app->ui) && !app->proposal &&
         !app->paste_receipt.paste_id && !app->retry && !app->search.request &&
-        !app->search.ack_pending &&
-        !app->save_as.ack_pending && !model.paste.active &&
-        !model.paste.draining && !wakeup.pending &&
+        !app->search.ack_pending && !app->save_as.ack_pending &&
+        !model.paste.active && !model.paste.draining && !wakeup.pending &&
         (model.workspace.barrier.status != TIMUI_BORLAND_BARRIER_UNRESOLVED ||
          app->modal) &&
         (model.workspace.capture.kind == TIMUI_BORLAND_GESTURE_NONE ||
@@ -81,20 +80,19 @@ static void sync_open_(SaveAsFixture *fixture, bool maximum_sources) {
           (TimuiBorlandSpan){app->files[0].title, strlen(app->files[0].title)},
           1, app->desktop));
     ++model.value.workspace.epoch;
-    assert(timui_borland_workbench_editor_replace(app->workbench,
-                                                   &model.value) ==
-           TIMUI_BORLAND_OK);
+    assert(timui_borland_workbench_editor_replace(
+               app->workbench, &model.value) == TIMUI_BORLAND_OK);
   }
   active = model.value.workspace.active_window;
   assert(timui_borland_text_snapshot(app->files[0].text, &source) ==
          TIMUI_BORLAND_OK);
   app->compile_tag = (SampleCompileTag){source.document_id,
-                                      source.generation,
-                                      source.revision,
-                                      source.state_id,
-                                      app->files[0].save_serial,
-                                      1,
-                                      true};
+                                        source.generation,
+                                        source.revision,
+                                        source.state_id,
+                                        app->files[0].save_serial,
+                                        1,
+                                        true};
   app->compile_finished = true;
   app->compile_outcome = TURBO_C_JOB_EXITED;
   app->compile_exit = 0;
@@ -227,8 +225,8 @@ static void sync_cancelled_capture_(void) {
   assert(model.value.workspace.capture.kind == TIMUI_BORLAND_GESTURE_MOVE);
   shrunk = fixture.app->desktop;
   --shrunk.h;
-  assert(timui_borland_workbench_editor_resize(fixture.app->workbench, shrunk) ==
-         TIMUI_BORLAND_OK);
+  assert(timui_borland_workbench_editor_resize(fixture.app->workbench,
+                                               shrunk) == TIMUI_BORLAND_OK);
   assert(sample_model_(fixture.app, &model));
   assert(model.value.workspace.capture.kind == TIMUI_BORLAND_GESTURE_CANCELLED);
   accepted = sync_accepted_(&fixture);

@@ -495,8 +495,8 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
       second.h -= 2;
     }
     if (!sample_add_view_(app, &model, file->text,
-                          (TimuiBorlandSpan){file->title, strlen(file->title)}, 1,
-                          second))
+                          (TimuiBorlandSpan){file->title, strlen(file->title)},
+                          1, second))
       return 0;
   }
   model.scopes[0].initial_focus = model.value.workspace.focus;

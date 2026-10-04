@@ -14,6 +14,7 @@ static void sample_menu_config_(TimuiBorlandWorkbenchEditorConfig *config) {
   static const TimuiBorlandMenuEntry file[] = {
       {SAMPLE_OPEN, 0, {NULL, 0}, 0, false},
       {TIMUI_BORLAND_COMMAND_SAVE, 0, {NULL, 0}, 0, false},
+      {SAMPLE_SAVE_AS, 0, {NULL, 0}, 0, false},
       {SAMPLE_REOPEN, 0, {NULL, 0}, 0, false},
       {TIMUI_BORLAND_COMMAND_CLOSE, 0, {NULL, 0}, 0, false},
       {0, 0, {NULL, 0}, 0, true},
@@ -53,5 +54,6 @@ static void sample_menu_config_(TimuiBorlandWorkbenchEditorConfig *config) {
   config->menus = menus;
   config->menu_count = sizeof menus / sizeof menus[0];
   config->menu_root_id = 1;
+  config->menu_bar = true;
 }
 #endif

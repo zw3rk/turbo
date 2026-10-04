@@ -79,7 +79,7 @@ static void single_bad_open_(void) {
   char missing[128];
   open_(&fixture, true, false);
   single_model_(&fixture, &model);
-  assert(snprintf(missing, sizeof missing, "%s/missing/input.c",
+  assert(snprintf(missing, sizeof missing, "%s",
                   fixture.directory) > 0);
   keys_(&fixture, "\033OR");
   keys_(&fixture, missing);

@@ -71,6 +71,7 @@ static void sync_open_(SaveAsFixture *fixture, bool maximum_sources) {
   TimuiBorlandTextSnapshot source;
   uint64_t active;
   open_(fixture, true, false);
+  assert(sample_fixture_shared_view_(fixture->app));
   app = fixture->app;
   assert(sample_model_(app, &model));
   if (maximum_sources) {

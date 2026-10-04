@@ -17,6 +17,7 @@ static uint64_t compiler_input_now_(const struct Timui *ui);
 #define TIMUI_BORLAND_IMPLEMENTATION
 #include "timui_borland.h"
 #include "../../../examples/borland_sample.h"
+#include "../sample_shared_view_fixture.h"
 #include <assert.h>
 
 typedef struct {
@@ -139,6 +140,8 @@ static void compiler_open_(CompilerFixture *fixture) {
                                      &fixture->app->style, &theme, &appearance,
                                      NULL, 1, NULL) == TIMUI_BORLAND_OK);
   assert(timui_ui_resize(fixture->app->ui, 100, 30) == TIMUI_OK);
+  compiler_drain_(fixture);
+  assert(sample_fixture_shared_view_(fixture->app));
   compiler_drain_(fixture);
 }
 

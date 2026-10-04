@@ -37,6 +37,7 @@ static int save_as_rename_(const char *from, const char *to) {
 }
 #define TURBO_C_SAVE_RENAME save_as_rename_
 #include "../../../examples/borland_sample.h"
+#include "../sample_shared_view_fixture.h"
 
 typedef struct {
   SampleApp *app;
@@ -190,6 +191,11 @@ static void open_(SaveAsFixture *fixture, bool turbo, bool read_only) {
                                      NULL) == TIMUI_BORLAND_OK);
   step_(fixture);
 }
+static void open_two_(SaveAsFixture *fixture, bool turbo, bool read_only) {
+  open_(fixture, turbo, read_only);
+  assert(sample_fixture_shared_view_(fixture->app));
+  step_(fixture);
+}
 static void close_(SaveAsFixture *fixture) {
   sample_cleanup_(fixture->app);
   assert(!fixture->app->failed);
@@ -301,7 +307,7 @@ static void success_(bool turbo, bool existing, bool same) {
   SaveAsFixture fixture;
   SaveAsBefore before;
   const char *target;
-  open_(&fixture, turbo, false);
+  open_two_(&fixture, turbo, false);
   target = same ? fixture.original : fixture.target;
   if (existing)
     disk_write_(fixture.target, "replace me");
@@ -339,7 +345,7 @@ static void refusal_(unsigned which) {
   char path[256];
   SampleModel model;
   size_t i;
-  open_(&fixture, true, which == 6);
+  open_two_(&fixture, true, which == 6);
   if (which != 6)
     keys_(&fixture, "X");
   before = before_(&fixture);
@@ -424,7 +430,7 @@ static void refusal_(unsigned which) {
 static void collision_(void) {
   SaveAsFixture fixture;
   SaveAsBefore before;
-  open_(&fixture, true, false);
+  open_two_(&fixture, true, false);
   disk_write_(fixture.target, "second");
   keys_(&fixture, "\033OR");
   assert(fixture.app->modal);
@@ -447,7 +453,7 @@ static void collision_(void) {
 static void malformed_(void) {
   SaveAsFixture fixture;
   SaveAsBefore before;
-  open_(&fixture, true, false);
+  open_two_(&fixture, true, false);
   keys_(&fixture, "X");
   before = before_(&fixture);
   menu_(&fixture);
@@ -463,7 +469,7 @@ static void malformed_(void) {
 }
 static void retained_tail_(void) {
   SaveAsFixture fixture;
-  open_(&fixture, true, false);
+  open_two_(&fixture, true, false);
   keys_(&fixture, "X");
   menu_(&fixture);
   prompt_(&fixture, fixture.target);
@@ -484,7 +490,7 @@ static void acknowledgement_retry_(void) {
   SaveAsFixture fixture;
   SaveAsBefore before;
   TimuiInputStatus input;
-  open_(&fixture, true, false);
+  open_two_(&fixture, true, false);
   keys_(&fixture, "X");
   before = before_(&fixture);
   menu_(&fixture);

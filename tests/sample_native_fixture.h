@@ -4,6 +4,7 @@
 #ifndef TIMUI_BORLAND_SAMPLE_NATIVE_FIXTURE_H
 #define TIMUI_BORLAND_SAMPLE_NATIVE_FIXTURE_H
 #include <assert.h>
+#include "sample_shared_view_fixture.h"
 
 static SampleApp *sample_native_open_(const char *path, int sink,
                                       const TimuiAllocator *allocator) {
@@ -35,6 +36,7 @@ static SampleApp *sample_native_open_(const char *path, int sink,
                                      NULL) == TIMUI_BORLAND_OK);
   assert(timui_begin_nonblocking_result(app->ui, &frame) == TIMUI_OK);
   assert(sample_frame_(app, frame));
+  assert(sample_fixture_shared_view_(app));
   assert(timui_output_progress(app->ui, timui_now_ms() + 1000, NULL) ==
          TIMUI_OK);
   return app;

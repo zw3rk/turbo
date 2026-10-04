@@ -144,6 +144,12 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
     return 0;
   }
   model->views[model->value.view_count - 1u].options.gutter = false;
+  /* Save As and Open are Light Gray cards with OK and Cancel buttons; Search
+   * and Help keep the blue window. Selected per command, not per scope. */
+  if (action->request.command_id == SAMPLE_SAVE_AS ||
+      action->request.command_id == SAMPLE_OPEN)
+    model->views[model->value.view_count - 1u].frame_flags |=
+        TIMUI_BORLAND_FRAME_CARD;
   if (action->request.command_id == SAMPLE_SAVE_AS) {
     model->views[model->value.view_count - 1u].state.anchor = 0;
     model->views[model->value.view_count - 1u].state.cursor = initial.len;

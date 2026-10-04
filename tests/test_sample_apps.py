@@ -348,7 +348,7 @@ class Samples(unittest.TestCase):
                 os.write(fd, b"B\x1bOQ")
                 self.assertTrue(wait(lambda: path.read_bytes() == b"Balpha\r\n"))
                 self.assertTrue(wait(lambda: b"stale" in wire))
-                os.write(fd, b"\x1b[21~cc\x1bx")  # Compile > Cancel, then Alt-X.
+                os.write(fd, b"\x1b[21~\x1b[Acc\x1bx")  # Compile > Cancel, then Alt-X.
                 self.assertTrue(wait(lambda: p.poll() is not None))
                 self.assertEqual(p.returncode, 0)
 

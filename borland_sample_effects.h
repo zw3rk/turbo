@@ -522,6 +522,33 @@ static int sample_save_(SampleApp *app,
 #include "borland_sample_save_as.h"
 #include "borland_sample_help.h"
 #include "borland_sample_search.h"
+/* Stack is a sample layout policy. Rebuild from the current desktop instead
+ * of retaining stale pre-Cascade coordinates across terminal resizes. Stable
+ * workspace order keeps the front window and its source/view state intact. */
+static int sample_stack_(SampleApp *app, SampleModel *model,
+                         const TimuiBorlandWorkbenchAction *action) {
+  size_t i;
+  if (app->modal || model->value.workspace.modal_scope ||
+      model->value.workspace.popup_scope)
+    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  for (i = 0; i < model->value.workspace.window_count; ++i) {
+    TimuiRect rect = app->desktop;
+    if (rect.w > 8 && rect.h > 5) {
+      int dx = (int)i * 3, dy = (int)i * 2;
+      if (dx > rect.w - 8)
+        dx = rect.w - 8;
+      if (dy > rect.h - 5)
+        dy = rect.h - 5;
+      rect.x += dx;
+      rect.y += dy;
+      rect.w -= dx;
+      rect.h -= dy;
+    }
+    model->windows[i].rect = model->windows[i].restore_rect = rect;
+    model->windows[i].maximized = false;
+  }
+  return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
+}
 static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
   TimuiBorlandWorkbenchOwnedAction *owned = NULL;
   while (timui_borland_workbench_outbox_pop(box, &owned) == TIMUI_BORLAND_OK) {
@@ -555,6 +582,8 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
         ok = sample_open_dialog_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_SAVE_AS)
         ok = sample_save_as_open_(app, &model, &action);
+      else if (action.request.command_id == SAMPLE_STACK)
+        ok = sample_stack_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_HELP)
         ok = sample_help_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_OPEN_ACCEPT)

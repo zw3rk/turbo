@@ -36,7 +36,8 @@ static void sample_menu_config_(TimuiBorlandWorkbenchEditorConfig *config) {
       {TIMUI_BORLAND_COMMAND_ZOOM, 0, {NULL, 0}, 0, false},
       {0, 0, {NULL, 0}, 0, true},
       {TIMUI_BORLAND_COMMAND_TILE, 0, {NULL, 0}, 0, false},
-      {TIMUI_BORLAND_COMMAND_CASCADE, 0, {NULL, 0}, 0, false}};
+      {TIMUI_BORLAND_COMMAND_CASCADE, 0, {NULL, 0}, 0, false},
+      {SAMPLE_STACK, 0, {NULL, 0}, 0, false}};
   static const TimuiBorlandMenuEntry help[] = {
       {SAMPLE_HELP, 0, {NULL, 0}, 0, false}};
   static const TimuiBorlandMenuEntry compile[] = {

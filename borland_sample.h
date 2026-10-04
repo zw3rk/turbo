@@ -21,7 +21,8 @@ enum {
   SAMPLE_OPEN_ACCEPT,
   SAMPLE_MODAL_CANCEL,
   SAMPLE_HELP,
-  SAMPLE_SAVE_AS
+  SAMPLE_SAVE_AS,
+  SAMPLE_STACK
 };
 typedef struct {
   uint64_t id, generation, save_serial;
@@ -328,16 +329,17 @@ sample_enabled_(void *userdata,
     return app->modal && !app->help_visible;
   if (command == SAMPLE_MODAL_CANCEL)
     return app->modal;
-  if (app->modal && (command == SAMPLE_OPEN || command == SAMPLE_SAVE_AS ||
-                     command == SAMPLE_REOPEN || command == SAMPLE_QUIT ||
-                     command == SAMPLE_COMPILE || command == SAMPLE_RUN ||
-                     command == TIMUI_BORLAND_COMMAND_SAVE ||
-                     command == TIMUI_BORLAND_COMMAND_FIND ||
-                     command == TIMUI_BORLAND_COMMAND_REPLACE ||
-                     command == TIMUI_BORLAND_COMMAND_TILE ||
-                     command == TIMUI_BORLAND_COMMAND_CASCADE ||
-                     command == TIMUI_BORLAND_COMMAND_NEXT_WINDOW ||
-                     command == TIMUI_BORLAND_COMMAND_PREVIOUS_WINDOW))
+  if (app->modal &&
+      (command == SAMPLE_OPEN || command == SAMPLE_SAVE_AS ||
+       command == SAMPLE_REOPEN || command == SAMPLE_QUIT ||
+       command == SAMPLE_COMPILE || command == SAMPLE_RUN ||
+       command == TIMUI_BORLAND_COMMAND_SAVE ||
+       command == TIMUI_BORLAND_COMMAND_FIND ||
+       command == TIMUI_BORLAND_COMMAND_REPLACE ||
+       command == TIMUI_BORLAND_COMMAND_TILE ||
+       command == TIMUI_BORLAND_COMMAND_CASCADE || command == SAMPLE_STACK ||
+       command == TIMUI_BORLAND_COMMAND_NEXT_WINDOW ||
+       command == TIMUI_BORLAND_COMMAND_PREVIOUS_WINDOW))
     return false;
   if (command == SAMPLE_CANCEL)
     return app->job.state == TURBO_C_JOB_RUNNING ||
@@ -438,6 +440,14 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
         SAMPLE_SPAN("Save the current buffer under another path"),
         {NULL, 0},
         'A'},
+       TIMUI_BORLAND_SEMANTIC_APPLICATION,
+       TIMUI_BORLAND_EDITOR_NONE,
+       true},
+      {{SAMPLE_STACK,
+        SAMPLE_SPAN("Stack"),
+        SAMPLE_SPAN("Overlap all windows in a stack"),
+        {NULL, 0},
+        'S'},
        TIMUI_BORLAND_SEMANTIC_APPLICATION,
        TIMUI_BORLAND_EDITOR_NONE,
        true}};

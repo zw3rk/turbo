@@ -484,6 +484,21 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
                         (TimuiBorlandSpan){file->title, strlen(file->title)}, 1,
                         bounds))
     return 0;
+  /* The scripted demo explicitly exercises a shared document in two views.
+   * Interactive and --frames startup retain the single-window default. */
+  if (app->args.demo) {
+    TimuiRect second = bounds;
+    if (bounds.w > 8 && bounds.h > 5) {
+      second.x += 3;
+      second.y += 2;
+      second.w -= 3;
+      second.h -= 2;
+    }
+    if (!sample_add_view_(app, &model, file->text,
+                          (TimuiBorlandSpan){file->title, strlen(file->title)}, 1,
+                          second))
+      return 0;
+  }
   model.scopes[0].initial_focus = model.value.workspace.focus;
   options.bounds = bounds;
   options.max_model_bytes = 4u * 1024u * 1024u;

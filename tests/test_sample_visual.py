@@ -162,7 +162,8 @@ def main():
                 env["CC"] = (f"'{build / 'borland/samples/sample_fake_compiler'}' "
                              f"--record '{compiler_record}' --hang")
                 env["CFLAGS"] = ""
-                keys = (b"\x1bOR" + os.fsencode(path) + b"\r\x1b[15;5~"
+                keys = (b"\x1bOR" + os.fsencode(path) + b"\r"
+                        b"\x1bOR" + os.fsencode(path) + b"\r\x1b[15;5~"
                         if case == "three" else b"\x1bOR" if case == "modal"
                         else b"\x1b[20~" if case == "tool"
                         else b"\x1bOP" if case == "help" else b"")

@@ -188,7 +188,9 @@ static int sample_demo_step_(SampleApp *app) {
     }
     break;
   case 12:
-    if (!sample_demo_send_(app, "\033[13;3~"))
+    if (!sample_demo_send_(app, app->turbo && app->tool_visible
+                                    ? "\033[17~\033[13;3~\033[13;3~"
+                                    : "\033[13;3~"))
       return 0;
     break;
   default:

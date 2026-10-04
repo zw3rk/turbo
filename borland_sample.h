@@ -30,9 +30,9 @@ typedef struct {
 } SampleFile;
 typedef struct {
   TimuiBorlandWorkbenchEditorModel value;
-  TimuiBorlandWindowState windows[SAMPLE_VIEWS + 1u];
-  TimuiBorlandWorkbenchEditorView views[SAMPLE_VIEWS + 1u];
-  TimuiBorlandWorkbenchDocument documents[SAMPLE_FILES + 1u];
+  TimuiBorlandWindowState windows[SAMPLE_VIEWS + 2u];
+  TimuiBorlandWorkbenchEditorView views[SAMPLE_VIEWS + 2u];
+  TimuiBorlandWorkbenchDocument documents[SAMPLE_FILES + 2u];
   TimuiBorlandScope scopes[2];
 } SampleModel;
 typedef struct {
@@ -101,6 +101,9 @@ typedef struct {
   TurboCJob job;
   SampleCompileTag compile_tag;
   char tool_text[2u * TURBO_C_OUTPUT_BYTES + 1u];
+  char tool_title[128];
+  TimuiBorlandTextBuffer *tool_document;
+  uint64_t tool_id, tool_restore_window;
   size_t tool_len;
   bool tool_visible, tool_truncated;
   int compile_exit;
@@ -186,9 +189,9 @@ static int sample_model_(SampleApp *app, SampleModel *out) {
   timui_borland_scratch_reset(&app->scratch);
   if (timui_borland_workbench_editor_snapshot(app->workbench, &app->scratch,
                                               &value) != TIMUI_BORLAND_OK ||
-      value.view_count > SAMPLE_VIEWS + 1u ||
-      value.workspace.window_count > SAMPLE_VIEWS + 1u ||
-      value.document_count > SAMPLE_FILES + 1u || value.scope_count > 2u)
+      value.view_count > SAMPLE_VIEWS + 2u ||
+      value.workspace.window_count > SAMPLE_VIEWS + 2u ||
+      value.document_count > SAMPLE_FILES + 2u || value.scope_count > 2u)
     return 0;
   memset(out, 0, sizeof *out);
   out->value = value;
@@ -282,8 +285,8 @@ static int sample_add_view_(SampleApp *app, SampleModel *model,
   TimuiBorlandTextSnapshot source;
   TimuiBorlandWorkbenchEditorView view;
   TimuiBorlandWindowState window;
-  if (count >= SAMPLE_VIEWS + 1u ||
-      model->value.workspace.window_count >= SAMPLE_VIEWS + 1u || !view_id ||
+  if (count >= SAMPLE_VIEWS + 2u ||
+      model->value.workspace.window_count >= SAMPLE_VIEWS + 2u || !view_id ||
       !window_id ||
       timui_borland_text_snapshot(text, &source) != TIMUI_BORLAND_OK)
     return 0;
@@ -552,7 +555,7 @@ static int sample_job_poll_(SampleApp *app) {
       return 0;
     timui_request_redraw(app->ui);
   }
-  return 1;
+  return sample_tool_sync_(app);
 }
 static int sample_command_help_(SampleApp *app, TimuiFrame *frame,
                                 TimuiRect rect, TimuiStyle style) {
@@ -615,16 +618,12 @@ static int sample_command_help_(SampleApp *app, TimuiFrame *frame,
   (void)timui_text_block(frame, rect, spans, at, options);
   return 1;
 }
-static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root,
-                         TimuiRect tool) {
+static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root) {
   TimuiCellBuffer *buffer = timui_frame_buffer(frame);
-  TimuiResolvedStyle status_style, text_style;
+  TimuiResolvedStyle status_style;
   if (timui_borland_part_style(&app->context, &app->style,
                                TIMUI_BORLAND_PART_STATUS, 0, NULL, NULL, NULL,
-                               &status_style) != TIMUI_BORLAND_OK ||
-      timui_borland_part_style(&app->context, &app->style,
-                               TIMUI_BORLAND_PART_TEXT, 0, NULL, NULL, NULL,
-                               &text_style) != TIMUI_BORLAND_OK)
+                               &status_style) != TIMUI_BORLAND_OK)
     return 0;
   if (root.h > 0) {
     /* Keep the facade's last-row position/dirty/refusal status visible.
@@ -643,47 +642,6 @@ static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root,
     timui_pop_clip(frame);
     if (!help_ok)
       return 0;
-  }
-  if (tool.h > 0) {
-    char title[128], exit_status[32] = "";
-    TimuiBorlandFrameSpec spec;
-    TimuiBorlandFrameLayout layout;
-    size_t offset = 0;
-    int row;
-    const char *state =
-        !app->compile_finished && app->job.state == TURBO_C_JOB_STOPPING
-            ? "stopping"
-        : !app->compile_finished                        ? "running"
-        : app->compile_outcome == TURBO_C_JOB_CANCELLED ? "cancelled"
-        : app->compile_outcome == TURBO_C_JOB_TIMED_OUT ? "timeout"
-        : app->compile_outcome == TURBO_C_JOB_IO_FAILED ? "I/O failure"
-                                                        : "finished";
-    if (app->compile_finished && app->compile_outcome != TURBO_C_JOB_IO_FAILED)
-      (void)snprintf(exit_status, sizeof exit_status, " (exit %d)",
-                     app->compile_exit);
-    (void)snprintf(title, sizeof title, "compiler: %s%s%s%s", state,
-                   sample_compile_stale_(app) ? " / stale" : "",
-                   app->tool_truncated ? " / truncated" : "", exit_status);
-    memset(&spec, 0, sizeof spec);
-    spec.bounds = tool;
-    spec.title = (TimuiBorlandSpan){title, strlen(title)};
-    spec.flags = TIMUI_BORLAND_FRAME_ACTIVE;
-    if (timui_borland_frame_layout(&app->context, &app->style, &spec,
-                                   &layout) != TIMUI_BORLAND_OK ||
-        timui_borland_frame_draw(&app->context, &app->style, buffer, &spec,
-                                 &layout) != TIMUI_BORLAND_OK)
-      return 0;
-    timui_push_clip(frame, layout.content);
-    for (row = 0; row < layout.content.h && offset < app->tool_len; ++row) {
-      size_t end = offset;
-      while (end < app->tool_len && app->tool_text[end] != '\n')
-        ++end;
-      timui_draw_text(buffer, layout.content.x, layout.content.y + row,
-                      (TimuiStr){app->tool_text + offset, end - offset},
-                      text_style.style);
-      offset = end < app->tool_len ? end + 1u : end;
-    }
-    timui_pop_clip(frame);
   }
   return 1;
 }
@@ -733,7 +691,7 @@ static int sample_outcome_(SampleApp *app,
  * See docs/research/turbo-c-testing/REVIEW.md, C07/C08. */
 static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
                             uint64_t now_ms) {
-  TimuiRect root = timui_root(frame), tool = TIMUI_RECT(0, 0, 0, 0);
+  TimuiRect root = timui_root(frame);
   TimuiBorlandWorkbenchEditorInput input;
   TimuiBorlandWorkbenchProposal *proposal = app->proposal, *slot[1] = {NULL};
   TimuiBorlandWorkbenchQueue queue =
@@ -750,14 +708,9 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
     app->desktop.h -= 3;
   } else if (app->desktop.h > 0)
     --app->desktop.h;
-  if (app->tool_visible && root.h >= 10) {
-    int height = root.h / 3;
-    if (height > 8)
-      height = 8;
-    tool = TIMUI_RECT(root.x, root.y + root.h - 2 - height, root.w, height);
-    app->desktop.h -= height;
-  }
   if (!app->workbench && !sample_create_(app, app->desktop))
+    ok = 0;
+  if (ok && !proposal && !sample_tool_sync_(app))
     ok = 0;
   if (ok && timui_borland_workbench_editor_resize(
                 app->workbench, app->desktop) != TIMUI_BORLAND_OK)
@@ -795,7 +748,7 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
     }
     if (ok && (timui_borland_workbench_draw(app->workbench, frame, &input) !=
                    TIMUI_BORLAND_OK ||
-               !sample_paint_(app, frame, root, tool)))
+               !sample_paint_(app, frame, root)))
       ok = 0;
   }
   ended = timui_end_result(frame);
@@ -905,8 +858,7 @@ static void sample_cleanup_(SampleApp *app) {
           (void)timui_output_progress(app->ui, timui_now_ms(), NULL);
           if (timui_begin_nonblocking_result(app->ui, &frame) == TIMUI_OK &&
               frame) {
-            (void)sample_paint_(app, frame, timui_root(frame),
-                                TIMUI_RECT(0, 0, 0, 0));
+            (void)sample_paint_(app, frame, timui_root(frame));
             (void)timui_end_result(frame);
             (void)timui_output_progress(app->ui, timui_now_ms(), NULL);
           }
@@ -930,6 +882,7 @@ static void sample_cleanup_(SampleApp *app) {
   timui_borland_workbench_action_release(&app->search.request);
   timui_borland_text_snapshot_release(&app->save_as.snapshot);
   timui_borland_workbench_destroy(&app->workbench);
+  (void)timui_borland_text_destroy(&app->tool_document);
   (void)timui_borland_text_destroy(&app->path_document);
   for (i = 0; i < app->file_count; ++i)
     (void)timui_borland_text_destroy(&app->files[i].text);

@@ -109,8 +109,12 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
   TimuiRect rect = app->desktop;
   TimuiBorlandTextBuffer *path = NULL;
   uint64_t id = sample_id_(app);
-  if ((app->modal && !replace) || model->value.view_count >= SAMPLE_VIEWS ||
-      !id || app->dialog_generation == UINT64_MAX)
+  size_t reused = app->modal && replace ? 1u : 0u;
+  if ((app->modal && !replace) ||
+      model->value.view_count >= SAMPLE_VIEWS + 2u + reused ||
+      model->value.workspace.window_count >= SAMPLE_VIEWS + 2u + reused ||
+      model->value.document_count >= SAMPLE_FILES + 2u + reused || !id ||
+      app->dialog_generation == UINT64_MAX)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   options = sample_text_options_(id, 1);
   options.max_bytes = TURBO_C_PATH_BYTES;
@@ -169,6 +173,15 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
   app->modal = true;
   return 1;
 }
+/* Compiler and modal views use reserved slots, outside the source budget. */
+static size_t sample_source_views_(SampleApp *app, const SampleModel *model) {
+  size_t count = 0, i;
+  for (i = 0; i < model->value.view_count; ++i)
+    if (sample_file_(app, model->views[i].state.document_id,
+                     model->views[i].state.document_generation))
+      ++count;
+  return count;
+}
 static int sample_open_dialog_(SampleApp *app, SampleModel *model,
                                const TimuiBorlandWorkbenchAction *action) {
   if (app->file_count >= SAMPLE_FILES)
@@ -183,6 +196,7 @@ static int sample_accept_path_(SampleApp *app, SampleModel *model,
   SampleFile candidate, *existing = NULL;
   size_t i;
   if (!app->modal || !app->path_document ||
+      sample_source_views_(app, model) >= SAMPLE_VIEWS ||
       timui_borland_text_snapshot(app->path_document, &path) !=
           TIMUI_BORLAND_OK ||
       !path.length || path.length > TURBO_C_PATH_BYTES)
@@ -232,7 +246,8 @@ static int sample_open_list_(SampleApp *app, SampleModel *model,
   TimuiBorlandSpan path = action->request.bytes;
   size_t i;
   if (app->modal || !path.ptr || !path.len || path.len > TURBO_C_PATH_BYTES ||
-      memchr(path.ptr, 0, path.len) || model->value.view_count >= SAMPLE_VIEWS)
+      memchr(path.ptr, 0, path.len) ||
+      sample_source_views_(app, model) >= SAMPLE_VIEWS)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   memset(&candidate, 0, sizeof candidate);
   memcpy(candidate.path, path.ptr, path.len);
@@ -416,6 +431,7 @@ static int sample_run_artifact_(SampleApp *app) {
   }
   return 1;
 }
+#include "borland_sample_tool.h"
 static int sample_save_(SampleApp *app,
                         const TimuiBorlandWorkbenchAction *action) {
   SampleFile *file = sample_file_(app, action->request.document_id,
@@ -493,12 +509,13 @@ static int sample_save_(SampleApp *app,
                                           file->save_serial,
                                           action->request.request_id,
                                           true};
-    app->tool_visible = true;
     app->tool_len = 0;
     app->tool_text[0] = 0;
+    app->tool_truncated = false;
     app->compile_finished = false;
     if (run)
       app->run_phase = SAMPLE_RUN_BUILDING;
+    return sample_tool_open_(app);
   }
   return 1;
 }
@@ -524,7 +541,9 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
            sample_search_open_(app, &model, &action, &owned);
     else if (action.request.kind == TIMUI_BORLAND_WORKBENCH_CLOSE) {
       ok = sample_model_(app, &model) &&
-           (app->search.request
+           (app->tool_document && action.request.document_id == app->tool_id
+                ? sample_tool_close_(app, &model, &action)
+            : app->search.request
                 ? sample_search_submit_(app, &model, &action, false)
                 : sample_close_(app, &model, &action));
     } else if (action.request.kind == TIMUI_BORLAND_WORKBENCH_COMMAND) {

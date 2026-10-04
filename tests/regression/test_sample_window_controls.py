@@ -55,6 +55,14 @@ class WindowControls(unittest.TestCase):
                             "Help: Esc/F1 closes" not in "\n".join(screen())))
 
                     fixture.settle(fd, wire)
+                    # This drag/close case requires two overlapping source views.
+                    # Open the same document, then apply Window > Stack.
+                    os.write(fd, b"\x1bOR" + os.fsencode(path)
+                             + b"\r\x1b[21~\x1b[Aws")
+                    self.assertTrue(fixture.wait(fd, wire, lambda:
+                        len(circles()) == 2
+                        and sum("[●]" in line and path.name in line
+                            for line in screen()) == 2))
                     self.assertEqual(len(circles()), 2)
                     initial_y = circles()[-1][1]
                     print(f"{name} 299x81: circle={circles()[-1]}, "

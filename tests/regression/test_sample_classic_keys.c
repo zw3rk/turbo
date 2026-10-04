@@ -64,6 +64,7 @@ static ClassicFixture open_(bool turbo, bool read_only) {
                                      &theme, &appearance, NULL, 1,
                                      NULL) == TIMUI_BORLAND_OK);
   assert(sample_native_step_(app));
+  assert(sample_fixture_shared_view_(app));
   return fixture;
 }
 static void close_(ClassicFixture *fixture) {
@@ -156,7 +157,7 @@ static bool has_command_(const TimuiBorlandMenuDefinition *group, uint64_t id) {
   return false;
 }
 static void menu_(SampleApp *app, char mnemonic, uint64_t command) {
-  char keys[128] = "\033[21~";
+  char keys[128] = "\033[21~\033[A";
   size_t i, at = strlen(keys);
   const TimuiBorlandMenuDefinition *group =
       group_(app, mnemonic == 'f'   ? "File"
@@ -187,7 +188,7 @@ static bool help_painted_(SampleApp *app) {
   input.now_ms = timui_now_ms();
   assert(timui_borland_workbench_draw(app->workbench, frame, &input) ==
          TIMUI_BORLAND_OK);
-  assert(sample_paint_(app, frame, root, TIMUI_RECT(0, 0, 0, 0)));
+  assert(sample_paint_(app, frame, root));
   cells = timui_frame_buffer(frame);
   for (y = 1; y < root.h - 2; ++y) {
     char row[128];

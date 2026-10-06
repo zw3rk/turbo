@@ -22,7 +22,10 @@ enum {
   SAMPLE_MODAL_CANCEL,
   SAMPLE_HELP,
   SAMPLE_SAVE_AS,
-  SAMPLE_STACK
+  SAMPLE_STACK,
+  SAMPLE_DOCK_LEFT,
+  SAMPLE_DOCK_RIGHT,
+  SAMPLE_DOCK_BOTTOM
 };
 typedef struct {
   uint64_t id, generation, save_serial;
@@ -99,6 +102,11 @@ typedef struct {
   int terminal_w, terminal_h, terminal_px_w, terminal_px_h;
   size_t rendered;
   TimuiRect desktop;
+  /* Dock intent (the user's wish, kept across resizes and the Run handoff)
+   * and the layout that this frame's reducer call gave. See
+   * borland_sample_dock.h. */
+  bool dock_left, dock_right, dock_bottom;
+  TimuiBorlandDockLayout dock_layout;
   TurboCJob job;
   SampleCompileTag compile_tag;
   char tool_text[2u * TURBO_C_OUTPUT_BYTES + 1u];

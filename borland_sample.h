@@ -383,8 +383,12 @@ static int sample_refresh_files_(SampleApp *app) {
          TIMUI_BORLAND_OK;
 }
 #include "borland_sample_menus.h"
-static int sample_create_(SampleApp *app, TimuiRect bounds) {
+/* `bounds` is the desktop. The first windows start in it, or, when `docked`,
+ * in the canvas that the docks leave. The frame wants the canvas; code that
+ * builds the app by hand keeps the plain form below. */
+static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
   SampleModel model;
+  TimuiRect area = bounds;
   TimuiBorlandWorkbenchOptions options =
       TIMUI_BORLAND_WORKBENCH_OPTIONS_INIT(1, 1);
   TimuiBorlandWorkbenchEditorConfig config;
@@ -483,8 +487,8 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
       {SAMPLE_QUIT, 0, TIMUI_KEY_UNKNOWN, 'x', TIMUI_MOD_ALT, false},
       {SAMPLE_DOCK_LEFT, 0, TIMUI_KEY_UNKNOWN, '0', TIMUI_MOD_ALT, false},
       {SAMPLE_DOCK_RIGHT, 0, TIMUI_KEY_UNKNOWN, 'e', TIMUI_MOD_ALT, false},
-      /* Provisional: the spec names Alt-F3 and F6, which already close a
-       * window and cycle windows. See USAGE.md and the docking REVIEW.md. */
+      /* Alt-M, not Alt-F3 or F6: those already close a window and cycle
+       * windows. */
       {SAMPLE_DOCK_BOTTOM, 0, TIMUI_KEY_UNKNOWN, 'm', TIMUI_MOD_ALT, false},
       {SAMPLE_COMPILE, 0, TIMUI_KEY_F9, 0, 0, false},
       {SAMPLE_COMPILE, 0, TIMUI_KEY_F9, 0, TIMUI_MOD_ALT, false},
@@ -510,17 +514,21 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
   if (!sample_load_(app, file->path, file->id, file->generation, &file->text))
     return 0;
   app->file_count = 1;
+  if (docked) {
+    (void)sample_dock_frame_(app); /* the Left Dock shows for this file */
+    area = sample_canvas_(app);
+  }
   model.documents[0] = (TimuiBorlandWorkbenchDocument){file->id, 1, file->text};
   model.value.document_count = 1;
   if (!sample_add_view_(app, &model, file->text,
                         (TimuiBorlandSpan){file->title, strlen(file->title)}, 1,
-                        bounds))
+                        area))
     return 0;
   /* The scripted demo explicitly exercises a shared document in two views.
    * Interactive and --frames startup retain the single-window default. */
   if (app->args.demo) {
-    TimuiRect second = bounds;
-    if (bounds.w > 8 && bounds.h > 5) {
+    TimuiRect second = area;
+    if (area.w > 8 && area.h > 5) {
       second.x += 3;
       second.y += 2;
       second.w -= 3;
@@ -565,6 +573,12 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
   app->workbench_id = options.id;
   app->workbench_generation = options.generation;
   return 1;
+}
+
+/* The plain form, for tests that build the app by hand. Inline, so that a
+ * program that does not call it gets no unused-function warning. */
+static inline int sample_create_(SampleApp *app, TimuiRect bounds) {
+  return sample_create_in_(app, bounds, false);
 }
 
 /* Effects and demo helpers use the public facade/model above; no editor input
@@ -758,7 +772,7 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
     app->desktop.h -= 3;
   } else if (app->desktop.h > 0)
     --app->desktop.h;
-  if (!app->workbench && !sample_create_(app, app->desktop))
+  if (!app->workbench && !sample_create_in_(app, app->desktop, true))
     ok = 0;
   memset(&docks, 0, sizeof docks);
   if (ok)

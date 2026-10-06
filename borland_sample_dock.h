@@ -44,15 +44,22 @@ static TimuiBorlandDockSpec sample_dock_frame_(SampleApp *app) {
   }
   return spec;
 }
-/* Where new and stacked windows and cards go: the desktop minus the Right and
- * Bottom zones, which is the canvas plus the Left zone. It equals
- * app->desktop while those two docks are closed or not shown. */
+/* Where cards and the compiler window go: the desktop minus the Right and
+ * Bottom zones, which is the canvas plus the Left zone. It equals app->desktop
+ * while those two docks are closed or not shown. */
 static TimuiRect sample_window_area_(const SampleApp *app) {
   TimuiRect area = app->desktop;
   const TimuiBorlandDockLayout *l = &app->dock_layout;
   area.w -= l->right.pane.w + l->right.separator.w;
   area.h -= l->bottom.pane.h + l->bottom.separator.h;
   return area;
+}
+/* Where new and stacked windows go: the canvas of the last frame, which is the
+ * desktop minus every shown zone, the Left zone included. It equals
+ * app->desktop while no dock is shown, and before the first frame. */
+static TimuiRect sample_canvas_(const SampleApp *app) {
+  const TimuiRect *c = &app->dock_layout.center;
+  return c->w > 0 && c->h > 0 ? *c : app->desktop;
 }
 /* Pure checked hook: a dock row is checked while its intent is open. */
 static bool

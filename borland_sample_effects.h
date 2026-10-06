@@ -231,7 +231,7 @@ static int sample_accept_path_(SampleApp *app, SampleModel *model,
   if (!sample_add_view_(
           app, model, candidate.text,
           (TimuiBorlandSpan){candidate.title, strlen(candidate.title)}, 1,
-          sample_window_area_(app)) ||
+          sample_canvas_(app)) ||
       sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK) {
     if (!existing)
       (void)timui_borland_text_destroy(&candidate.text);
@@ -282,7 +282,7 @@ static int sample_open_list_(SampleApp *app, SampleModel *model,
   if (!sample_add_view_(
           app, model, candidate.text,
           (TimuiBorlandSpan){candidate.title, strlen(candidate.title)}, 1,
-          sample_window_area_(app)) ||
+          sample_canvas_(app)) ||
       sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK) {
     if (!existing)
       (void)timui_borland_text_destroy(&candidate.text);
@@ -539,7 +539,7 @@ static int sample_stack_(SampleApp *app, SampleModel *model,
       model->value.workspace.popup_scope)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   for (i = 0; i < model->value.workspace.window_count; ++i) {
-    TimuiRect rect = sample_window_area_(app);
+    TimuiRect rect = sample_canvas_(app);
     if (rect.w > 8 && rect.h > 5) {
       int dx = (int)i * 3, dy = (int)i * 2;
       if (dx > rect.w - 8)

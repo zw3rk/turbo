@@ -139,7 +139,7 @@ static int sample_tool_open_(SampleApp *app) {
   TimuiBorlandTextBuffer *candidate = NULL;
   char title[sizeof app->tool_title];
   uint64_t id, active;
-  TimuiRect bounds = app->desktop;
+  TimuiRect bounds = sample_window_area_(app);
   size_t view;
   if (app->tool_visible)
     return sample_tool_sync_(app);

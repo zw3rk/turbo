@@ -106,7 +106,7 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
                           TimuiBorlandSpan title, bool replace,
                           TimuiBorlandSpan initial, bool read_only) {
   TimuiBorlandTextOptions options;
-  TimuiRect rect = app->desktop;
+  TimuiRect rect = sample_window_area_(app);
   TimuiBorlandTextBuffer *path = NULL;
   uint64_t id = sample_id_(app);
   size_t reused = app->modal && replace ? 1u : 0u;
@@ -231,7 +231,7 @@ static int sample_accept_path_(SampleApp *app, SampleModel *model,
   if (!sample_add_view_(
           app, model, candidate.text,
           (TimuiBorlandSpan){candidate.title, strlen(candidate.title)}, 1,
-          app->desktop) ||
+          sample_window_area_(app)) ||
       sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK) {
     if (!existing)
       (void)timui_borland_text_destroy(&candidate.text);
@@ -282,7 +282,7 @@ static int sample_open_list_(SampleApp *app, SampleModel *model,
   if (!sample_add_view_(
           app, model, candidate.text,
           (TimuiBorlandSpan){candidate.title, strlen(candidate.title)}, 1,
-          app->desktop) ||
+          sample_window_area_(app)) ||
       sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK) {
     if (!existing)
       (void)timui_borland_text_destroy(&candidate.text);
@@ -539,7 +539,7 @@ static int sample_stack_(SampleApp *app, SampleModel *model,
       model->value.workspace.popup_scope)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   for (i = 0; i < model->value.workspace.window_count; ++i) {
-    TimuiRect rect = app->desktop;
+    TimuiRect rect = sample_window_area_(app);
     if (rect.w > 8 && rect.h > 5) {
       int dx = (int)i * 3, dy = (int)i * 2;
       if (dx > rect.w - 8)
@@ -591,6 +591,8 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
         ok = sample_save_as_open_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_STACK)
         ok = sample_stack_(app, &model, &action);
+      else if (sample_dock_command_(action.request.command_id))
+        ok = sample_dock_toggle_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_HELP)
         ok = sample_help_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_OPEN_ACCEPT)

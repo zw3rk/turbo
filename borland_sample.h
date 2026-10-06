@@ -326,6 +326,7 @@ static int sample_add_view_(SampleApp *app, SampleModel *model,
   sample_active_(model, window_id);
   return 1;
 }
+#include "borland_sample_dock.h"
 static bool
 sample_enabled_(void *userdata,
                 const TimuiBorlandWorkbenchEnabledContext *context) {
@@ -337,17 +338,17 @@ sample_enabled_(void *userdata,
     return app->modal && !app->help_visible;
   if (command == SAMPLE_MODAL_CANCEL)
     return app->modal;
-  if (app->modal &&
-      (command == SAMPLE_OPEN || command == SAMPLE_SAVE_AS ||
-       command == SAMPLE_REOPEN || command == SAMPLE_QUIT ||
-       command == SAMPLE_COMPILE || command == SAMPLE_RUN ||
-       command == TIMUI_BORLAND_COMMAND_SAVE ||
-       command == TIMUI_BORLAND_COMMAND_FIND ||
-       command == TIMUI_BORLAND_COMMAND_REPLACE ||
-       command == TIMUI_BORLAND_COMMAND_TILE ||
-       command == TIMUI_BORLAND_COMMAND_CASCADE || command == SAMPLE_STACK ||
-       command == TIMUI_BORLAND_COMMAND_NEXT_WINDOW ||
-       command == TIMUI_BORLAND_COMMAND_PREVIOUS_WINDOW))
+  if (app->modal && (command == SAMPLE_OPEN || command == SAMPLE_SAVE_AS ||
+                     command == SAMPLE_REOPEN || command == SAMPLE_QUIT ||
+                     command == SAMPLE_COMPILE || command == SAMPLE_RUN ||
+                     command == TIMUI_BORLAND_COMMAND_SAVE ||
+                     command == TIMUI_BORLAND_COMMAND_FIND ||
+                     command == TIMUI_BORLAND_COMMAND_REPLACE ||
+                     command == TIMUI_BORLAND_COMMAND_TILE ||
+                     command == TIMUI_BORLAND_COMMAND_CASCADE ||
+                     command == SAMPLE_STACK || sample_dock_command_(command) ||
+                     command == TIMUI_BORLAND_COMMAND_NEXT_WINDOW ||
+                     command == TIMUI_BORLAND_COMMAND_PREVIOUS_WINDOW))
     return false;
   if (command == SAMPLE_CANCEL)
     return app->job.state == TURBO_C_JOB_RUNNING ||
@@ -372,7 +373,7 @@ sample_files_(SampleApp *app, TimuiBorlandFileEntry entries[SAMPLE_FILES]) {
                                          false};
   }
   return (TimuiBorlandFileList){entries, app->file_count,
-                                SAMPLE_SPAN("Opened files")};
+                                SAMPLE_SPAN("Workspace")};
 }
 static int sample_refresh_files_(SampleApp *app) {
   TimuiBorlandFileEntry entries[SAMPLE_FILES];
@@ -458,11 +459,33 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
         'S'},
        TIMUI_BORLAND_SEMANTIC_APPLICATION,
        TIMUI_BORLAND_EDITOR_NONE,
+       true},
+      {{SAMPLE_DOCK_LEFT, SAMPLE_SPAN("Workspace"),
+        SAMPLE_SPAN("Show or hide the Workspace dock"), SAMPLE_SPAN("Alt-0"),
+        'W'},
+       TIMUI_BORLAND_SEMANTIC_APPLICATION,
+       TIMUI_BORLAND_EDITOR_NONE,
+       true},
+      {{SAMPLE_DOCK_RIGHT, SAMPLE_SPAN("Ed"),
+        SAMPLE_SPAN("Show or hide the Ed dock"), SAMPLE_SPAN("Alt-E"), 'E'},
+       TIMUI_BORLAND_SEMANTIC_APPLICATION,
+       TIMUI_BORLAND_EDITOR_NONE,
+       true},
+      {{SAMPLE_DOCK_BOTTOM, SAMPLE_SPAN("Messages"),
+        SAMPLE_SPAN("Show or hide the Message dock"), SAMPLE_SPAN("Alt-M"),
+        'M'},
+       TIMUI_BORLAND_SEMANTIC_APPLICATION,
+       TIMUI_BORLAND_EDITOR_NONE,
        true}};
   static const TimuiBorlandBinding bindings[] = {
       {SAMPLE_HELP, 0, TIMUI_KEY_F1, 0, 0, false},
       {SAMPLE_OPEN, 0, TIMUI_KEY_F3, 0, 0, false},
       {SAMPLE_QUIT, 0, TIMUI_KEY_UNKNOWN, 'x', TIMUI_MOD_ALT, false},
+      {SAMPLE_DOCK_LEFT, 0, TIMUI_KEY_UNKNOWN, '0', TIMUI_MOD_ALT, false},
+      {SAMPLE_DOCK_RIGHT, 0, TIMUI_KEY_UNKNOWN, 'e', TIMUI_MOD_ALT, false},
+      /* Provisional: the spec names Alt-F3 and F6, which already close a
+       * window and cycle windows. See USAGE.md and the docking REVIEW.md. */
+      {SAMPLE_DOCK_BOTTOM, 0, TIMUI_KEY_UNKNOWN, 'm', TIMUI_MOD_ALT, false},
       {SAMPLE_COMPILE, 0, TIMUI_KEY_F9, 0, 0, false},
       {SAMPLE_COMPILE, 0, TIMUI_KEY_F9, 0, TIMUI_MOD_ALT, false},
       {SAMPLE_RUN, 0, TIMUI_KEY_F9, 0, TIMUI_MOD_CTRL, false},
@@ -471,6 +494,7 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
       {TIMUI_BORLAND_COMMAND_UNDO, 0, TIMUI_KEY_F11, 0, 0, false},
       {TIMUI_BORLAND_COMMAND_REDO, 0, TIMUI_KEY_F12, 0, 0, false}};
   SampleFile *file = &app->files[0];
+  app->dock_left = true; /* the 0.4 default; the other docks start closed */
   memset(&model, 0, sizeof model);
   model.value.views = model.views;
   model.value.documents = model.documents;
@@ -523,6 +547,8 @@ static int sample_create_(SampleApp *app, TimuiRect bounds) {
   config.binding_count = sizeof bindings / sizeof bindings[0];
   config.enabled = sample_enabled_;
   config.enabled_context = app;
+  config.checked = sample_checked_;
+  config.checked_context = app;
   config.max_scratch_bytes = 16u * 1024u * 1024u;
   config.drag_delay_ms = 80;
   config.repeat_delay_ms = 40;
@@ -721,6 +747,7 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
       TIMUI_BORLAND_WORKBENCH_QUEUE_INIT(slot, 1);
   TimuiBorlandWorkbenchOutbox *box = NULL;
   TimuiBorlandResult result;
+  TimuiBorlandDockSpec docks;
   TimuiResult ended;
   int ok = 1;
   app->proposal = NULL;
@@ -733,10 +760,13 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
     --app->desktop.h;
   if (!app->workbench && !sample_create_(app, app->desktop))
     ok = 0;
+  memset(&docks, 0, sizeof docks);
+  if (ok)
+    docks = sample_dock_frame_(app);
   if (ok && !proposal && !sample_tool_sync_(app))
     ok = 0;
-  if (ok && timui_borland_workbench_editor_resize(
-                app->workbench, app->desktop) != TIMUI_BORLAND_OK)
+  if (ok && timui_borland_workbench_editor_layout(app->workbench, &docks) !=
+                TIMUI_BORLAND_OK)
     ok = 0;
   memset(&input, 0, sizeof input);
   input.now_ms = now_ms;
@@ -769,6 +799,8 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
         }
       }
     }
+    if (ok && !sample_dock_paint_(app, frame))
+      ok = 0;
     if (ok && (timui_borland_workbench_draw(app->workbench, frame, &input) !=
                    TIMUI_BORLAND_OK ||
                !sample_paint_(app, frame, root)))

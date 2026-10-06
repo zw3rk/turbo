@@ -15,10 +15,10 @@ static void single_model_(SaveAsFixture *fixture, SampleModel *model) {
          model->value.workspace.window_count == 1 &&
          model->value.workspace.active_window == model->windows[0].id &&
          model->value.workspace.focus == model->views[0].state.view_id &&
-         model->windows[0].rect.x == fixture->app->desktop.x &&
-         model->windows[0].rect.y == fixture->app->desktop.y &&
-         model->windows[0].rect.w == fixture->app->desktop.w &&
-         model->windows[0].rect.h == fixture->app->desktop.h);
+         model->windows[0].rect.x == fixture->app->dock_layout.center.x &&
+         model->windows[0].rect.y == fixture->app->dock_layout.center.y &&
+         model->windows[0].rect.w == fixture->app->dock_layout.center.w &&
+         model->windows[0].rect.h == fixture->app->dock_layout.center.h);
 }
 
 static void single_startup_(bool turbo, bool read_only) {

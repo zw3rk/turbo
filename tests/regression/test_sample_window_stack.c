@@ -117,7 +117,7 @@ static void stack_layout_(SaveAsFixture *fixture) {
   assert(model.value.workspace.barrier.status ==
          TIMUI_BORLAND_BARRIER_ACCEPTED);
   for (size_t i = 0; i < model.value.workspace.window_count; ++i) {
-    TimuiRect expected = stacked_rect_(fixture->app->desktop, i);
+    TimuiRect expected = stacked_rect_(fixture->app->dock_layout.center, i);
     assert(rect_equal_(model.windows[i].rect, expected) &&
            rect_equal_(model.windows[i].restore_rect, expected) &&
            !model.windows[i].maximized);

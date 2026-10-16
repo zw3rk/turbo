@@ -79,12 +79,12 @@ static int sample_help_(SampleApp *app, SampleModel *model,
 static int sample_about_(SampleApp *app, SampleModel *model,
                          const TimuiBorlandWorkbenchAction *action) {
   static const char turbo_text[] =
-      "       Borland Turbo C Workbench (timui.h)\n"
+      "          zw3rk Turbo C IDE (timui.h)\n"
       "              Version 0.4.0 (2026)\n"
       "       Copyright (c) 2026 zw3rk pte. ltd.\n"
       "     C11 / Haskell Syntax + OpenCode Ed Dock\n";
   static const char editor_text[] =
-      "        Borland Editor Sample (timui.h)\n"
+      "          zw3rk Text Editor (timui.h)\n"
       "              Version 0.4.0 (2026)\n"
       "       Copyright (c) 2026 zw3rk pte. ltd.\n"
       "     C11 / Haskell Syntax + OpenCode Ed Dock\n";
@@ -93,7 +93,7 @@ static int sample_about_(SampleApp *app, SampleModel *model,
     return sample_close_(app, model, action);
   if (!sample_dialog_(app, model, action,
                       app->turbo ? SAMPLE_SPAN("About Turbo C")
-                                 : SAMPLE_SPAN("About Borland Editor"),
+                                 : SAMPLE_SPAN("About Text Editor"),
                       false, (TimuiBorlandSpan){body, strlen(body)}, true))
     return 0;
   app->about_visible = app->modal && app->path_document != NULL;

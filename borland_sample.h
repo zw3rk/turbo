@@ -118,6 +118,10 @@ typedef struct {
   size_t tool_len;
   bool tool_visible, tool_truncated;
   bool ed_prompt_visible, ed_used;
+  bool ed_input_focused;
+  char ed_input[1024];
+  size_t ed_input_len;
+  int ed_caret_x, ed_caret_y;
   TurboCJob ed_job;
   char ed_query[256];
   char ed_text[TURBO_C_OUTPUT_BYTES + 1u];
@@ -516,6 +520,8 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
       /* Alt-M, not Alt-F3 or F6: those already close a window and cycle
        * windows. */
       {SAMPLE_DOCK_BOTTOM, 0, TIMUI_KEY_UNKNOWN, 'm', TIMUI_MOD_ALT, false},
+      {TIMUI_BORLAND_COMMAND_NEXT_WINDOW, 0, TIMUI_KEY_UNKNOWN, 'n',
+       TIMUI_MOD_ALT, false},
       {SAMPLE_COMPILE, 0, TIMUI_KEY_F9, 0, 0, false},
       {SAMPLE_COMPILE, 0, TIMUI_KEY_F9, 0, TIMUI_MOD_ALT, false},
       {SAMPLE_RUN, 0, TIMUI_KEY_F9, 0, TIMUI_MOD_CTRL, false},
@@ -902,6 +908,140 @@ static void sample_syntax_(SampleApp *app,
     }
   }
 }
+static bool sample_ed_is_macos_option_hotkey_(uint32_t cp) {
+  switch (cp) {
+  case 0x2248u: /* ≈ (Alt-X) */
+  case 0x00BAu: /* º (Alt-0) */
+  case 0x00B5u: /* µ (Alt-M) */
+  case 0x0192u: /* ƒ (Alt-F) */
+  case 0x2211u: /* ∑ (Alt-W) */
+  case 0x00B4u: /* ´ (Alt-E) */
+  case 0x00DFu: /* ß (Alt-S) */
+  case 0x00E7u: /* ç (Alt-C) */
+  case 0x00C7u:
+  case 0x02D9u: /* ˙ (Alt-H) */
+  case 0x02DCu: /* ˜ (Alt-N) */
+  case 0x222Bu: /* ∫ (Alt-B) */
+  case 0x2202u: /* ∂ (Alt-D) */
+  case 0x00AEu: /* ® (Alt-R) */
+  case 0x2020u: /* † (Alt-T) */
+  case 0x221Au: /* √ (Alt-V) */
+    return true;
+  default:
+    return false;
+  }
+}
+
+static void sample_ed_input_handle_(SampleApp *app, TimuiFrame *frame) {
+  const TimuiRoutedEvent *events = NULL;
+  size_t count = 0, i;
+  TimuiRect pane, box;
+  if (timui_frame_events(frame, &events, &count) != TIMUI_OK || !events ||
+      !count)
+    return;
+  pane = app->dock_layout.right.pane;
+  box = sample_ed_input_rect_(app, pane, NULL);
+  for (i = 0; i < count; ++i) {
+    TimuiEvent ev;
+    if (events[i].claimed)
+      continue;
+    ev = events[i].event;
+    if (ev.kind == TIMUI_EVENT_MOUSE) {
+      if (ev.as.mouse.pressed && !ev.as.mouse.motion) {
+        if (box.w > 0 && ev.as.mouse.x >= box.x &&
+            ev.as.mouse.x < box.x + box.w && ev.as.mouse.y >= box.y &&
+            ev.as.mouse.y < box.y + box.h) {
+          (void)timui_frame_event_claim(frame, events[i].token);
+          app->ed_used = true;
+          app->ed_input_focused = true;
+          timui_request_redraw(app->ui);
+        } else if (app->ed_input_focused) {
+          app->ed_input_focused = false;
+          timui_request_redraw(app->ui);
+        }
+      }
+    } else if (app->ed_input_focused && app->dock_right) {
+      bool is_alt_a = false;
+      bool is_other_hotkey = false;
+
+      if (ev.kind == TIMUI_EVENT_KEY) {
+        if (ev.as.key.mods & TIMUI_MOD_ALT) {
+          if (ev.as.key.codepoint == 'a' || ev.as.key.codepoint == 'A' ||
+              ev.as.key.codepoint == 0x00E5u || ev.as.key.codepoint == 0x00C5u)
+            is_alt_a = true;
+          else
+            is_other_hotkey = true;
+        } else if (ev.as.key.codepoint == 0x00E5u ||
+                   ev.as.key.codepoint == 0x00C5u) {
+          is_alt_a = true;
+        } else if (ev.as.key.key >= TIMUI_KEY_F1 &&
+                   ev.as.key.key <= TIMUI_KEY_F12) {
+          is_other_hotkey = true;
+        } else if (sample_ed_is_macos_option_hotkey_(ev.as.key.codepoint)) {
+          is_other_hotkey = true;
+        }
+      } else if (ev.kind == TIMUI_EVENT_TEXT) {
+        if (ev.as.text.codepoint == 0x00E5u || ev.as.text.codepoint == 0x00C5u)
+          is_alt_a = true;
+        else if (sample_ed_is_macos_option_hotkey_(ev.as.text.codepoint))
+          is_other_hotkey = true;
+      }
+
+      if (is_alt_a) {
+        (void)timui_frame_event_claim(frame, events[i].token);
+        app->ed_input_focused = true;
+        continue;
+      }
+      if (is_other_hotkey) {
+        app->ed_input_focused = false;
+        timui_request_redraw(app->ui);
+        continue;
+      }
+
+      if (ev.kind == TIMUI_EVENT_KEY && ev.as.key.action != TIMUI_KEY_RELEASE) {
+        if (ev.as.key.key == TIMUI_KEY_ESCAPE) {
+          (void)timui_frame_event_claim(frame, events[i].token);
+          app->ed_input_focused = false;
+          timui_request_redraw(app->ui);
+        } else if (ev.as.key.key == TIMUI_KEY_ENTER ||
+                   ev.as.key.codepoint == '\r' || ev.as.key.codepoint == '\n') {
+          (void)timui_frame_event_claim(frame, events[i].token);
+          if (app->ed_input_len > 0) {
+            SampleModel model;
+            if (sample_model_(app, &model))
+              sample_ed_start_query_(app, &model, app->ed_input,
+                                     app->ed_input_len);
+            app->ed_input_len = 0;
+            app->ed_input[0] = '\0';
+            timui_request_redraw(app->ui);
+          }
+        } else if (ev.as.key.key == TIMUI_KEY_BACKSPACE ||
+                   ev.as.key.codepoint == 0x08 || ev.as.key.codepoint == 0x7f) {
+          (void)timui_frame_event_claim(frame, events[i].token);
+          if (app->ed_input_len > 0) {
+            app->ed_input_len = timui_grapheme_prev(
+                app->ed_input, app->ed_input_len, app->ed_input_len);
+            app->ed_input[app->ed_input_len] = '\0';
+            timui_request_redraw(app->ui);
+          }
+        }
+      } else if (ev.kind == TIMUI_EVENT_TEXT) {
+        char utf8[4];
+        int n = timui_utf8_encode(ev.as.text.codepoint, utf8);
+        if (n > 0 && ev.as.text.codepoint >= 0x20 &&
+            ev.as.text.codepoint != 0x7f) {
+          if (app->ed_input_len + (size_t)n < sizeof(app->ed_input)) {
+            memcpy(app->ed_input + app->ed_input_len, utf8, (size_t)n);
+            app->ed_input_len += (size_t)n;
+            app->ed_input[app->ed_input_len] = '\0';
+            (void)timui_frame_event_claim(frame, events[i].token);
+            timui_request_redraw(app->ui);
+          }
+        }
+      }
+    }
+  }
+}
 /* Controlled frame wiring. The facade owns ordered routing, editor hit math,
  * mutations, shared-view rebase, paste and clipboard state.
  * Private explicit UI time for the native clock seam; I/O keeps real time.
@@ -943,6 +1083,8 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
         !sample_settle_(app))
       app->retry = true;
     else if (!proposal) {
+      if (!app->modal)
+        sample_ed_input_handle_(app, frame);
       result = timui_borland_workbench_reduce(app->workbench, frame, &input,
                                               &proposal);
       if (result != TIMUI_BORLAND_BUSY && result != TIMUI_BORLAND_OK) {
@@ -975,6 +1117,8 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
                    TIMUI_BORLAND_OK ||
                !sample_paint_(app, frame, root)))
       ok = 0;
+    if (app->ed_input_focused && app->dock_right && !app->modal)
+      (void)timui_frame_cursor(frame, 0u, 0u, 0, 0, false);
   }
   ended = timui_end_result(frame);
   if (ended != TIMUI_OK && ended != TIMUI_ERR_WOULD_BLOCK)
@@ -1206,12 +1350,13 @@ static int borland_sample_run(int argc, char **argv, bool turbo) {
   }
   config.title = turbo ? "Turbo C" : "Borland Editor";
   config.input_fd = app->input_pipe[0] >= 0 ? app->input_pipe[0] : STDIN_FILENO;
-  config.flags = TIMUI_FLAG_ALT_SCREEN | TIMUI_FLAG_MOUSE |
-                 TIMUI_FLAG_MOUSE_DRAG | TIMUI_FLAG_BRACKETED_PASTE |
-                 TIMUI_FLAG_HIDE_CURSOR;
   app->run_supported = !args.demo && !args.frames && isatty(config.input_fd) &&
                        isatty(config.output_fd) &&
                        tcgetpgrp(config.input_fd) == getpgrp();
+  config.flags = TIMUI_FLAG_ALT_SCREEN | TIMUI_FLAG_MOUSE |
+                 TIMUI_FLAG_MOUSE_DRAG | TIMUI_FLAG_BRACKETED_PASTE |
+                 TIMUI_FLAG_HIDE_CURSOR |
+                 (app->run_supported ? TIMUI_FLAG_KITTY_KEYBOARD : 0u);
   output.mode = TIMUI_OUTPUT_RETAINED;
   output.max_pending_bytes = 1024u * 1024u;
   if (timui_borland_context_init(&app->context, NULL) != TIMUI_BORLAND_OK ||

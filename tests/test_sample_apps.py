@@ -511,14 +511,48 @@ class Samples(unittest.TestCase):
                 with self.interactive(name, path, env) as (p, fd, wire, wait):
                     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
                     self.assertTrue(wait(lambda: b"main" in wire))
+                    # Open Help -> About... and verify no "Borland" in title or body
+                    os.write(fd, b"\x1bh")
+                    self.assertTrue(wait(lambda: b"bout" in wire))
+                    wire.clear()
+                    os.write(fd, b"a")
+                    self.assertTrue(wait(lambda: b"zw3rk" in wire))
+                    self.assertNotIn(b"Borland", bytes(wire))
+                    os.write(fd, b"\x1b")
+                    # Open Ask Ed inline dock input
                     os.write(fd, b"\x1ba")
                     self.assertTrue(wait(lambda: b"Ask Ed" in wire))
-                    os.write(fd, b"hello\r")
+                    # Type a multi-word question that soft-wraps / auto-grows the input box
+                    os.write(fd, b"how does memory management and formatting work across multiple lines\r")
                     self.assertTrue(wait(lambda: b"looks" in wire and b"good" in wire))
-                    self.assertTrue(wait(lambda: b">" in wire and b"hello" in wire))
-                    os.write(fd, b"\x1bx")
+                    self.assertTrue(wait(lambda: b">" in wire and b"memory" in wire))
+                    if name == "turbo_c":
+                        os.write(fd, b"\xe2\x89\x88")  # macOS Option-X (≈)
+                    else:
+                        os.write(fd, b"\x1bx")
                     self.assertTrue(wait(lambda: p.poll() is not None))
                     self.assertEqual(p.returncode, 0)
+
+    def test_macos_option_hotkeys(self):
+        with tempfile.TemporaryDirectory(prefix="timui-opt-") as d:
+            path = Path(d) / "test.c"
+            path.write_bytes(b"int main(void) { return 0; }\n")
+            with self.interactive("turbo_c", path) as (p, fd, wire, wait):
+                fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+                self.assertTrue(wait(lambda: b"main" in wire))
+                # macOS Option-F (ƒ): opens File menu dropdown
+                os.write(fd, "\u0192".encode("utf-8"))
+                self.assertTrue(wait(lambda: b"Save" in wire and b"F3" in wire))
+                # macOS Option-W (∑): switches from File dropdown to Window dropdown
+                os.write(fd, "\u2211".encode("utf-8"))
+                self.assertTrue(wait(lambda: b"Shift-F5" in wire))
+                # macOS Option-F (ƒ): switches back to File dropdown
+                os.write(fd, "\u0192".encode("utf-8"))
+                self.assertTrue(wait(lambda: b"Save" in wire and b"F3" in wire))
+                # macOS Option-X (≈): quits cleanly
+                os.write(fd, "\u2248".encode("utf-8"))
+                self.assertTrue(wait(lambda: p.poll() is not None))
+                self.assertEqual(p.returncode, 0)
 
     def test_public_facade_only(self):
         for name in ("borland_editor.c", "turbo_c.c", "borland_sample.h",

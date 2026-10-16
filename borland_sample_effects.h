@@ -545,53 +545,41 @@ static int sample_save_(SampleApp *app,
 #include "borland_sample_save_as.h"
 #include "borland_sample_help.h"
 #include "borland_sample_search.h"
-static int sample_ask_ed_open_(SampleApp *app, SampleModel *model,
-                               const TimuiBorlandWorkbenchAction *action) {
-  if (!sample_dialog_(
-          app, model, action,
-          SAMPLE_SPAN("Ask Ed (deepseek-v4.1-flash): Enter asks / Esc cancels"),
-          false, (TimuiBorlandSpan){"", 0}, false))
-    return 0;
-  app->ed_prompt_visible = app->modal && app->path_document != NULL;
-  return 1;
-}
-static int sample_ask_ed_submit_(SampleApp *app, SampleModel *model,
-                                 const TimuiBorlandWorkbenchAction *action) {
-  TimuiBorlandTextSnapshot path;
+static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
+                                   const char *raw_query, size_t raw_len) {
   char prompt[4096];
   const SampleFile *active_file = app->file_count > 0 ? &app->files[0] : NULL;
   TimuiBorlandTextSnapshot doc_snap;
   size_t doc_bytes = 0;
   const char *doc_ptr = "";
   size_t i;
-  TimuiBorlandDockSpec old_spec, new_spec;
-  TimuiBorlandDockLayout old_layout, new_layout;
-  bool old_ok;
 
-  if (!app->modal || !app->path_document ||
-      timui_borland_text_snapshot(app->path_document, &path) !=
-          TIMUI_BORLAND_OK ||
-      !path.length)
-    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  if (!raw_query || !raw_len)
+    return;
 
-  (void)borland_sample_printable(path.bytes.ptr, path.length, app->ed_query,
+  (void)borland_sample_printable(raw_query, raw_len, app->ed_query,
                                  sizeof app->ed_query);
 
-  for (i = 0; i < model->value.workspace.window_count; ++i) {
-    if (model->windows[i].id == app->restore_window) {
-      uint64_t view_id = model->windows[i].view_id;
-      size_t j;
-      for (j = 0; j < model->value.view_count; ++j) {
-        if (model->views[j].state.view_id == view_id) {
-          SampleFile *f =
-              sample_file_(app, model->views[j].state.document_id,
-                           model->views[j].state.document_generation);
-          if (f)
-            active_file = f;
-          break;
+  if (model) {
+    uint64_t target_win = app->restore_window
+                              ? app->restore_window
+                              : model->value.workspace.active_window;
+    for (i = 0; i < model->value.workspace.window_count; ++i) {
+      if (model->windows[i].id == target_win) {
+        uint64_t view_id = model->windows[i].view_id;
+        size_t j;
+        for (j = 0; j < model->value.view_count; ++j) {
+          if (model->views[j].state.view_id == view_id) {
+            SampleFile *f =
+                sample_file_(app, model->views[j].state.document_id,
+                             model->views[j].state.document_generation);
+            if (f)
+              active_file = f;
+            break;
+          }
         }
+        break;
       }
-      break;
     }
   }
 
@@ -615,42 +603,6 @@ static int sample_ask_ed_submit_(SampleApp *app, SampleModel *model,
                    active_file ? active_file->path : "unnamed", (int)doc_bytes,
                    doc_ptr, app->ed_query);
   }
-
-  old_spec = sample_dock_spec_(app, app->desktop);
-  old_ok =
-      timui_borland_dock_layout(&old_spec, &old_layout) == TIMUI_BORLAND_OK;
-
-  sample_remove_modal_(app, model);
-
-  if (!app->dock_right) {
-    app->dock_right = true;
-    new_spec = sample_dock_spec_(app, app->desktop);
-    if (old_ok &&
-        timui_borland_dock_layout(&new_spec, &new_layout) == TIMUI_BORLAND_OK &&
-        (old_layout.center.x != new_layout.center.x ||
-         old_layout.center.y != new_layout.center.y ||
-         old_layout.center.w != new_layout.center.w ||
-         old_layout.center.h != new_layout.center.h)) {
-      size_t k;
-      for (k = 0; k < model->value.workspace.window_count; ++k) {
-        TimuiBorlandWindowState *w = &model->windows[k];
-        if (w->scope_id == 1 && w->rect.x == old_layout.center.x &&
-            w->rect.y == old_layout.center.y &&
-            w->rect.w == old_layout.center.w &&
-            w->rect.h == old_layout.center.h) {
-          w->rect = w->restore_rect = new_layout.center;
-        }
-      }
-    }
-  }
-
-  if (sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK)
-    return 0;
-
-  (void)timui_borland_text_destroy(&app->path_document);
-  app->modal = false;
-  app->ed_prompt_visible = false;
-  app->path_id = 0;
 
   if (app->ed_job.state == TURBO_C_JOB_RUNNING ||
       app->ed_job.state == TURBO_C_JOB_STOPPING) {
@@ -679,7 +631,58 @@ static int sample_ask_ed_submit_(SampleApp *app, SampleModel *model,
       sample_message_(app, "Ed: failed to start opencode", false);
     }
   }
+}
 
+static int sample_ask_ed_open_(SampleApp *app, SampleModel *model,
+                               const TimuiBorlandWorkbenchAction *action) {
+  TimuiBorlandDockSpec old_spec = sample_dock_spec_(app, app->desktop),
+                       new_spec;
+  TimuiBorlandDockLayout old_layout, new_layout;
+  bool old_ok =
+      timui_borland_dock_layout(&old_spec, &old_layout) == TIMUI_BORLAND_OK;
+  if (!app->dock_right) {
+    app->dock_right = true;
+    new_spec = sample_dock_spec_(app, app->desktop);
+    if (old_ok &&
+        timui_borland_dock_layout(&new_spec, &new_layout) == TIMUI_BORLAND_OK &&
+        (old_layout.center.x != new_layout.center.x ||
+         old_layout.center.y != new_layout.center.y ||
+         old_layout.center.w != new_layout.center.w ||
+         old_layout.center.h != new_layout.center.h)) {
+      size_t k;
+      for (k = 0; k < model->value.workspace.window_count; ++k) {
+        TimuiBorlandWindowState *w = &model->windows[k];
+        if (w->scope_id == 1 && w->rect.x == old_layout.center.x &&
+            w->rect.y == old_layout.center.y &&
+            w->rect.w == old_layout.center.w &&
+            w->rect.h == old_layout.center.h) {
+          w->rect = w->restore_rect = new_layout.center;
+        }
+      }
+    }
+  }
+  app->ed_used = true;
+  app->ed_input_focused = true;
+  model->value.sidebar.focused = false;
+  return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
+}
+
+static int sample_ask_ed_submit_(SampleApp *app, SampleModel *model,
+                                 const TimuiBorlandWorkbenchAction *action) {
+  TimuiBorlandTextSnapshot path;
+  if (!app->modal || !app->path_document ||
+      timui_borland_text_snapshot(app->path_document, &path) !=
+          TIMUI_BORLAND_OK ||
+      !path.length)
+    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  sample_remove_modal_(app, model);
+  if (sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK)
+    return 0;
+  sample_ed_start_query_(app, model, path.bytes.ptr, path.length);
+  (void)timui_borland_text_destroy(&app->path_document);
+  app->modal = false;
+  app->ed_prompt_visible = false;
+  app->path_id = 0;
   return 1;
 }
 /* Stack is a sample layout policy. Rebuild from the current desktop instead

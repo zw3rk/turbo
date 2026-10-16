@@ -15,6 +15,7 @@
  * Captured output is untrusted text: paint controls as printable text through
  * the UI, never write these bytes directly to the terminal.
  */
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -577,5 +578,30 @@ failed:
   (void)unlink(temporary);
   errno = saved_errno;
   return TURBO_C_IO_ERROR;
+}
+static inline void turbo_c_remove_tree_(const char *path, unsigned depth) {
+  struct stat info;
+  DIR *dir;
+  struct dirent *entry;
+  if (!path || !path[0] || depth > 8u || lstat(path, &info) != 0)
+    return;
+  if (!S_ISDIR(info.st_mode)) {
+    (void)unlink(path);
+    return;
+  }
+  dir = opendir(path);
+  if (dir) {
+    while ((entry = readdir(dir)) != NULL) {
+      char child[TURBO_C_PATH_BYTES];
+      int n;
+      if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."))
+        continue;
+      n = snprintf(child, sizeof child, "%s/%s", path, entry->d_name);
+      if (n > 0 && (size_t)n < sizeof child)
+        turbo_c_remove_tree_(child, depth + 1u);
+    }
+    (void)closedir(dir);
+  }
+  (void)rmdir(path);
 }
 #endif

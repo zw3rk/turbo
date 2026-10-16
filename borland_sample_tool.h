@@ -141,8 +141,17 @@ static int sample_tool_open_(SampleApp *app) {
   uint64_t id, active;
   TimuiRect bounds = sample_window_area_(app);
   size_t view;
-  if (app->tool_visible)
+  if (app->tool_visible) {
+    if (sample_model_(app, &model)) {
+      for (view = 0; view < model.value.view_count; ++view)
+        if (model.views[view].state.view_id == model.value.workspace.focus &&
+            model.views[view].state.document_id != app->tool_id) {
+          app->tool_restore_window = model.value.workspace.active_window;
+          break;
+        }
+    }
     return sample_tool_sync_(app);
+  }
   if (app->tool_document || !sample_model_(app, &model) ||
       model.value.document_count >= SAMPLE_FILES + 2u ||
       model.value.workspace.epoch == UINT64_MAX ||

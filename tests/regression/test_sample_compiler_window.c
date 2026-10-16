@@ -317,6 +317,7 @@ static void compiler_managed_close_(bool mouse) {
 int main(void) {
   CompilerFixture control;
   SampleModel model;
+  uint64_t first_window;
   (void)borland_sample_run;
   compiler_open_(&control);
   compiler_keys_(&control, "\033[13;3~");
@@ -326,6 +327,23 @@ int main(void) {
   compiler_close_(&control);
   compiler_managed_close_(false);
   compiler_managed_close_(true);
+  compiler_open_(&control);
+  assert(sample_model_(control.app, &model));
+  first_window = model.windows[0].id;
+  compiler_keys_(&control, "\033[20~");
+  compiler_finish_job_(&control);
+  compiler_drain_(&control);
+  compiler_keys_(&control, "\033[17~\033[17~");
+  assert(sample_model_(control.app, &model));
+  assert(model.value.workspace.active_window == first_window);
+  compiler_keys_(&control, "\033[20~");
+  compiler_finish_job_(&control);
+  compiler_drain_(&control);
+  compiler_keys_(&control, "\033[17~\033[17~\033[13;3~");
+  assert(sample_model_(control.app, &model));
+  assert(!control.app->tool_visible &&
+         model.value.workspace.active_window == first_window);
+  compiler_close_(&control);
   puts("compiler managed-window close regression passed");
   return 0;
 }

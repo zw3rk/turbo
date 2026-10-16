@@ -422,7 +422,7 @@ static void sample_run_artifact_remove_(SampleApp *app) {
   if (app->run_executable[0])
     (void)unlink(app->run_executable);
   if (app->run_directory[0])
-    (void)rmdir(app->run_directory);
+    turbo_c_remove_tree_(app->run_directory, 0u);
   app->run_executable[0] = app->run_directory[0] = 0;
 }
 static int sample_run_artifact_(SampleApp *app) {

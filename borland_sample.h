@@ -606,10 +606,18 @@ static int sample_job_poll_(SampleApp *app) {
       if (app->compile_outcome == TURBO_C_JOB_EXITED && !app->compile_exit)
         app->run_phase = SAMPLE_RUN_READY;
       else {
-        char message[128];
-        (void)snprintf(message, sizeof message, "Run build failed: %d",
-                       app->compile_exit);
-        sample_message_(app, message, true);
+        if (app->compile_outcome == TURBO_C_JOB_CANCELLED)
+          sample_message_(app, "Run build cancelled", false);
+        else if (app->compile_outcome == TURBO_C_JOB_TIMED_OUT)
+          sample_message_(app, "Run build timed out", true);
+        else if (app->compile_outcome == TURBO_C_JOB_IO_FAILED)
+          sample_message_(app, "Run build I/O failure", true);
+        else {
+          char message[128];
+          (void)snprintf(message, sizeof message, "Run build failed: %d",
+                         app->compile_exit);
+          sample_message_(app, message, true);
+        }
         sample_run_artifact_remove_(app);
         app->run_phase = SAMPLE_RUN_IDLE;
       }
@@ -1048,7 +1056,8 @@ static int borland_sample_run(int argc, char **argv, bool turbo) {
         app->failed = true;
         break;
       }
-      (void)poll(NULL, 0, 16);
+      if (app->run_phase != SAMPLE_RUN_IDLE)
+        (void)poll(NULL, 0, 16);
       continue;
     }
     progress = timui_output_progress(app->ui, timui_now_ms(), &status);

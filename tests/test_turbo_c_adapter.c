@@ -316,7 +316,15 @@ static int files_(void) {
         TURBO_C_UNSUPPORTED);
   CHECK(memcmp(&receipt, &saved, sizeof receipt) == 0 &&
         file_bytes_(path, "old", 3) == 0);
-  CHECK(unlink(link) == 0 && unlink(path) == 0 && rmdir(directory) == 0);
+  {
+    char dsym[256], dwarf[256];
+    n = snprintf(dsym, sizeof dsym, "%s/program.dSYM", directory);
+    CHECK(n > 0 && (size_t)n < sizeof dsym && mkdir(dsym, 0700) == 0);
+    n = snprintf(dwarf, sizeof dwarf, "%s/program.dSYM/Contents", directory);
+    CHECK(n > 0 && (size_t)n < sizeof dwarf && mkdir(dwarf, 0700) == 0);
+    turbo_c_remove_tree_(directory, 0u);
+    CHECK(lstat(directory, &info) < 0 && errno == ENOENT);
+  }
   return 0;
 }
 int main(int argc, char **argv) {

@@ -273,13 +273,15 @@ static inline TurboCResult turbo_c_run_prompt_poll(TurboCRun *run,
                   run->prompt_len - run->prompt_used);
     if (count > 0)
       run->prompt_used += (size_t)count;
-    else if (count < 0 && errno != EAGAIN && errno != EINTR)
+    else if (count < 0 && errno != EAGAIN && errno != EWOULDBLOCK &&
+             errno != EINTR)
       return TURBO_C_IO_ERROR;
     if (run->prompt_used < run->prompt_len)
       return TURBO_C_OK;
   }
   count = read(run->terminal_fd, bytes, sizeof bytes);
-  if (!count || (count < 0 && errno != EAGAIN && errno != EINTR))
+  if (!count ||
+      (count < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR))
     return TURBO_C_IO_ERROR;
   for (i = 0; count > 0 && i < (size_t)count; ++i)
     if (bytes[i] == '\r' || bytes[i] == '\n' || bytes[i] == 27 || bytes[i] == 3)
@@ -301,7 +303,8 @@ static inline TurboCResult turbo_c_run_poll(TurboCRun *run, uint64_t now_ms) {
         (void)close(run->exec_fd);
         run->exec_fd = -1;
       }
-    } else if (!count || (errno != EAGAIN && errno != EINTR)) {
+    } else if (!count ||
+               (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
       if (count < 0 || run->exec_used)
         run->exec_error = run->job.error_number = count < 0 ? errno : EIO;
       (void)close(run->exec_fd);

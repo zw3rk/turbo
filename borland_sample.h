@@ -326,6 +326,7 @@ static int sample_add_view_(SampleApp *app, SampleModel *model,
   sample_active_(model, window_id);
   return 1;
 }
+static int sample_tool_title_(SampleApp *app, char *title, size_t capacity);
 #include "borland_sample_dock.h"
 static bool
 sample_enabled_(void *userdata,
@@ -621,6 +622,12 @@ static int sample_job_poll_(SampleApp *app) {
         sample_run_artifact_remove_(app);
         app->run_phase = SAMPLE_RUN_IDLE;
       }
+    } else if (!app->error[0] &&
+               (!app->status[0] ||
+                !strcmp(app->status, "Saved exact requested snapshot"))) {
+      char title[sizeof app->tool_title];
+      if (sample_tool_title_(app, title, sizeof title))
+        sample_message_(app, title, false);
     }
     if (turbo_c_job_release(&app->job) != TURBO_C_OK)
       return 0;
@@ -756,6 +763,18 @@ static int sample_outcome_(SampleApp *app,
   }
   return outcome->result == TIMUI_BORLAND_OK && sample_effects_(app, box);
 }
+static uint64_t sample_revisions_(const SampleApp *app) {
+  uint64_t sum = 0;
+  size_t i;
+  for (i = 0; i < app->file_count; ++i) {
+    TimuiBorlandTextSnapshot snap;
+    if (app->files[i].text &&
+        timui_borland_text_snapshot(app->files[i].text, &snap) ==
+            TIMUI_BORLAND_OK)
+      sum ^= snap.revision + (uint64_t)i * 0x9e3779b97f4a7c15ull;
+  }
+  return sum;
+}
 /* Controlled frame wiring. The facade owns ordered routing, editor hit math,
  * mutations, shared-view rebase, paste and clipboard state.
  * Private explicit UI time for the native clock seam; I/O keeps real time.
@@ -834,8 +853,16 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
   timui_borland_workbench_proposal_release(&proposal);
   if (timui_borland_workbench_queue_pop(&queue, &proposal) ==
       TIMUI_BORLAND_OK) {
+    uint64_t rev_before = sample_revisions_(app);
+    bool was_modal = app->modal;
     TimuiBorlandWorkbenchOutcome outcome =
         timui_borland_workbench_update(app->workbench, &proposal, &box);
+    if (outcome.accepted && !was_modal && !app->modal && !app->error[0] &&
+        (strncmp(app->status, "Saved", 5) == 0 ||
+         strncmp(app->status, "compiler:", 9) == 0 ||
+         strncmp(app->status, "Run ", 4) == 0) &&
+        sample_revisions_(app) != rev_before)
+      app->status[0] = 0;
     if (!sample_outcome_(app, &outcome, box))
       ok = 0;
     timui_borland_workbench_outbox_release(&box);

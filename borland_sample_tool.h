@@ -212,6 +212,8 @@ static int sample_tool_close_(SampleApp *app, SampleModel *model,
   app->tool_visible = false;
   app->tool_id = app->tool_restore_window = 0;
   app->tool_title[0] = 0;
+  if (!app->error[0])
+    app->status[0] = 0;
   if (timui_borland_text_destroy(&app->tool_document) != TIMUI_BORLAND_OK)
     return 0;
   if (!model->value.workspace.window_count)

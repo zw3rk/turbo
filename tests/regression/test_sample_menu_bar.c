@@ -108,6 +108,10 @@ static void keyboard_(void) {
   assert(f.app->modal && !f.app->help_visible);
   keys_(&f, "\033[27u");
   assert(!f.app->modal);
+  keys_(&f, "\033f\r");
+  assert(f.app->modal && !f.app->help_visible);
+  keys_(&f, "\033[27u");
+  assert(!f.app->modal);
   unchanged_(&f);
   close_(&f);
 }

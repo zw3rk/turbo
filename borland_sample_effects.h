@@ -367,6 +367,8 @@ static int sample_close_(SampleApp *app, SampleModel *model,
     app->path_id = 0;
     timui_borland_text_snapshot_release(&app->save_as.snapshot);
     memset(&app->save_as, 0, sizeof app->save_as);
+    if (!app->error[0])
+      app->status[0] = 0;
     return 1;
   }
   if (!file)

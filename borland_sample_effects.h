@@ -208,6 +208,10 @@ static int sample_accept_path_(SampleApp *app, SampleModel *model,
           TIMUI_BORLAND_OK ||
       !path.length || path.length > TURBO_C_PATH_BYTES)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  for (i = 0; i < path.length; ++i)
+    if ((unsigned char)path.bytes.ptr[i] < 0x20u ||
+        (unsigned char)path.bytes.ptr[i] == 0x7fu)
+      return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   memset(&candidate, 0, sizeof candidate);
   memcpy(candidate.path, path.bytes.ptr, path.length);
   candidate.path[path.length] = 0;

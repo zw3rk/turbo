@@ -123,15 +123,24 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
   if (timui_borland_text_create(&app->context, &options, initial, &path) !=
       TIMUI_BORLAND_OK)
     return 0;
-  if (rect.w > (read_only ? 72 : 60)) {
-    int width = read_only ? 72 : 60;
-    rect.x += (rect.w - width) / 2;
-    rect.w = width;
+  bool card = action->request.command_id == SAMPLE_SAVE_AS ||
+              action->request.command_id == SAMPLE_OPEN ||
+              action->request.command_id == SAMPLE_ABOUT ||
+              action->request.command_id == SAMPLE_ASK_ED;
+  int target_w = action->request.command_id == SAMPLE_ABOUT ? 56
+                 : read_only                                ? 72
+                                                            : 60;
+  int target_h = action->request.command_id == SAMPLE_ABOUT ? 10
+                 : read_only                                ? 18
+                 : card                                     ? 7
+                                                            : 5;
+  if (rect.w > target_w) {
+    rect.x += (rect.w - target_w) / 2;
+    rect.w = target_w;
   }
-  if (rect.h > (read_only ? 18 : 5)) {
-    int height = read_only ? 18 : 5;
-    rect.y += (rect.h - height) / 2;
-    rect.h = height;
+  if (rect.h > target_h) {
+    rect.y += (rect.h - target_h) / 2;
+    rect.h = target_h;
   }
   if (replace)
     sample_remove_modal_(app, model);
@@ -147,8 +156,7 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
   /* Save As and Open are Light Gray cards with OK and Cancel buttons: a close
    * box and a title, no zoom, resize or scrollbars. Search and Help keep the
    * blue window. Selected per command, not per scope. */
-  if (action->request.command_id == SAMPLE_SAVE_AS ||
-      action->request.command_id == SAMPLE_OPEN)
+  if (card)
     model->views[model->value.view_count - 1u].frame_flags =
         TIMUI_BORLAND_FRAME_CLOSE | TIMUI_BORLAND_FRAME_CARD;
   if (action->request.command_id == SAMPLE_SAVE_AS) {
@@ -364,6 +372,8 @@ static int sample_close_(SampleApp *app, SampleModel *model,
     (void)timui_borland_text_destroy(&app->path_document);
     app->modal = false;
     app->help_visible = false;
+    app->about_visible = false;
+    app->ed_prompt_visible = false;
     app->path_id = 0;
     timui_borland_text_snapshot_release(&app->save_as.snapshot);
     memset(&app->save_as, 0, sizeof app->save_as);
@@ -535,6 +545,143 @@ static int sample_save_(SampleApp *app,
 #include "borland_sample_save_as.h"
 #include "borland_sample_help.h"
 #include "borland_sample_search.h"
+static int sample_ask_ed_open_(SampleApp *app, SampleModel *model,
+                               const TimuiBorlandWorkbenchAction *action) {
+  if (!sample_dialog_(
+          app, model, action,
+          SAMPLE_SPAN("Ask Ed (deepseek-v4.1-flash): Enter asks / Esc cancels"),
+          false, (TimuiBorlandSpan){"", 0}, false))
+    return 0;
+  app->ed_prompt_visible = app->modal && app->path_document != NULL;
+  return 1;
+}
+static int sample_ask_ed_submit_(SampleApp *app, SampleModel *model,
+                                 const TimuiBorlandWorkbenchAction *action) {
+  TimuiBorlandTextSnapshot path;
+  char prompt[4096];
+  const SampleFile *active_file = app->file_count > 0 ? &app->files[0] : NULL;
+  TimuiBorlandTextSnapshot doc_snap;
+  size_t doc_bytes = 0;
+  const char *doc_ptr = "";
+  size_t i;
+  TimuiBorlandDockSpec old_spec, new_spec;
+  TimuiBorlandDockLayout old_layout, new_layout;
+  bool old_ok;
+
+  if (!app->modal || !app->path_document ||
+      timui_borland_text_snapshot(app->path_document, &path) !=
+          TIMUI_BORLAND_OK ||
+      !path.length)
+    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+
+  (void)borland_sample_printable(path.bytes.ptr, path.length, app->ed_query,
+                                 sizeof app->ed_query);
+
+  for (i = 0; i < model->value.workspace.window_count; ++i) {
+    if (model->windows[i].id == app->restore_window) {
+      uint64_t view_id = model->windows[i].view_id;
+      size_t j;
+      for (j = 0; j < model->value.view_count; ++j) {
+        if (model->views[j].state.view_id == view_id) {
+          SampleFile *f =
+              sample_file_(app, model->views[j].state.document_id,
+                           model->views[j].state.document_generation);
+          if (f)
+            active_file = f;
+          break;
+        }
+      }
+      break;
+    }
+  }
+
+  if (active_file && active_file->text &&
+      timui_borland_text_snapshot(active_file->text, &doc_snap) ==
+          TIMUI_BORLAND_OK) {
+    doc_ptr = doc_snap.bytes.ptr;
+    doc_bytes = doc_snap.length > 2000u ? 2000u : doc_snap.length;
+  }
+
+  if (app->tool_len > 0) {
+    (void)snprintf(
+        prompt, sizeof prompt,
+        "File: %s\n```\n%.*s\n```\nDiagnostics:\n%.*s\nQuestion: %s\n",
+        active_file ? active_file->path : "unnamed", (int)doc_bytes, doc_ptr,
+        (int)(app->tool_len > 1000u ? 1000u : app->tool_len), app->tool_text,
+        app->ed_query);
+  } else {
+    (void)snprintf(prompt, sizeof prompt,
+                   "File: %s\n```\n%.*s\n```\nQuestion: %s\n",
+                   active_file ? active_file->path : "unnamed", (int)doc_bytes,
+                   doc_ptr, app->ed_query);
+  }
+
+  old_spec = sample_dock_spec_(app, app->desktop);
+  old_ok =
+      timui_borland_dock_layout(&old_spec, &old_layout) == TIMUI_BORLAND_OK;
+
+  sample_remove_modal_(app, model);
+
+  if (!app->dock_right) {
+    app->dock_right = true;
+    new_spec = sample_dock_spec_(app, app->desktop);
+    if (old_ok &&
+        timui_borland_dock_layout(&new_spec, &new_layout) == TIMUI_BORLAND_OK &&
+        (old_layout.center.x != new_layout.center.x ||
+         old_layout.center.y != new_layout.center.y ||
+         old_layout.center.w != new_layout.center.w ||
+         old_layout.center.h != new_layout.center.h)) {
+      size_t k;
+      for (k = 0; k < model->value.workspace.window_count; ++k) {
+        TimuiBorlandWindowState *w = &model->windows[k];
+        if (w->scope_id == 1 && w->rect.x == old_layout.center.x &&
+            w->rect.y == old_layout.center.y &&
+            w->rect.w == old_layout.center.w &&
+            w->rect.h == old_layout.center.h) {
+          w->rect = w->restore_rect = new_layout.center;
+        }
+      }
+    }
+  }
+
+  if (sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK)
+    return 0;
+
+  (void)timui_borland_text_destroy(&app->path_document);
+  app->modal = false;
+  app->ed_prompt_visible = false;
+  app->path_id = 0;
+
+  if (app->ed_job.state == TURBO_C_JOB_RUNNING ||
+      app->ed_job.state == TURBO_C_JOB_STOPPING) {
+    (void)turbo_c_job_cancel(&app->ed_job, timui_now_ms());
+  }
+  if (app->ed_job.state == TURBO_C_JOB_DONE) {
+    (void)turbo_c_job_release(&app->ed_job);
+  }
+
+  app->ed_used = true;
+  app->ed_len = 0;
+  app->ed_text[0] = 0;
+
+  if (app->ed_job.state == TURBO_C_JOB_IDLE ||
+      app->ed_job.state == TURBO_C_JOB_DONE) {
+    TurboCJobOptions opt = {60000, 100, TURBO_C_OUTPUT_BYTES};
+    TurboCResult res = turbo_c_ed_job_start(
+        &app->ed_job, getenv("TIMUI_ED_BIN"), getenv("TIMUI_ED_MODEL"), prompt,
+        opt, timui_now_ms());
+    if (res != TURBO_C_OK) {
+      static const char err_msg[] =
+          "opencode CLI not found or failed to spawn. Set TIMUI_ED_BIN / "
+          "TIMUI_ED_MODEL.";
+      memcpy(app->ed_text, err_msg, sizeof(err_msg));
+      app->ed_len = sizeof(err_msg) - 1u;
+      sample_message_(app, "Ed: failed to start opencode", false);
+    }
+  }
+
+  return 1;
+}
 /* Stack is a sample layout policy. Rebuild from the current desktop instead
  * of retaining stale pre-Cascade coordinates across terminal resizes. Stable
  * workspace order keeps the front window and its source/view state intact. */
@@ -601,11 +748,18 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
         ok = sample_dock_toggle_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_HELP)
         ok = sample_help_(app, &model, &action);
+      else if (action.request.command_id == SAMPLE_ABOUT)
+        ok = sample_about_(app, &model, &action);
+      else if (action.request.command_id == SAMPLE_ASK_ED)
+        ok = sample_ask_ed_open_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_OPEN_ACCEPT)
-        ok = app->search.request
+        ok = app->about_visible ? sample_close_(app, &model, &action)
+             : app->search.request
                  ? sample_search_submit_(app, &model, &action, true)
              : app->save_as.snapshot
                  ? sample_save_as_submit_(app, &model, &action)
+             : app->ed_prompt_visible
+                 ? sample_ask_ed_submit_(app, &model, &action)
                  : sample_accept_path_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_REOPEN)
         ok = sample_reopen_(app, &model, &action);

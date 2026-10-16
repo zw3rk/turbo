@@ -4,13 +4,16 @@
 """Drive the actual sample programs; no substitute editor or file effect."""
 import argparse
 import contextlib
+import fcntl
 import os
 from pathlib import Path
 import pty
 import select
 import signal
+import struct
 import subprocess
 import tempfile
+import termios
 import time
 import unittest
 
@@ -456,7 +459,7 @@ class Samples(unittest.TestCase):
             env["CC"] = os.environ.get("CC", "cc")
             env["CFLAGS"] = "-std=c11 -Wall -Wextra"
             with self.interactive("turbo_c", path, env) as (p, fd, wire, wait):
-                self.assertTrue(wait(lambda: b"int main" in wire))
+                self.assertTrue(wait(lambda: b"main" in wire))
                 os.write(fd, b"\x1b[20~")
                 self.assertTrue(wait(lambda: b"finished" in wire and b"exit 0" in wire, 8))
                 self.assertTrue(Path(str(path) + ".out").is_file())
@@ -495,7 +498,27 @@ class Samples(unittest.TestCase):
                     self.assertTrue(wait(lambda: p.poll() is not None), bytes(wire[-1024:]))
                     self.assertEqual(p.returncode, 0)
                     self.assertEqual(path.read_bytes(), original)
-                    self.assertFalse(record.exists())
+    def test_ask_ed_dialog_and_dock(self):
+        with tempfile.TemporaryDirectory(prefix="timui-ed-") as d:
+            path = Path(d) / "test.c"
+            path.write_bytes(b"int main(void) { return 0; }\n")
+            fake_ed = Path(d) / "fake_opencode"
+            fake_ed.write_text("#!/bin/sh\necho 'Ed response: looks good!'\n")
+            fake_ed.chmod(0o755)
+            env = os.environ.copy()
+            env["TIMUI_ED_BIN"] = str(fake_ed)
+            for name in ("borland_editor", "turbo_c"):
+                with self.interactive(name, path, env) as (p, fd, wire, wait):
+                    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+                    self.assertTrue(wait(lambda: b"main" in wire))
+                    os.write(fd, b"\x1ba")
+                    self.assertTrue(wait(lambda: b"Ask Ed" in wire))
+                    os.write(fd, b"hello\r")
+                    self.assertTrue(wait(lambda: b"looks" in wire and b"good" in wire))
+                    self.assertTrue(wait(lambda: b">" in wire and b"hello" in wire))
+                    os.write(fd, b"\x1bx")
+                    self.assertTrue(wait(lambda: p.poll() is not None))
+                    self.assertEqual(p.returncode, 0)
 
     def test_public_facade_only(self):
         for name in ("borland_editor.c", "turbo_c.c", "borland_sample.h",

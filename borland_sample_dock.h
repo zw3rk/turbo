@@ -80,12 +80,35 @@ static bool sample_dock_command_(uint64_t command) {
 static int sample_dock_toggle_(SampleApp *app, SampleModel *model,
                                const TimuiBorlandWorkbenchAction *action) {
   uint64_t command = action->request.command_id;
+  TimuiBorlandDockSpec old_spec = sample_dock_spec_(app, app->desktop),
+                       new_spec;
+  TimuiBorlandDockLayout old_layout, new_layout;
+  bool old_ok =
+      timui_borland_dock_layout(&old_spec, &old_layout) == TIMUI_BORLAND_OK;
   if (command == SAMPLE_DOCK_LEFT)
     app->dock_left = !app->dock_left;
   else if (command == SAMPLE_DOCK_RIGHT)
     app->dock_right = !app->dock_right;
   else
     app->dock_bottom = !app->dock_bottom;
+  new_spec = sample_dock_spec_(app, app->desktop);
+  if (old_ok &&
+      timui_borland_dock_layout(&new_spec, &new_layout) == TIMUI_BORLAND_OK &&
+      (old_layout.center.x != new_layout.center.x ||
+       old_layout.center.y != new_layout.center.y ||
+       old_layout.center.w != new_layout.center.w ||
+       old_layout.center.h != new_layout.center.h)) {
+    size_t i;
+    for (i = 0; i < model->value.workspace.window_count; ++i) {
+      TimuiBorlandWindowState *w = &model->windows[i];
+      if (w->scope_id == 1 && w->rect.x == old_layout.center.x &&
+          w->rect.y == old_layout.center.y &&
+          w->rect.w == old_layout.center.w &&
+          w->rect.h == old_layout.center.h) {
+        w->rect = w->restore_rect = new_layout.center;
+      }
+    }
+  }
   return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
 }
 static void sample_dock_glyphs_(TimuiCellBuffer *cells, TimuiRect r,
@@ -107,6 +130,55 @@ static size_t sample_dock_utf8_prefix_(const char *s, size_t len,
     i += (size_t)adv;
   }
   return i;
+}
+static inline size_t sample_ed_clean_(const char *src, size_t len, char *dst,
+                                      size_t cap) {
+  char *stripped;
+  size_t i = 0, j = 0, result;
+  if (!src || !len || !dst || !cap) {
+    if (dst && cap)
+      dst[0] = 0;
+    return 0;
+  }
+  stripped = (char *)malloc(len + 1u);
+  if (!stripped) {
+    dst[0] = 0;
+    return 0;
+  }
+  while (i < len) {
+    if ((unsigned char)src[i] == 033 && i + 1 < len) {
+      if (src[i + 1] == '[') {
+        i += 2;
+        while (i < len && (unsigned char)src[i] >= 0x20 &&
+               (unsigned char)src[i] <= 0x3f)
+          ++i;
+        if (i < len && (unsigned char)src[i] >= 0x40 &&
+            (unsigned char)src[i] <= 0x7e)
+          ++i;
+        continue;
+      } else if (src[i + 1] == ']') {
+        i += 2;
+        while (i < len) {
+          if ((unsigned char)src[i] == 0x07) {
+            ++i;
+            break;
+          }
+          if ((unsigned char)src[i] == 033 && i + 1 < len &&
+              src[i + 1] == '\\') {
+            i += 2;
+            break;
+          }
+          ++i;
+        }
+        continue;
+      }
+    }
+    stripped[j++] = src[i++];
+  }
+  stripped[j] = 0;
+  result = borland_sample_printable(stripped, j, dst, cap);
+  free(stripped);
+  return result;
 }
 /* Paint before timui_borland_workbench_draw: the workbench paints the menu
  * dropdowns last, so a dropdown that overlaps a dock wins. Placeholders have
@@ -137,6 +209,122 @@ static int sample_dock_paint_(SampleApp *app, TimuiFrame *frame) {
                     title.style);
     sample_dock_glyphs_(cells, l->right.separator, &glyphs->vertical,
                         rule.style);
+    if (app->ed_used && pane.h > 1 && pane.w > 2) {
+      if (pane.w > 6) {
+        const char *status_str = app->ed_job.state == TURBO_C_JOB_RUNNING
+                                     ? " [thinking...]"
+                                     : " [deepseek-v4.1-flash]";
+        size_t slen = strlen(status_str);
+        size_t sclip =
+            sample_dock_utf8_prefix_(status_str, slen, (size_t)(pane.w - 3));
+        if (sclip > 0)
+          timui_draw_text(cells, pane.x + 3, pane.y,
+                          (TimuiStr){status_str, sclip}, title.style);
+      }
+      {
+        char qbuf[sizeof(app->ed_query) + 4];
+        int qn = snprintf(qbuf, sizeof qbuf, "> %s", app->ed_query);
+        if (qn > 0) {
+          size_t qclip =
+              sample_dock_utf8_prefix_(qbuf, (size_t)qn, (size_t)(pane.w - 2));
+          if (qclip > 0)
+            timui_draw_text(cells, pane.x + 1, pane.y + 1,
+                            (TimuiStr){qbuf, qclip}, surface.style);
+        }
+      }
+      if (pane.h > 2) {
+        if (app->ed_len == 0 && app->ed_job.state == TURBO_C_JOB_RUNNING) {
+          static const char waiting[] = "Waiting for opencode...";
+          size_t wclip = sample_dock_utf8_prefix_(waiting, sizeof(waiting) - 1u,
+                                                  (size_t)(pane.w - 2));
+          if (wclip > 0)
+            timui_draw_text(cells, pane.x + 1, pane.y + 2,
+                            (TimuiStr){waiting, wclip}, surface.style);
+        } else if (app->ed_len > 0) {
+          size_t max_rows = (size_t)(pane.h - 2);
+          size_t max_cols = (size_t)(pane.w - 2);
+          size_t total_lines = 0, pos = 0;
+          while (pos < app->ed_len) {
+            size_t line_end = pos;
+            while (line_end < app->ed_len && app->ed_text[line_end] != '\n')
+              ++line_end;
+            size_t chunk_len = line_end - pos;
+            if (chunk_len > 0 && app->ed_text[pos + chunk_len - 1] == '\r')
+              --chunk_len;
+            if (chunk_len <= max_cols) {
+              ++total_lines;
+              pos = line_end + (line_end < app->ed_len ? 1 : 0);
+            } else {
+              size_t take = sample_dock_utf8_prefix_(app->ed_text + pos,
+                                                     chunk_len, max_cols);
+              if (!take)
+                take = 1;
+              size_t sp = take;
+              while (sp > 0 && app->ed_text[pos + sp - 1] != ' ')
+                --sp;
+              if (sp > 0) {
+                ++total_lines;
+                while (pos + sp < line_end && app->ed_text[pos + sp] == ' ')
+                  ++sp;
+                pos += sp;
+              } else {
+                ++total_lines;
+                pos += take;
+              }
+            }
+          }
+          size_t skip = total_lines > max_rows ? total_lines - max_rows : 0;
+          int row_y = pane.y + 2;
+          pos = 0;
+          while (pos < app->ed_len && row_y < pane.y + pane.h) {
+            size_t line_end = pos;
+            while (line_end < app->ed_len && app->ed_text[line_end] != '\n')
+              ++line_end;
+            size_t chunk_len = line_end - pos;
+            if (chunk_len > 0 && app->ed_text[pos + chunk_len - 1] == '\r')
+              --chunk_len;
+            size_t line_start = pos, line_len = 0;
+            if (chunk_len <= max_cols) {
+              line_start = pos;
+              line_len = chunk_len;
+              pos = line_end + (line_end < app->ed_len ? 1 : 0);
+            } else {
+              size_t take = sample_dock_utf8_prefix_(app->ed_text + pos,
+                                                     chunk_len, max_cols);
+              if (!take)
+                take = 1;
+              size_t sp = take;
+              while (sp > 0 && app->ed_text[pos + sp - 1] != ' ')
+                --sp;
+              if (sp > 0) {
+                line_start = pos;
+                line_len = sp - 1;
+                while (pos + sp < line_end && app->ed_text[pos + sp] == ' ')
+                  ++sp;
+                pos += sp;
+              } else {
+                line_start = pos;
+                line_len = take;
+                pos += take;
+              }
+            }
+            if (skip > 0) {
+              --skip;
+            } else {
+              if (line_len > 0) {
+                size_t clip = sample_dock_utf8_prefix_(
+                    app->ed_text + line_start, line_len, max_cols);
+                if (clip > 0)
+                  timui_draw_text(cells, pane.x + 1, row_y,
+                                  (TimuiStr){app->ed_text + line_start, clip},
+                                  surface.style);
+              }
+              ++row_y;
+            }
+          }
+        }
+      }
+    }
   }
   if (l->bottom.pane.w) {
     TimuiRect line = l->bottom.separator;

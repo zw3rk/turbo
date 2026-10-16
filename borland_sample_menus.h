@@ -43,7 +43,10 @@ static void sample_menu_config_(TimuiBorlandWorkbenchEditorConfig *config) {
       {SAMPLE_DOCK_RIGHT, 0, {NULL, 0}, 0, false},
       {SAMPLE_DOCK_BOTTOM, 0, {NULL, 0}, 0, false}};
   static const TimuiBorlandMenuEntry help[] = {
-      {SAMPLE_HELP, 0, {NULL, 0}, 0, false}};
+      {SAMPLE_HELP, 0, {NULL, 0}, 0, false},
+      {SAMPLE_ASK_ED, 0, {NULL, 0}, 0, false},
+      {0, 0, {NULL, 0}, 0, true},
+      {SAMPLE_ABOUT, 0, {NULL, 0}, 0, false}};
   static const TimuiBorlandMenuEntry compile[] = {
       {SAMPLE_COMPILE, 0, {NULL, 0}, 0, false},
       {SAMPLE_RUN, 0, {NULL, 0}, 0, false},

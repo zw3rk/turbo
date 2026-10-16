@@ -50,6 +50,7 @@ static int sample_help_(SampleApp *app, SampleModel *model,
       "%sF11/F12 Undo/Redo are sample extensions.\n"
       "Reopen: File menu. Cancel compiler: Compile menu.\n"
       "Alt-0 Workspace / Alt-E Ed / Alt-M Messages toggle docks.\n"
+      "Alt-A Ask Ed (OpenCode deepseek-v4.1-flash).\n"
       "Alt-F/S/C/W/H or F10 opens menus; [x]/Alt-F3/Esc closes dialogs.\n"
       "Use arrows/PgUp/PgDn to scroll this Help.\n",
       app->turbo ? "Run uses terminal input; Ctrl-C stops the program.\n"
@@ -73,6 +74,29 @@ static int sample_help_(SampleApp *app, SampleModel *model,
                       false, (TimuiBorlandSpan){text, at}, true))
     return 0;
   app->help_visible = app->modal && app->path_document != NULL;
+  return 1;
+}
+static int sample_about_(SampleApp *app, SampleModel *model,
+                         const TimuiBorlandWorkbenchAction *action) {
+  static const char turbo_text[] =
+      "       Borland Turbo C Workbench (timui.h)\n"
+      "              Version 0.4.0 (2026)\n"
+      "       Copyright (c) 2026 zw3rk pte. ltd.\n"
+      "     C11 / Haskell Syntax + OpenCode Ed Dock\n";
+  static const char editor_text[] =
+      "        Borland Editor Sample (timui.h)\n"
+      "              Version 0.4.0 (2026)\n"
+      "       Copyright (c) 2026 zw3rk pte. ltd.\n"
+      "     C11 / Haskell Syntax + OpenCode Ed Dock\n";
+  const char *body = app->turbo ? turbo_text : editor_text;
+  if (app->about_visible)
+    return sample_close_(app, model, action);
+  if (!sample_dialog_(app, model, action,
+                      app->turbo ? SAMPLE_SPAN("About Turbo C")
+                                 : SAMPLE_SPAN("About Borland Editor"),
+                      false, (TimuiBorlandSpan){body, strlen(body)}, true))
+    return 0;
+  app->about_visible = app->modal && app->path_document != NULL;
   return 1;
 }
 #endif

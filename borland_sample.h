@@ -25,7 +25,9 @@ enum {
   SAMPLE_STACK,
   SAMPLE_DOCK_LEFT,
   SAMPLE_DOCK_RIGHT,
-  SAMPLE_DOCK_BOTTOM
+  SAMPLE_DOCK_BOTTOM,
+  SAMPLE_ABOUT,
+  SAMPLE_ASK_ED
 };
 typedef struct {
   uint64_t id, generation, save_serial;
@@ -94,7 +96,7 @@ typedef struct {
   uint64_t workbench_id, workbench_generation;
   SampleSearch search;
   SampleSaveAs save_as;
-  bool modal, help_visible, turbo, done, failed;
+  bool modal, help_visible, about_visible, turbo, done, failed;
   bool retry;
   BorlandSampleArgs args;
   Timui *ui;
@@ -115,6 +117,11 @@ typedef struct {
   uint64_t tool_id, tool_restore_window;
   size_t tool_len;
   bool tool_visible, tool_truncated;
+  bool ed_prompt_visible, ed_used;
+  TurboCJob ed_job;
+  char ed_query[256];
+  char ed_text[TURBO_C_OUTPUT_BYTES + 1u];
+  size_t ed_len;
   int compile_exit;
   TurboCJobOutcome compile_outcome;
   bool compile_finished;
@@ -335,11 +342,14 @@ sample_enabled_(void *userdata,
   uint64_t command = context->command_id;
   if (command == SAMPLE_HELP)
     return !app->modal || app->help_visible;
+  if (command == SAMPLE_ABOUT)
+    return !app->modal || app->about_visible;
   if (command == SAMPLE_OPEN_ACCEPT)
     return app->modal && !app->help_visible;
   if (command == SAMPLE_MODAL_CANCEL)
     return app->modal;
-  if (app->modal && (command == SAMPLE_OPEN || command == SAMPLE_SAVE_AS ||
+  if (app->modal && (command == SAMPLE_ABOUT || command == SAMPLE_ASK_ED ||
+                     command == SAMPLE_OPEN || command == SAMPLE_SAVE_AS ||
                      command == SAMPLE_REOPEN || command == SAMPLE_QUIT ||
                      command == SAMPLE_COMPILE || command == SAMPLE_RUN ||
                      command == TIMUI_BORLAND_COMMAND_SAVE ||
@@ -481,6 +491,20 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
         'M'},
        TIMUI_BORLAND_SEMANTIC_APPLICATION,
        TIMUI_BORLAND_EDITOR_NONE,
+       true},
+      {{SAMPLE_ABOUT,
+        SAMPLE_SPAN("About..."),
+        SAMPLE_SPAN("Show version and copyright information"),
+        {NULL, 0},
+        'A'},
+       TIMUI_BORLAND_SEMANTIC_APPLICATION,
+       TIMUI_BORLAND_EDITOR_NONE,
+       true},
+      {{SAMPLE_ASK_ED, SAMPLE_SPAN("Ask Ed..."),
+        SAMPLE_SPAN("Ask OpenCode Ed (deepseek-v4.1-flash)"),
+        SAMPLE_SPAN("Alt-A"), 'K'},
+       TIMUI_BORLAND_SEMANTIC_APPLICATION,
+       TIMUI_BORLAND_EDITOR_NONE,
        true}};
   static const TimuiBorlandBinding bindings[] = {
       {SAMPLE_HELP, 0, TIMUI_KEY_F1, 0, 0, false},
@@ -488,6 +512,7 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
       {SAMPLE_QUIT, 0, TIMUI_KEY_UNKNOWN, 'x', TIMUI_MOD_ALT, false},
       {SAMPLE_DOCK_LEFT, 0, TIMUI_KEY_UNKNOWN, '0', TIMUI_MOD_ALT, false},
       {SAMPLE_DOCK_RIGHT, 0, TIMUI_KEY_UNKNOWN, 'e', TIMUI_MOD_ALT, false},
+      {SAMPLE_ASK_ED, 0, TIMUI_KEY_UNKNOWN, 'a', TIMUI_MOD_ALT, false},
       /* Alt-M, not Alt-F3 or F6: those already close a window and cycle
        * windows. */
       {SAMPLE_DOCK_BOTTOM, 0, TIMUI_KEY_UNKNOWN, 'm', TIMUI_MOD_ALT, false},
@@ -499,6 +524,7 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
       {TIMUI_BORLAND_COMMAND_UNDO, 0, TIMUI_KEY_F11, 0, 0, false},
       {TIMUI_BORLAND_COMMAND_REDO, 0, TIMUI_KEY_F12, 0, 0, false}};
   SampleFile *file = &app->files[0];
+  app->ed_job = TURBO_C_JOB_INIT;
   app->dock_left = true; /* the 0.4 default; the other docks start closed */
   memset(&model, 0, sizeof model);
   model.value.views = model.views;
@@ -587,8 +613,11 @@ static inline int sample_create_(SampleApp *app, TimuiRect bounds) {
 #include "borland_sample_effects.h"
 #include "borland_sample_demo.h"
 
+static int sample_ed_poll_(SampleApp *app);
+
 static int sample_job_poll_(SampleApp *app) {
   size_t old = app->tool_len;
+  (void)sample_ed_poll_(app);
   if (app->job.state == TURBO_C_JOB_IDLE)
     return 1;
   (void)turbo_c_job_poll(&app->job, timui_now_ms());
@@ -634,6 +663,37 @@ static int sample_job_poll_(SampleApp *app) {
     timui_request_redraw(app->ui);
   }
   return sample_tool_sync_(app);
+}
+static int sample_ed_poll_(SampleApp *app) {
+  size_t old = app->ed_len;
+  if (app->ed_job.state == TURBO_C_JOB_IDLE)
+    return 1;
+  (void)turbo_c_job_poll(&app->ed_job, timui_now_ms());
+  if (app->ed_job.output_len > 0) {
+    app->ed_len = sample_ed_clean_(app->ed_job.output, app->ed_job.output_len,
+                                   app->ed_text, sizeof app->ed_text);
+    if (old != app->ed_len)
+      timui_request_redraw(app->ui);
+  }
+  if (app->ed_job.state == TURBO_C_JOB_DONE) {
+    if (app->ed_job.outcome == TURBO_C_JOB_TIMED_OUT)
+      sample_message_(app, "Ed: request timed out", true);
+    else if (app->ed_job.outcome == TURBO_C_JOB_CANCELLED)
+      sample_message_(app, "Ed: request cancelled", false);
+    else if (app->ed_job.outcome == TURBO_C_JOB_IO_FAILED)
+      sample_message_(app, "Ed: I/O failure", true);
+    else if (app->ed_job.outcome == TURBO_C_JOB_EXITED &&
+             app->ed_job.exit_code != 0) {
+      char msg[128];
+      (void)snprintf(msg, sizeof msg, "Ed: exited with code %d",
+                     app->ed_job.exit_code);
+      sample_message_(app, msg, true);
+    }
+    if (turbo_c_job_release(&app->ed_job) != TURBO_C_OK)
+      return 0;
+    timui_request_redraw(app->ui);
+  }
+  return 1;
 }
 static int sample_command_help_(SampleApp *app, TimuiFrame *frame,
                                 TimuiRect rect, TimuiStyle style) {
@@ -775,6 +835,73 @@ static uint64_t sample_revisions_(const SampleApp *app) {
   }
   return sum;
 }
+static bool sample_has_suffix_(const char *path, const char *suffix) {
+  size_t plen = strlen(path), slen = strlen(suffix);
+  return plen >= slen && !memcmp(path + plen - slen, suffix, slen);
+}
+static void sample_syntax_(SampleApp *app,
+                           TimuiBorlandWorkbenchEditorInput *input) {
+  const TimuiBorlandDecoration *spans[SAMPLE_FILES];
+  size_t counts[SAMPLE_FILES], total = 0, files_with_spans = 0, i;
+  input->decorations = NULL;
+  input->decoration_count = 0;
+  if (!app->scratch.data || !app->scratch.capacity)
+    return;
+  timui_borland_scratch_reset(&app->scratch);
+  for (i = 0; i < app->file_count; ++i) {
+    TimuiBorlandTextSnapshot snap;
+    const char *path = app->files[i].path;
+    TimuiBorlandResult r = TIMUI_BORLAND_OK;
+    spans[i] = NULL;
+    counts[i] = 0;
+    if (!app->files[i].text ||
+        timui_borland_text_snapshot(app->files[i].text, &snap) !=
+            TIMUI_BORLAND_OK)
+      continue;
+    if (sample_has_suffix_(path, ".hs") || sample_has_suffix_(path, ".lhs"))
+      r = timui_borland_syntax_haskell(&app->context, &snap, &app->scratch,
+                                       &spans[i], &counts[i]);
+    else if (app->turbo || sample_has_suffix_(path, ".c") ||
+             sample_has_suffix_(path, ".h"))
+      r = timui_borland_syntax_c(&app->context, &snap, &app->scratch, &spans[i],
+                                 &counts[i]);
+    if (r != TIMUI_BORLAND_OK) {
+      spans[i] = NULL;
+      counts[i] = 0;
+    }
+    if (counts[i] > 0 && spans[i]) {
+      if (total > SIZE_MAX - counts[i])
+        return;
+      total += counts[i];
+      ++files_with_spans;
+    }
+  }
+  if (!total)
+    return;
+  if (files_with_spans == 1u) {
+    for (i = 0; i < app->file_count; ++i)
+      if (counts[i] > 0 && spans[i]) {
+        input->decorations = spans[i];
+        input->decoration_count = counts[i];
+        return;
+      }
+  }
+  if (total <= SIZE_MAX / sizeof(TimuiBorlandDecoration)) {
+    TimuiBorlandDecoration *combined =
+        (TimuiBorlandDecoration *)timui_borland_scratch_alloc(
+            &app->scratch, total * sizeof *combined, sizeof(uint64_t));
+    if (combined) {
+      size_t offset = 0;
+      for (i = 0; i < app->file_count; ++i)
+        if (counts[i] > 0 && spans[i]) {
+          memcpy(combined + offset, spans[i], counts[i] * sizeof *combined);
+          offset += counts[i];
+        }
+      input->decorations = combined;
+      input->decoration_count = total;
+    }
+  }
+}
 /* Controlled frame wiring. The facade owns ordered routing, editor hit math,
  * mutations, shared-view rebase, paste and clipboard state.
  * Private explicit UI time for the native clock seam; I/O keeps real time.
@@ -842,6 +969,8 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
     }
     if (ok && !sample_dock_paint_(app, frame))
       ok = 0;
+    if (ok)
+      sample_syntax_(app, &input);
     if (ok && (timui_borland_workbench_draw(app->workbench, frame, &input) !=
                    TIMUI_BORLAND_OK ||
                !sample_paint_(app, frame, root)))
@@ -905,7 +1034,7 @@ static TimuiResult sample_resize_(SampleApp *app, int output_fd,
 }
 #include "borland_sample_run.h"
 static void sample_wait_(SampleApp *app) {
-  struct pollfd fds[2];
+  struct pollfd fds[3];
   int count = 0, milliseconds = 16;
   uint64_t now = timui_now_ms(), deadline;
   TimuiInputStatus input;
@@ -934,6 +1063,15 @@ static void sample_wait_(SampleApp *app) {
       milliseconds = (int)(deadline - now);
     if (app->job.pipe_fd >= 0)
       fds[count++] = (struct pollfd){app->job.pipe_fd, POLLIN, 0};
+  }
+  if (app->ed_job.state != TURBO_C_JOB_IDLE) {
+    deadline = turbo_c_job_deadline(&app->ed_job);
+    if (deadline <= now)
+      milliseconds = 0;
+    else if (deadline - now < (uint64_t)milliseconds)
+      milliseconds = (int)(deadline - now);
+    if (app->ed_job.pipe_fd >= 0)
+      fds[count++] = (struct pollfd){app->ed_job.pipe_fd, POLLIN, 0};
   }
   fds[count++] = (struct pollfd){
       app->input_pipe[0] >= 0 ? app->input_pipe[0] : STDIN_FILENO, POLLIN, 0};
@@ -967,6 +1105,18 @@ static void sample_cleanup_(SampleApp *app) {
             (void)timui_output_progress(app->ui, timui_now_ms(), NULL);
           }
         }
+        (void)poll(&fd, 1, 16);
+      }
+    }
+  }
+  if (app->ed_job.state != TURBO_C_JOB_IDLE) {
+    (void)turbo_c_job_cancel(&app->ed_job, timui_now_ms());
+    sample_message_(app, "Cancelling Ed; waiting for process-group reap",
+                    false);
+    while (app->ed_job.state != TURBO_C_JOB_IDLE) {
+      (void)sample_job_poll_(app);
+      if (app->ed_job.state != TURBO_C_JOB_IDLE) {
+        struct pollfd fd = {app->ed_job.pipe_fd, POLLIN, 0};
         (void)poll(&fd, 1, 16);
       }
     }
@@ -1022,7 +1172,9 @@ static int borland_sample_run(int argc, char **argv, bool turbo) {
            "remain editable.\n"
            "  --compile-timeout-ms N  --cancel-compile (Turbo demo only)\n"
            "  Turbo: CC (default cc) and CFLAGS are literal argv, without "
-           "shell evaluation.\n",
+           "shell evaluation.\n"
+           "  Ed: TIMUI_ED_MODEL (default opencode/deepseek-v4.1-flash), Alt-A "
+           "Ask Ed...\n",
            turbo ? "turbo_c" : "borland_editor");
     return 0;
   }
@@ -1032,6 +1184,7 @@ static int borland_sample_run(int argc, char **argv, bool turbo) {
   app->args = args;
   app->turbo = turbo;
   app->job = TURBO_C_JOB_INIT;
+  app->ed_job = TURBO_C_JOB_INIT;
   app->run = TURBO_C_RUN_INIT;
   app->input_pipe[0] = app->input_pipe[1] = -1;
   app->demo.started = timui_now_ms();

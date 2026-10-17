@@ -693,6 +693,310 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
       model && model[0] ? model : "opencode/deepseek-v4.1-flash-free";
   return turbo_c_ed_job_start(job, bin, resolved_mod, prompt, options, now_ms);
 }
+
+static inline TurboCResult
+turbo_c_debug_step_start(TurboCJob *job, const char *source_path,
+                         size_t stop_line, int step_count, int step_into,
+                         TurboCJobOptions options, uint64_t now_ms) {
+  char script[2048];
+  char line_arg[32], steps_arg[32];
+  char *argv[8];
+  int fds[2] = {-1, -1}, error = 0, actions_ready = 0, attr_ready = 0;
+  posix_spawn_file_actions_t actions;
+  posix_spawnattr_t attr;
+  sigset_t empty, defaults;
+  TurboCJob value = TURBO_C_JOB_INIT;
+  extern char **environ;
+
+  if (!job || !source_path || !source_path[0] || !options.timeout_ms ||
+      !options.kill_grace_ms || !options.output_limit ||
+      options.output_limit > TURBO_C_OUTPUT_BYTES ||
+      now_ms > UINT64_MAX - options.timeout_ms)
+    return TURBO_C_INVALID_ARGUMENT;
+  if (job->state != TURBO_C_JOB_IDLE && job->state != TURBO_C_JOB_DONE)
+    return TURBO_C_BUSY;
+
+  (void)snprintf(line_arg, sizeof line_arg, "%zu",
+                 stop_line > 0 ? stop_line : 1u);
+  (void)snprintf(steps_arg, sizeof steps_arg, "%d",
+                 step_count > 0 ? step_count : 0);
+  (void)snprintf(
+      script, sizeof script,
+      "SRC=\"$1\"; LINE=\"$2\"; STEPS=\"$3\"; BIN=\"/tmp/timui-dbg-$$\"\n"
+      "trap 'rm -rf \"$BIN\" \"$BIN.dSYM\"' EXIT\n"
+      "${CC:-cc} -g -O0 \"$SRC\" -o \"$BIN\" 2>&1 || exit 1\n"
+      "if command -v lldb >/dev/null 2>&1; then\n"
+      "  STEP_ARGS=\"\"\n"
+      "  i=0\n"
+      "  while [ \"$i\" -lt \"$STEPS\" ]; do\n"
+      "    STEP_ARGS=\"$STEP_ARGS -o '%s'\"\n"
+      "    i=$((i + 1))\n"
+      "  done\n"
+      "  eval \"lldb --batch -o 'b $LINE' -o 'r' $STEP_ARGS -o 'frame "
+      "variable' "
+      "-o 'bt 3' \\\"$BIN\\\"\" 2>&1 | "
+      "grep -E '(frame #|stop reason|\\([a-zA-Z0-9_ *]+\\) [a-zA-Z0-9_]+ =|->|"
+      "Process .* exited)' | head -n 12\n"
+      "else\n"
+      "  \"$BIN\" 2>&1 | head -n 10\n"
+      "fi\n",
+      step_into ? "thread step-in" : "thread step-over");
+
+  argv[0] = (char *)"sh";
+  argv[1] = (char *)"-c";
+  argv[2] = script;
+  argv[3] = (char *)"sh";
+  argv[4] = (char *)source_path;
+  argv[5] = line_arg;
+  argv[6] = steps_arg;
+  argv[7] = NULL;
+
+  value.options = options;
+  value.deadline_ms = now_ms + options.timeout_ms;
+  value.last_now_ms = now_ms;
+  if (pipe(fds) < 0 || turbo_c_pipe_fd_(&fds[0], 1) < 0 ||
+      turbo_c_pipe_fd_(&fds[1], 0) < 0) {
+    error = errno;
+    goto failed;
+  }
+  error = posix_spawn_file_actions_init(&actions);
+  if (error)
+    goto failed;
+  actions_ready = 1;
+  error = posix_spawnattr_init(&attr);
+  if (error)
+    goto failed;
+  attr_ready = 1;
+  if (sigemptyset(&empty) || sigemptyset(&defaults) ||
+      sigaddset(&defaults, SIGTERM) || sigaddset(&defaults, SIGINT) ||
+      sigaddset(&defaults, SIGPIPE)) {
+    error = errno;
+    goto failed;
+  }
+  error = posix_spawnattr_setpgroup(&attr, 0);
+  if (error)
+    goto failed;
+  error = posix_spawnattr_setsigmask(&attr, &empty);
+  if (error)
+    goto failed;
+  error = posix_spawnattr_setsigdefault(&attr, &defaults);
+  if (error)
+    goto failed;
+  error = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP |
+                                              POSIX_SPAWN_SETSIGMASK |
+                                              POSIX_SPAWN_SETSIGDEF);
+  if (error)
+    goto failed;
+  error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null",
+                                           O_RDONLY, 0);
+  if (error)
+    goto failed;
+  error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
+  if (error)
+    goto failed;
+  error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO);
+  if (error)
+    goto failed;
+  error = posix_spawn_file_actions_addclose(&actions, fds[0]);
+  if (error)
+    goto failed;
+  error = posix_spawn_file_actions_addclose(&actions, fds[1]);
+  if (error)
+    goto failed;
+  error = posix_spawnp(&value.pid, argv[0], &actions, &attr, argv, environ);
+  if (error)
+    goto failed;
+  (void)posix_spawn_file_actions_destroy(&actions);
+  (void)posix_spawnattr_destroy(&attr);
+  (void)close(fds[1]);
+  value.pipe_fd = fds[0];
+  value.state = TURBO_C_JOB_RUNNING;
+  *job = value;
+  return TURBO_C_OK;
+failed:
+  if (actions_ready)
+    (void)posix_spawn_file_actions_destroy(&actions);
+  if (attr_ready)
+    (void)posix_spawnattr_destroy(&attr);
+  if (fds[0] >= 0)
+    (void)close(fds[0]);
+  if (fds[1] >= 0)
+    (void)close(fds[1]);
+  value.error_number = error;
+  value.pid = 0;
+  value.state = TURBO_C_JOB_DONE;
+  value.outcome = TURBO_C_JOB_IO_FAILED;
+  *job = value;
+  return TURBO_C_SPAWN_FAILED;
+}
+
+static inline TurboCResult
+turbo_c_lsp_query_start(TurboCJob *job, const char *mode,
+                        const char *source_path, size_t line, size_t col,
+                        TurboCJobOptions options, uint64_t now_ms) {
+  static const char py_lsp[] =
+      "import sys, os, json, subprocess, urllib.parse\n"
+      "mode, path, line, col = sys.argv[1], os.path.abspath(sys.argv[2]), "
+      "int(sys.argv[3]), int(sys.argv[4])\n"
+      "uri = 'file://' + urllib.parse.quote(path)\n"
+      "root = 'file://' + urllib.parse.quote(os.path.dirname(path))\n"
+      "try:\n"
+      "  text = open(path, 'r', errors='replace').read()\n"
+      "  p = subprocess.Popen(['clangd', '--log=error', "
+      "'--background-index=false'], stdin=subprocess.PIPE, "
+      "stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)\n"
+      "except Exception:\n"
+      "  sys.exit(1)\n"
+      "def send(msg):\n"
+      "  b = json.dumps(msg).encode('utf-8')\n"
+      "  p.stdin.write(f'Content-Length: {len(b)}\\r\\n\\r\\n'.encode('ascii') "
+      "+ b)\n"
+      "  p.stdin.flush()\n"
+      "def recv():\n"
+      "  cl = 0\n"
+      "  while True:\n"
+      "    h = p.stdout.readline().decode('ascii', errors='replace').strip()\n"
+      "    if not h: break\n"
+      "    if h.lower().startswith('content-length:'): cl = "
+      "int(h.split(':',1)[1].strip())\n"
+      "  if cl <= 0: return None\n"
+      "  return json.loads(p.stdout.read(cl).decode('utf-8', "
+      "errors='replace'))\n"
+      "send({'jsonrpc':'2.0','id':1,'method':'initialize','params':{'processId'"
+      ":None,'rootUri':root,'capabilities':{}}})\n"
+      "recv()\n"
+      "send({'jsonrpc':'2.0','method':'initialized','params':{}})\n"
+      "send({'jsonrpc':'2.0','method':'textDocument/didOpen','params':{"
+      "'textDocument':{'uri':uri,'languageId':'c','version':1,'text':text}}})\n"
+      "m = 'textDocument/hover' if mode == 'hover' else "
+      "'textDocument/definition'\n"
+      "send({'jsonrpc':'2.0','id':2,'method':m,'params':{'textDocument':{'uri':"
+      "uri},'position':{'line':line,'character':col}}})\n"
+      "for _ in range(20):\n"
+      "  r = recv()\n"
+      "  if not r: break\n"
+      "  if r.get('id') == 2:\n"
+      "    res = r.get('result')\n"
+      "    if mode == 'hover' and isinstance(res, dict):\n"
+      "      c = res.get('contents', {})\n"
+      "      v = c.get('value', '') if isinstance(c, dict) else str(c)\n"
+      "      lines = [l.strip() for l in v.splitlines() if l.strip() and not "
+      "l.strip().startswith('```') and not l.strip().startswith('---')]\n"
+      "      if lines: print(' | '.join(lines[:3]))\n"
+      "    elif mode == 'def' and res:\n"
+      "      loc = res[0] if isinstance(res, list) else res\n"
+      "      u = loc.get('uri', '')\n"
+      "      ln = loc.get('range', {}).get('start', {}).get('line', 0)\n"
+      "      print(f'DEF:{urllib.parse.unquote(u[7:]) if "
+      "u.startswith(\"file://\") else path}:{ln+1}')\n"
+      "    break\n"
+      "p.kill()\n";
+  char line_arg[32], col_arg[32];
+  char *argv[9];
+  int fds[2] = {-1, -1}, error = 0, actions_ready = 0, attr_ready = 0;
+  posix_spawn_file_actions_t actions;
+  posix_spawnattr_t attr;
+  sigset_t empty, defaults;
+  TurboCJob value = TURBO_C_JOB_INIT;
+  extern char **environ;
+
+  if (!job || !mode || !source_path || !source_path[0] || !options.timeout_ms ||
+      !options.kill_grace_ms || !options.output_limit ||
+      options.output_limit > TURBO_C_OUTPUT_BYTES ||
+      now_ms > UINT64_MAX - options.timeout_ms)
+    return TURBO_C_INVALID_ARGUMENT;
+  if (job->state != TURBO_C_JOB_IDLE && job->state != TURBO_C_JOB_DONE)
+    return TURBO_C_BUSY;
+
+  (void)snprintf(line_arg, sizeof line_arg, "%zu", line);
+  (void)snprintf(col_arg, sizeof col_arg, "%zu", col);
+  argv[0] = (char *)"python3";
+  argv[1] = (char *)"-c";
+  argv[2] = (char *)py_lsp;
+  argv[3] = (char *)mode;
+  argv[4] = (char *)source_path;
+  argv[5] = line_arg;
+  argv[6] = col_arg;
+  argv[7] = NULL;
+
+  value.options = options;
+  value.deadline_ms = now_ms + options.timeout_ms;
+  value.last_now_ms = now_ms;
+  if (pipe(fds) < 0 || turbo_c_pipe_fd_(&fds[0], 1) < 0 ||
+      turbo_c_pipe_fd_(&fds[1], 0) < 0) {
+    error = errno;
+    goto failed;
+  }
+  error = posix_spawn_file_actions_init(&actions);
+  if (error)
+    goto failed;
+  actions_ready = 1;
+  error = posix_spawnattr_init(&attr);
+  if (error)
+    goto failed;
+  attr_ready = 1;
+  if (sigemptyset(&empty) || sigemptyset(&defaults) ||
+      sigaddset(&defaults, SIGTERM) || sigaddset(&defaults, SIGINT) ||
+      sigaddset(&defaults, SIGPIPE)) {
+    error = errno;
+    goto failed;
+  }
+  error = posix_spawnattr_setpgroup(&attr, 0);
+  if (error)
+    goto failed;
+  error = posix_spawnattr_setsigmask(&attr, &empty);
+  if (error)
+    goto failed;
+  error = posix_spawnattr_setsigdefault(&attr, &defaults);
+  if (error)
+    goto failed;
+  error = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP |
+                                              POSIX_SPAWN_SETSIGMASK |
+                                              POSIX_SPAWN_SETSIGDEF);
+  if (error)
+    goto failed;
+  error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null",
+                                           O_RDONLY, 0);
+  if (error)
+    goto failed;
+  error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
+  if (error)
+    goto failed;
+  error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO);
+  if (error)
+    goto failed;
+  error = posix_spawn_file_actions_addclose(&actions, fds[0]);
+  if (error)
+    goto failed;
+  error = posix_spawn_file_actions_addclose(&actions, fds[1]);
+  if (error)
+    goto failed;
+  error = posix_spawnp(&value.pid, argv[0], &actions, &attr, argv, environ);
+  if (error)
+    goto failed;
+  (void)posix_spawn_file_actions_destroy(&actions);
+  (void)posix_spawnattr_destroy(&attr);
+  (void)close(fds[1]);
+  value.pipe_fd = fds[0];
+  value.state = TURBO_C_JOB_RUNNING;
+  *job = value;
+  return TURBO_C_OK;
+failed:
+  if (actions_ready)
+    (void)posix_spawn_file_actions_destroy(&actions);
+  if (attr_ready)
+    (void)posix_spawnattr_destroy(&attr);
+  if (fds[0] >= 0)
+    (void)close(fds[0]);
+  if (fds[1] >= 0)
+    (void)close(fds[1]);
+  value.error_number = error;
+  value.pid = 0;
+  value.state = TURBO_C_JOB_DONE;
+  value.outcome = TURBO_C_JOB_IO_FAILED;
+  *job = value;
+  return TURBO_C_SPAWN_FAILED;
+}
 static inline uint64_t turbo_c_add_ms_(uint64_t now, uint64_t delta) {
   return now > UINT64_MAX - delta ? UINT64_MAX : now + delta;
 }

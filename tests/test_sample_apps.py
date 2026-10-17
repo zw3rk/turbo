@@ -567,10 +567,56 @@ class Samples(unittest.TestCase):
                 self.assertTrue(wait(lambda: p.poll() is not None))
                 self.assertEqual(p.returncode, 0)
 
+    def test_lsp_ast_and_debugger_features(self):
+        with tempfile.TemporaryDirectory(prefix="timui-intel-") as d:
+            path = Path(d) / "intel.c"
+            path.write_bytes(
+                b"#include <stdio.h>\n"
+                b"int compute_sum(int a, int b) {\n"
+                b"  return a + b;\n"
+                b"}\n"
+                b"int main(void) {\n"
+                b"  int r = compute_sum(2, 3);\n"
+                b"  printf(\"%d\\n\", r);\n"
+                b"  return 0;\n"
+                b"}\n"
+            )
+            with self.interactive("turbo_c", path) as (p, fd, wire, wait):
+                fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+                self.assertTrue(wait(lambda: b"compute_sum" in wire))
+                # 1. Open Symbol Outline (Alt-O), verify symbols, and press Enter to jump to compute_sum
+                wire.clear()
+                os.write(fd, b"\x1bo")
+                self.assertTrue(wait(lambda: b"Symbol Outline" in wire and b"compute_sum" in wire and b"main" in wire))
+                wire.clear()
+                os.write(fd, b"\r")
+                self.assertTrue(wait(lambda: b"to compute_sum (line 2)" in wire))
+                # 2. Toggle breakpoint on current line (line 2) via Ctrl-F8 (\x1b[19;5~)
+                wire.clear()
+                os.write(fd, b"\x1b[19;5~")
+                self.assertTrue(wait(lambda: b"\xe2\x97\x8f" in wire and b"Breakpoint" in wire))
+                # 3. Cursor is directly on "compute_sum" on line 2; press Alt-I (Hover Info)
+                wire.clear()
+                os.write(fd, b"\x1bi")
+                self.assertTrue(wait(lambda: b"[fn] int compute_sum(int a," in wire))
+                # 4. Move to end of line 3, type "pri", then trigger Ctrl-Space (\x1b[32;5u)
+                wire.clear()
+                os.write(fd, b"\x1b[B\x1b[F\r  pri")
+                self.assertTrue(wait(lambda: b"pri" in wire))
+                wire.clear()
+                os.write(fd, b"\x1b[32;5u")
+                self.assertTrue(wait(lambda: b"Complete" in wire and b"printf" in wire))
+                # Accept completion with Enter (\r), save with F2 (\x1bOQ), and quit with Alt-X (\x1bx)
+                wire.clear()
+                os.write(fd, b"\r\x1bOQ\x1bx")
+                self.assertTrue(wait(lambda: p.poll() is not None))
+                self.assertEqual(p.returncode, 0)
+            self.assertIn(b"  printf\n", path.read_bytes())
+
     def test_public_facade_only(self):
         for name in ("borland_editor.c", "turbo_c.c", "borland_sample.h",
                      "borland_sample_effects.h", "borland_sample_search.h",
-                     "borland_sample_demo.h"):
+                     "borland_sample_demo.h", "borland_sample_intelligence.h"):
             source = (Path(ARGS.root) / "examples" / name).read_text()
             for forbidden in ("TimuiBorlandTextEdit", "timui_borland_workbench_pack(",
                               "timui_borland_editor_reduce(", "system(", "popen(",

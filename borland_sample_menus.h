@@ -52,6 +52,14 @@ static void sample_menu_config_(const SampleApp *app,
   static const TimuiBorlandMenuEntry search[] = {
       {TIMUI_BORLAND_COMMAND_FIND, 0, {NULL, 0}, 0, false},
       {TIMUI_BORLAND_COMMAND_REPLACE, 0, {NULL, 0}, 0, false}};
+  static const TimuiBorlandMenuEntry search_sys[] = {
+      {TIMUI_BORLAND_COMMAND_FIND, 0, {NULL, 0}, 0, false},
+      {TIMUI_BORLAND_COMMAND_REPLACE, 0, {NULL, 0}, 0, false},
+      {0, 0, {NULL, 0}, 0, true},
+      {SAMPLE_OUTLINE, 0, {NULL, 0}, 0, false},
+      {SAMPLE_GOTO_DEF, 0, {NULL, 0}, 0, false},
+      {SAMPLE_HOVER, 0, {NULL, 0}, 0, false},
+      {SAMPLE_COMPLETE, 0, {NULL, 0}, 0, false}};
   static const TimuiBorlandMenuEntry window[] = {
       {TIMUI_BORLAND_COMMAND_FILES, 0, {NULL, 0}, 0, false},
       {TIMUI_BORLAND_COMMAND_NEXT_WINDOW, 0, {NULL, 0}, 0, false},
@@ -78,6 +86,15 @@ static void sample_menu_config_(const SampleApp *app,
       {SAMPLE_COMPILE, 0, {NULL, 0}, 0, false},
       {SAMPLE_RUN, 0, {NULL, 0}, 0, false},
       {SAMPLE_CANCEL, 0, {NULL, 0}, 0, false}};
+  static const TimuiBorlandMenuEntry compile_sys[] = {
+      {SAMPLE_COMPILE, 0, {NULL, 0}, 0, false},
+      {SAMPLE_RUN, 0, {NULL, 0}, 0, false},
+      {SAMPLE_CANCEL, 0, {NULL, 0}, 0, false},
+      {0, 0, {NULL, 0}, 0, true},
+      {SAMPLE_DBG_BREAKPOINT, 0, {NULL, 0}, 0, false},
+      {SAMPLE_DBG_STEP_OVER, 0, {NULL, 0}, 0, false},
+      {SAMPLE_DBG_STEP_INTO, 0, {NULL, 0}, 0, false},
+      {SAMPLE_DBG_RUN_CURSOR, 0, {NULL, 0}, 0, false}};
   static const TimuiBorlandMenuDefinition menus[] = {
       {1, root, sizeof root / sizeof root[0]},
       {2, file, sizeof file / sizeof file[0]},
@@ -91,19 +108,19 @@ static void sample_menu_config_(const SampleApp *app,
        sizeof root_sys_unicode / sizeof root_sys_unicode[0]},
       {2, file, sizeof file / sizeof file[0]},
       {3, edit, sizeof edit / sizeof edit[0]},
-      {4, search, sizeof search / sizeof search[0]},
+      {4, search_sys, sizeof search_sys / sizeof search_sys[0]},
       {5, window, sizeof window / sizeof window[0]},
       {6, help_sys, sizeof help_sys / sizeof help_sys[0]},
-      {7, compile, sizeof compile / sizeof compile[0]},
+      {7, compile_sys, sizeof compile_sys / sizeof compile_sys[0]},
       {8, sys, sizeof sys / sizeof sys[0]}};
   static const TimuiBorlandMenuDefinition menus_sys_ascii[] = {
       {1, root_sys_ascii, sizeof root_sys_ascii / sizeof root_sys_ascii[0]},
       {2, file, sizeof file / sizeof file[0]},
       {3, edit, sizeof edit / sizeof edit[0]},
-      {4, search, sizeof search / sizeof search[0]},
+      {4, search_sys, sizeof search_sys / sizeof search_sys[0]},
       {5, window, sizeof window / sizeof window[0]},
       {6, help_sys, sizeof help_sys / sizeof help_sys[0]},
-      {7, compile, sizeof compile / sizeof compile[0]},
+      {7, compile_sys, sizeof compile_sys / sizeof compile_sys[0]},
       {8, sys, sizeof sys / sizeof sys[0]}};
   if (app && (app->tty_session || app->run_supported)) {
     config->menus = app->args.ascii ? menus_sys_ascii : menus_sys_unicode;

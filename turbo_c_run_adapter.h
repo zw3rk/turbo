@@ -338,4 +338,13 @@ static inline TurboCResult turbo_c_run_release(TurboCRun *run) {
   *run = TURBO_C_RUN_INIT;
   return restored;
 }
+#ifdef TIMUI_BORLAND_H
+static inline TimuiBorlandResult
+turbo_c_text_replace_span(TimuiBorlandTextBuffer *buffer,
+                          uint64_t base_revision, size_t start, size_t end,
+                          const char *insert_ptr, size_t insert_len) {
+  TimuiBorlandTextEdit edit = {start, end, {insert_ptr, insert_len}, 0};
+  return timui_borland_text_apply(buffer, base_revision, &edit, 1u);
+}
+#endif
 #endif

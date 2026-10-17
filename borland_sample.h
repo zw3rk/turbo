@@ -1617,11 +1617,14 @@ static void sample_syntax_(SampleApp *app,
         timui_borland_text_snapshot(app->files[i].text, &snap) !=
             TIMUI_BORLAND_OK)
       continue;
-    if (sample_has_suffix_(path, ".hs") || sample_has_suffix_(path, ".lhs"))
+    if (app->turbo)
+      r = sample_language_c11_.tokenize(&app->context, &snap, &app->scratch,
+                                        &spans[i], &counts[i]);
+    else if (sample_has_suffix_(path, ".hs") ||
+             sample_has_suffix_(path, ".lhs"))
       r = timui_borland_syntax_haskell(&app->context, &snap, &app->scratch,
                                        &spans[i], &counts[i]);
-    else if (app->turbo || sample_has_suffix_(path, ".c") ||
-             sample_has_suffix_(path, ".h"))
+    else if (sample_has_suffix_(path, ".c") || sample_has_suffix_(path, ".h"))
       r = timui_borland_syntax_c(&app->context, &snap, &app->scratch, &spans[i],
                                  &counts[i]);
     if (r != TIMUI_BORLAND_OK) {
@@ -2075,7 +2078,7 @@ static void sample_complete_handle_(SampleApp *app, TimuiFrame *frame) {
                     TIMUI_BORLAND_OK &&
                 app->complete_word_start <= view->state.cursor &&
                 view->state.cursor <= snap.length &&
-                turbo_c_text_replace_span(
+                borland_sample_text_replace_span(
                     file->text, snap.revision, app->complete_word_start,
                     view->state.cursor, chosen, clen) == TIMUI_BORLAND_OK &&
                 timui_borland_text_snapshot(file->text, &after) ==
@@ -2305,107 +2308,64 @@ static void sample_wait_(SampleApp *app) {
     else if (deadline - now < (uint64_t)milliseconds)
       milliseconds = (int)(deadline - now);
   }
-  if (app->job.state != TURBO_C_JOB_IDLE) {
-    deadline = turbo_c_job_deadline(&app->job);
-    if (deadline <= now)
-      milliseconds = 0;
-    else if (deadline - now < (uint64_t)milliseconds)
-      milliseconds = (int)(deadline - now);
-    if (app->job.pipe_fd >= 0)
-      fds[count++] = (struct pollfd){app->job.pipe_fd, POLLIN, 0};
-  }
-  if (app->ed_job.state != TURBO_C_JOB_IDLE) {
-    deadline = turbo_c_job_deadline(&app->ed_job);
-    if (deadline <= now)
-      milliseconds = 0;
-    else if (deadline - now < (uint64_t)milliseconds)
-      milliseconds = (int)(deadline - now);
-    if (app->ed_job.pipe_fd >= 0)
-      fds[count++] = (struct pollfd){app->ed_job.pipe_fd, POLLIN, 0};
-  }
-  if (app->lsp_job.state != TURBO_C_JOB_IDLE) {
-    deadline = turbo_c_job_deadline(&app->lsp_job);
-    if (deadline <= now)
-      milliseconds = 0;
-    else if (deadline - now < (uint64_t)milliseconds)
-      milliseconds = (int)(deadline - now);
-    if (app->lsp_job.pipe_fd >= 0)
-      fds[count++] = (struct pollfd){app->lsp_job.pipe_fd, POLLIN, 0};
-  }
-  if (app->dbg_job.state != TURBO_C_JOB_IDLE) {
-    deadline = turbo_c_job_deadline(&app->dbg_job);
-    if (deadline <= now)
-      milliseconds = 0;
-    else if (deadline - now < (uint64_t)milliseconds)
-      milliseconds = (int)(deadline - now);
-    if (app->dbg_job.pipe_fd >= 0)
-      fds[count++] = (struct pollfd){app->dbg_job.pipe_fd, POLLIN, 0};
+  {
+    TurboCJob *const jobs[4] = {&app->job, &app->ed_job, &app->lsp_job,
+                                &app->dbg_job};
+    size_t j;
+    for (j = 0; j < 4u; ++j) {
+      if (jobs[j]->state != TURBO_C_JOB_IDLE) {
+        deadline = turbo_c_job_deadline(jobs[j]);
+        if (deadline <= now)
+          milliseconds = 0;
+        else if (deadline - now < (uint64_t)milliseconds)
+          milliseconds = (int)(deadline - now);
+        if (jobs[j]->pipe_fd >= 0)
+          fds[count++] = (struct pollfd){jobs[j]->pipe_fd, POLLIN, 0};
+      }
+    }
   }
   fds[count++] = (struct pollfd){
       app->input_pipe[0] >= 0 ? app->input_pipe[0] : STDIN_FILENO, POLLIN, 0};
   (void)poll(fds, (nfds_t)count, milliseconds);
 }
 static void sample_cleanup_(SampleApp *app) {
-  size_t i;
+  static const char *const cancel_msgs[4] = {
+      "Cancelling compiler; waiting for process-group reap",
+      "Cancelling Ed; waiting for process-group reap",
+      "Cancelling LSP; waiting for process-group reap",
+      "Cancelling debugger; waiting for process-group reap"};
+  TurboCJob *const jobs[4] = {&app->job, &app->ed_job, &app->lsp_job,
+                              &app->dbg_job};
+  size_t i, j;
   uint64_t stopping = timui_now_ms();
   bool warned = false;
   /* Kernel-stalled children can outlive a deadline. Keep the PID/owner and
    * future polling ticks until release succeeds; never abandon a live group. */
-  if (app->job.state != TURBO_C_JOB_IDLE) {
-    (void)turbo_c_job_cancel(&app->job, timui_now_ms());
-    sample_message_(app, "Cancelling compiler; waiting for process-group reap",
-                    false);
-    while (app->job.state != TURBO_C_JOB_IDLE) {
-      (void)sample_job_poll_(app);
-      if (app->job.state != TURBO_C_JOB_IDLE) {
-        struct pollfd fd = {app->job.pipe_fd, POLLIN, 0};
-        if (!warned && timui_now_ms() - stopping >= 3000 && app->ui) {
-          TimuiFrame *frame = NULL;
-          warned = true;
-          sample_message_(
-              app, "Shutdown blocked: compiler not yet reapable after SIGKILL",
-              false);
-          (void)timui_output_progress(app->ui, timui_now_ms(), NULL);
-          if (timui_begin_nonblocking_result(app->ui, &frame) == TIMUI_OK &&
-              frame) {
-            (void)sample_paint_(app, frame, timui_root(frame));
-            (void)timui_end_result(frame);
+  for (j = 0; j < 4u; ++j) {
+    if (jobs[j]->state != TURBO_C_JOB_IDLE) {
+      (void)turbo_c_job_cancel(jobs[j], timui_now_ms());
+      sample_message_(app, cancel_msgs[j], false);
+      while (jobs[j]->state != TURBO_C_JOB_IDLE) {
+        (void)sample_job_poll_(app);
+        if (jobs[j]->state != TURBO_C_JOB_IDLE) {
+          struct pollfd fd = {jobs[j]->pipe_fd, POLLIN, 0};
+          if (!warned && timui_now_ms() - stopping >= 3000 && app->ui) {
+            TimuiFrame *frame = NULL;
+            warned = true;
+            sample_message_(
+                app,
+                "Shutdown blocked: compiler not yet reapable after SIGKILL",
+                false);
             (void)timui_output_progress(app->ui, timui_now_ms(), NULL);
+            if (timui_begin_nonblocking_result(app->ui, &frame) == TIMUI_OK &&
+                frame) {
+              (void)sample_paint_(app, frame, timui_root(frame));
+              (void)timui_end_result(frame);
+              (void)timui_output_progress(app->ui, timui_now_ms(), NULL);
+            }
           }
+          (void)poll(&fd, 1, 16);
         }
-        (void)poll(&fd, 1, 16);
-      }
-    }
-  }
-  if (app->ed_job.state != TURBO_C_JOB_IDLE) {
-    (void)turbo_c_job_cancel(&app->ed_job, timui_now_ms());
-    sample_message_(app, "Cancelling Ed; waiting for process-group reap",
-                    false);
-    while (app->ed_job.state != TURBO_C_JOB_IDLE) {
-      (void)sample_job_poll_(app);
-      if (app->ed_job.state != TURBO_C_JOB_IDLE) {
-        struct pollfd fd = {app->ed_job.pipe_fd, POLLIN, 0};
-        (void)poll(&fd, 1, 16);
-      }
-    }
-  }
-  if (app->lsp_job.state != TURBO_C_JOB_IDLE) {
-    (void)turbo_c_job_cancel(&app->lsp_job, timui_now_ms());
-    while (app->lsp_job.state != TURBO_C_JOB_IDLE) {
-      (void)sample_job_poll_(app);
-      if (app->lsp_job.state != TURBO_C_JOB_IDLE) {
-        struct pollfd fd = {app->lsp_job.pipe_fd, POLLIN, 0};
-        (void)poll(&fd, 1, 16);
-      }
-    }
-  }
-  if (app->dbg_job.state != TURBO_C_JOB_IDLE) {
-    (void)turbo_c_job_cancel(&app->dbg_job, timui_now_ms());
-    while (app->dbg_job.state != TURBO_C_JOB_IDLE) {
-      (void)sample_job_poll_(app);
-      if (app->dbg_job.state != TURBO_C_JOB_IDLE) {
-        struct pollfd fd = {app->dbg_job.pipe_fd, POLLIN, 0};
-        (void)poll(&fd, 1, 16);
       }
     }
   }

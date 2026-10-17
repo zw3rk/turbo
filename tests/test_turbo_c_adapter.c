@@ -327,11 +327,71 @@ static int files_(void) {
   }
   return 0;
 }
+static int aux_spawners_(void) {
+  TurboCJob job = TURBO_C_JOB_INIT;
+  TurboCJobOptions options = {2000, 25, TURBO_C_OUTPUT_BYTES};
+  CHECK(unsetenv("OPENCODE_CONFIG_CONTENT") == 0);
+  CHECK(unsetenv("XDG_DATA_HOME") == 0);
+  CHECK(unsetenv("XDG_CONFIG_HOME") == 0);
+  CHECK(unsetenv("TIMUI_ED_BIN") == 0);
+  /* 1. Ed spawner: exact argv, IDLE/overflow enforcement, no parent setenv */
+  CHECK(turbo_c_ed_job_start(&job, self, "model;$(touch marker)",
+                             "prompt;$(touch marker)", options,
+                             UINT64_MAX - options.timeout_ms) ==
+        TURBO_C_INVALID_ARGUMENT);
+  CHECK(turbo_c_ed_job_start(&job, self, "model;$(touch marker)",
+                             "prompt;$(touch marker)", options,
+                             clock_()) == TURBO_C_OK);
+  CHECK(getenv("OPENCODE_CONFIG_CONTENT") == NULL);
+  CHECK(getenv("XDG_DATA_HOME") == NULL);
+  CHECK(getenv("XDG_CONFIG_HOME") == NULL);
+  CHECK(turbo_c_ed_job_start(&job, self, "m", "p", options, clock_()) ==
+        TURBO_C_BUSY);
+  CHECK(wait_(&job) == 0 && job.outcome == TURBO_C_JOB_EXITED &&
+        job.exit_code == 0);
+  CHECK(strstr(job.output, "ARG:run\n") &&
+        strstr(job.output, "ARG:model;$(touch marker)\n") &&
+        strstr(job.output, "ARG:prompt;$(touch marker)\n"));
+  /* DONE state must still reject re-spawn until explicit release */
+  CHECK(turbo_c_ed_job_start(&job, self, "m", "p", options, clock_()) ==
+        TURBO_C_BUSY);
+  CHECK(turbo_c_job_release(&job) == TURBO_C_OK);
+  /* 2. HTTP spawner: cli:<bin> routing and IDLE/argument validation */
+  {
+    char cli_ep[4096];
+    int n = snprintf(cli_ep, sizeof cli_ep, "cli:%s", self);
+    CHECK(n > 0 && (size_t)n < sizeof cli_ep);
+    CHECK(turbo_c_ed_http_start(&job, "openai", cli_ep, "gpt-test",
+                                "OPENAI_API_KEY", "", options,
+                                clock_()) == TURBO_C_INVALID_ARGUMENT);
+    CHECK(turbo_c_ed_http_start(&job, "openai", cli_ep, "gpt-test",
+                                "OPENAI_API_KEY", "hello world", options,
+                                clock_()) == TURBO_C_OK);
+    CHECK(wait_(&job) == 0 && job.exit_code == 0);
+    CHECK(strstr(job.output, "ARG:gpt-test\n") &&
+          strstr(job.output, "ARG:hello world\n"));
+    CHECK(turbo_c_job_release(&job) == TURBO_C_OK);
+  }
+  /* 3. Debugger spawner: validates $CC via turbo_c_command_parse */
+  CHECK(setenv("CC", "cc; touch marker", 1) == 0);
+  CHECK(turbo_c_debug_step_start(&job, "source.c", 10, 1, 1, options,
+                                 clock_()) == TURBO_C_INVALID_ARGUMENT);
+  CHECK(job.state == TURBO_C_JOB_IDLE);
+  CHECK(unsetenv("CC") == 0);
+  /* 4. LSP spawner: validates arguments and overflow bounds */
+  CHECK(turbo_c_lsp_query_start(&job, "", "source.c", 0, 0, options,
+                                clock_()) == TURBO_C_INVALID_ARGUMENT);
+  CHECK(turbo_c_lsp_query_start(&job, "hover", "source.c", 0, 0, options,
+                                UINT64_MAX - options.timeout_ms) ==
+        TURBO_C_INVALID_ARGUMENT);
+  return 0;
+}
 int main(int argc, char **argv) {
-  if (argc > 1 && !strcmp(argv[1], "--fake"))
+  if (argc > 1 && (!strcmp(argv[1], "--fake") || !strcmp(argv[1], "run")))
     return fake_(argc, argv);
   self = argv[0];
-  CHECK(parser_() == 0 && processes_() == 0 && files_() == 0);
+  CHECK(parser_() == 0 && processes_() == 0 && files_() == 0 &&
+        aux_spawners_() == 0);
   puts("turbo compiler/file adapter: argv/process/output/save PASS");
   return 0;
 }

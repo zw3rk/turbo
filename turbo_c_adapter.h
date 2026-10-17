@@ -214,6 +214,105 @@ static inline int turbo_c_pipe_fd_(int *fd, int nonblocking) {
   }
   return 0;
 }
+/* Shared nonblocking process-group spawner. Enforces IDLE ownership and full
+ * deadline + kill_grace overflow bounds across all adapter entry points. */
+static inline TurboCResult turbo_c_spawn_argv_(TurboCJob *job,
+                                               char *const argv[],
+                                               TurboCJobOptions options,
+                                               uint64_t now_ms) {
+  TurboCJob value = TURBO_C_JOB_INIT;
+  int fds[2] = {-1, -1}, error = 0, actions_ready = 0, attr_ready = 0;
+  posix_spawn_file_actions_t actions;
+  posix_spawnattr_t attr;
+  sigset_t empty, defaults;
+  extern char **environ;
+  if (!job || !argv || !argv[0] || !argv[0][0] || !options.timeout_ms ||
+      !options.kill_grace_ms || !options.output_limit ||
+      options.output_limit > TURBO_C_OUTPUT_BYTES ||
+      now_ms > UINT64_MAX - options.timeout_ms ||
+      now_ms + options.timeout_ms > UINT64_MAX - options.kill_grace_ms)
+    return TURBO_C_INVALID_ARGUMENT;
+  if (job->state != TURBO_C_JOB_IDLE)
+    return TURBO_C_BUSY;
+  value.options = options;
+  value.deadline_ms = now_ms + options.timeout_ms;
+  value.last_now_ms = now_ms;
+  if (pipe(fds) < 0 || turbo_c_pipe_fd_(&fds[0], 1) < 0 ||
+      turbo_c_pipe_fd_(&fds[1], 0) < 0) {
+    error = errno;
+    goto failed;
+  }
+  error = posix_spawn_file_actions_init(&actions);
+  if (error)
+    goto failed;
+  actions_ready = 1;
+  error = posix_spawnattr_init(&attr);
+  if (error)
+    goto failed;
+  attr_ready = 1;
+  if (sigemptyset(&empty) || sigemptyset(&defaults) ||
+      sigaddset(&defaults, SIGTERM) || sigaddset(&defaults, SIGINT) ||
+      sigaddset(&defaults, SIGPIPE)) {
+    error = errno;
+    goto failed;
+  }
+  error = posix_spawnattr_setpgroup(&attr, 0);
+  if (error)
+    goto failed;
+  error = posix_spawnattr_setsigmask(&attr, &empty);
+  if (error)
+    goto failed;
+  error = posix_spawnattr_setsigdefault(&attr, &defaults);
+  if (error)
+    goto failed;
+  error = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP |
+                                              POSIX_SPAWN_SETSIGMASK |
+                                              POSIX_SPAWN_SETSIGDEF);
+  if (error)
+    goto failed;
+  error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null",
+                                           O_RDONLY, 0);
+  if (error)
+    goto failed;
+  error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
+  if (error)
+    goto failed;
+  error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO);
+  if (error)
+    goto failed;
+  error = posix_spawn_file_actions_addclose(&actions, fds[0]);
+  if (error)
+    goto failed;
+  error = posix_spawn_file_actions_addclose(&actions, fds[1]);
+  if (error)
+    goto failed;
+  error = posix_spawnp(&value.pid, argv[0], &actions, &attr, argv, environ);
+  if (error)
+    goto failed;
+  (void)posix_spawn_file_actions_destroy(&actions);
+  (void)posix_spawnattr_destroy(&attr);
+  (void)close(fds[1]);
+  value.pipe_fd = fds[0];
+  value.state = TURBO_C_JOB_RUNNING;
+  *job = value;
+  return TURBO_C_OK;
+failed:
+  if (actions_ready)
+    (void)posix_spawn_file_actions_destroy(&actions);
+  if (attr_ready)
+    (void)posix_spawnattr_destroy(&attr);
+  if (fds[0] >= 0)
+    (void)close(fds[0]);
+  if (fds[1] >= 0)
+    (void)close(fds[1]);
+  value.error_number = error;
+  value.pid = 0;
+  value.state = TURBO_C_JOB_DONE;
+  value.outcome = TURBO_C_JOB_IO_FAILED;
+  *job = value;
+  return TURBO_C_SPAWN_FAILED;
+}
+
 /* Returns immediately after spawn; stdout/stderr share one captured stream.
  * No borrowed argument or filename is retained after this call. */
 static inline TurboCResult
@@ -221,17 +320,11 @@ turbo_c_job_start(TurboCJob *job, const char *cc, const char *flags,
                   const char *source, const char *output,
                   TurboCJobOptions options, uint64_t now_ms) {
   TurboCCommand command;
-  TurboCJob value = TURBO_C_JOB_INIT;
   TurboCResult r;
   char *argv[TURBO_C_ARGC_MAX + 4u];
   char source_operand[TURBO_C_PATH_BYTES + 3u];
   char output_operand[TURBO_C_PATH_BYTES + 3u];
-  int fds[2] = {-1, -1}, error = 0, actions_ready = 0, attr_ready = 0;
-  posix_spawn_file_actions_t actions;
-  posix_spawnattr_t attr;
-  sigset_t empty, defaults;
   size_t i;
-  extern char **environ;
   if (!job || !turbo_c_path_valid_(source) || !turbo_c_path_valid_(output) ||
       !options.timeout_ms || !options.kill_grace_ms || !options.output_limit ||
       options.output_limit > TURBO_C_OUTPUT_BYTES ||
@@ -249,144 +342,53 @@ turbo_c_job_start(TurboCJob *job, const char *cc, const char *flags,
   argv[i++] = (char *)"-o";
   argv[i++] = (char *)turbo_c_path_operand_(output, output_operand);
   argv[i] = NULL;
-  value.options = options;
-  value.deadline_ms = now_ms + options.timeout_ms;
-  value.last_now_ms = now_ms;
-  if (pipe(fds) < 0 || turbo_c_pipe_fd_(&fds[0], 1) < 0 ||
-      turbo_c_pipe_fd_(&fds[1], 0) < 0) {
-    error = errno;
-    goto failed;
-  }
-  error = posix_spawn_file_actions_init(&actions);
-  if (error)
-    goto failed;
-  actions_ready = 1;
-  error = posix_spawnattr_init(&attr);
-  if (error)
-    goto failed;
-  attr_ready = 1;
-  if (sigemptyset(&empty) || sigemptyset(&defaults) ||
-      sigaddset(&defaults, SIGTERM) || sigaddset(&defaults, SIGINT) ||
-      sigaddset(&defaults, SIGPIPE)) {
-    error = errno;
-    goto failed;
-  }
-  error = posix_spawnattr_setpgroup(&attr, 0);
-  if (error)
-    goto failed;
-  error = posix_spawnattr_setsigmask(&attr, &empty);
-  if (error)
-    goto failed;
-  error = posix_spawnattr_setsigdefault(&attr, &defaults);
-  if (error)
-    goto failed;
-  error = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP |
-                                              POSIX_SPAWN_SETSIGMASK |
-                                              POSIX_SPAWN_SETSIGDEF);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null",
-                                           O_RDONLY, 0);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_addclose(&actions, fds[0]);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_addclose(&actions, fds[1]);
-  if (error)
-    goto failed;
-  error = posix_spawnp(&value.pid, argv[0], &actions, &attr, argv, environ);
-  if (error)
-    goto failed;
-  (void)posix_spawn_file_actions_destroy(&actions);
-  (void)posix_spawnattr_destroy(&attr);
-  (void)close(fds[1]);
-  value.pipe_fd = fds[0];
-  value.state = TURBO_C_JOB_RUNNING;
-  *job = value;
-  return TURBO_C_OK;
-failed:
-  if (actions_ready)
-    (void)posix_spawn_file_actions_destroy(&actions);
-  if (attr_ready)
-    (void)posix_spawnattr_destroy(&attr);
-  if (fds[0] >= 0)
-    (void)close(fds[0]);
-  if (fds[1] >= 0)
-    (void)close(fds[1]);
-  value.error_number = error;
-  value.pid = 0;
-  value.state = TURBO_C_JOB_DONE;
-  value.outcome = TURBO_C_JOB_IO_FAILED;
-  *job = value;
-  return TURBO_C_SPAWN_FAILED;
+  return turbo_c_spawn_argv_(job, argv, options, now_ms);
 }
+
+/* Spawns OpenCode CLI without mutating the parent IDE environment or creating
+ * predictable /tmp paths. When using default opencode, a child-scoped Python
+ * wrapper creates an isolated TemporaryDirectory and child environment. */
 static inline TurboCResult turbo_c_ed_job_start(TurboCJob *job, const char *bin,
                                                 const char *model,
                                                 const char *prompt,
                                                 TurboCJobOptions options,
                                                 uint64_t now_ms) {
-  char *argv[12];
-  int fds[2] = {-1, -1}, error = 0, actions_ready = 0, attr_ready = 0;
-  posix_spawn_file_actions_t actions;
-  posix_spawnattr_t attr;
-  sigset_t empty, defaults;
-  TurboCJob value = TURBO_C_JOB_INIT;
-  extern char **environ;
-  int custom_bin = bin && bin[0] != '\0';
-  const char *resolved_bin = custom_bin ? bin : "opencode";
-  const char *resolved_model =
-      model && model[0] ? model : "opencode/deepseek-v4.1-flash-free";
-  if (!job || !prompt || !prompt[0] || !options.timeout_ms ||
-      !options.kill_grace_ms || !options.output_limit ||
-      options.output_limit > TURBO_C_OUTPUT_BYTES ||
-      now_ms > UINT64_MAX - options.timeout_ms)
-    return TURBO_C_INVALID_ARGUMENT;
-  if (job->state != TURBO_C_JOB_IDLE && job->state != TURBO_C_JOB_DONE)
-    return TURBO_C_BUSY;
-  (void)setenv(
-      "OPENCODE_CONFIG_CONTENT",
-      "{\"snapshot\":false,\"lsp\":false,\"small_model\":\"opencode/"
+  static const char py_ed_cli[] =
+      "import os, sys, tempfile, subprocess\n"
+      "bin_path, model, prompt = sys.argv[1], sys.argv[2], sys.argv[3]\n"
+      "env = os.environ.copy()\n"
+      "env['OPENCODE_CONFIG_CONTENT'] = "
+      "'{\"snapshot\":false,\"lsp\":false,\"small_model\":\"opencode/"
       "deepseek-v4.1-flash-free\",\"agent\":{\"build\":{\"tools\":{\"bash\":"
       "false,\"edit\":false,\"write\":false,\"patch\":false,\"Read\":false,"
       "\"read\":false,\"glob\":false,\"grep\":false,\"list\":false,\"task\":"
       "false,\"todowrite\":false,\"webfetch\":false,\"websearch\":false,"
-      "\"codesearch\":false,\"skill\":false}}}}",
-      1);
-  if (!custom_bin) {
-    const char *home = getenv("HOME");
-    (void)mkdir("/tmp/timui-ed-empty", 0700);
-    (void)mkdir("/tmp/timui-ed-data", 0700);
-    (void)mkdir("/tmp/timui-ed-data/opencode", 0700);
-    if (home && home[0]) {
-      char src[512];
-      (void)snprintf(src, sizeof src, "%s/.local/share/opencode/auth.json",
-                     home);
-      (void)symlink(src, "/tmp/timui-ed-data/opencode/auth.json");
-      (void)snprintf(src, sizeof src, "%s/.local/share/opencode/account.json",
-                     home);
-      (void)symlink(src, "/tmp/timui-ed-data/opencode/account.json");
-    }
-    (void)setenv("XDG_DATA_HOME", "/tmp/timui-ed-data", 1);
-    (void)setenv("XDG_CONFIG_HOME", "/tmp/timui-ed-empty", 1);
-    argv[0] = (char *)resolved_bin;
-    argv[1] = (char *)"run";
-    argv[2] = (char *)"--pure";
-    argv[3] = (char *)"--dir";
-    argv[4] = (char *)"/tmp/timui-ed-empty";
-    argv[5] = (char *)"--title";
-    argv[6] = (char *)"Ed";
-    argv[7] = (char *)"-m";
-    argv[8] = (char *)resolved_model;
-    argv[9] = (char *)prompt;
-    argv[10] = NULL;
-  } else {
+      "\"codesearch\":false,\"skill\":false}}}}'\n"
+      "with tempfile.TemporaryDirectory(prefix='timui-ed-') as tmp:\n"
+      "  empty_dir = os.path.join(tmp, 'empty')\n"
+      "  data_dir = os.path.join(tmp, 'data')\n"
+      "  oc_dir = os.path.join(data_dir, 'opencode')\n"
+      "  os.makedirs(empty_dir, mode=0o700, exist_ok=True)\n"
+      "  os.makedirs(oc_dir, mode=0o700, exist_ok=True)\n"
+      "  home = env.get('HOME', '')\n"
+      "  if home:\n"
+      "    for name in ('auth.json', 'account.json'):\n"
+      "      src = os.path.join(home, '.local', 'share', 'opencode', name)\n"
+      "      if os.path.isfile(src):\n"
+      "        os.symlink(src, os.path.join(oc_dir, name))\n"
+      "  env['XDG_DATA_HOME'] = data_dir\n"
+      "  env['XDG_CONFIG_HOME'] = empty_dir\n"
+      "  r = subprocess.run([bin_path, 'run', '--pure', '--dir', empty_dir, "
+      "'--title', 'Ed', '-m', model, prompt], env=env)\n"
+      "  sys.exit(r.returncode)\n";
+  char *argv[9];
+  int custom_bin = bin && bin[0] != '\0';
+  const char *resolved_bin = custom_bin ? bin : "opencode";
+  const char *resolved_model =
+      model && model[0] ? model : "opencode/deepseek-v4.1-flash-free";
+  if (!prompt || !prompt[0])
+    return TURBO_C_INVALID_ARGUMENT;
+  if (custom_bin) {
     argv[0] = (char *)resolved_bin;
     argv[1] = (char *)"run";
     argv[2] = (char *)"--title";
@@ -395,95 +397,86 @@ static inline TurboCResult turbo_c_ed_job_start(TurboCJob *job, const char *bin,
     argv[5] = (char *)resolved_model;
     argv[6] = (char *)prompt;
     argv[7] = NULL;
+  } else {
+    argv[0] = (char *)"python3";
+    argv[1] = (char *)"-c";
+    argv[2] = (char *)py_ed_cli;
+    argv[3] = (char *)resolved_bin;
+    argv[4] = (char *)resolved_model;
+    argv[5] = (char *)prompt;
+    argv[6] = NULL;
   }
-  value.options = options;
-  value.deadline_ms = now_ms + options.timeout_ms;
-  value.last_now_ms = now_ms;
-  if (pipe(fds) < 0 || turbo_c_pipe_fd_(&fds[0], 1) < 0 ||
-      turbo_c_pipe_fd_(&fds[1], 0) < 0) {
-    error = errno;
-    goto failed;
-  }
-  error = posix_spawn_file_actions_init(&actions);
-  if (error)
-    goto failed;
-  actions_ready = 1;
-  error = posix_spawnattr_init(&attr);
-  if (error)
-    goto failed;
-  attr_ready = 1;
-  if (sigemptyset(&empty) || sigemptyset(&defaults) ||
-      sigaddset(&defaults, SIGTERM) || sigaddset(&defaults, SIGINT) ||
-      sigaddset(&defaults, SIGPIPE)) {
-    error = errno;
-    goto failed;
-  }
-  error = posix_spawnattr_setpgroup(&attr, 0);
-  if (error)
-    goto failed;
-  error = posix_spawnattr_setsigmask(&attr, &empty);
-  if (error)
-    goto failed;
-  error = posix_spawnattr_setsigdefault(&attr, &defaults);
-  if (error)
-    goto failed;
-  error = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP |
-                                              POSIX_SPAWN_SETSIGMASK |
-                                              POSIX_SPAWN_SETSIGDEF);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null",
-                                           O_RDONLY, 0);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_addclose(&actions, fds[0]);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_addclose(&actions, fds[1]);
-  if (error)
-    goto failed;
-  error = posix_spawnp(&value.pid, argv[0], &actions, &attr, argv, environ);
-  if (error)
-    goto failed;
-  (void)posix_spawn_file_actions_destroy(&actions);
-  (void)posix_spawnattr_destroy(&attr);
-  (void)close(fds[1]);
-  value.pipe_fd = fds[0];
-  value.state = TURBO_C_JOB_RUNNING;
-  *job = value;
-  return TURBO_C_OK;
-failed:
-  if (actions_ready)
-    (void)posix_spawn_file_actions_destroy(&actions);
-  if (attr_ready)
-    (void)posix_spawnattr_destroy(&attr);
-  if (fds[0] >= 0)
-    (void)close(fds[0]);
-  if (fds[1] >= 0)
-    (void)close(fds[1]);
-  value.error_number = error;
-  value.pid = 0;
-  value.state = TURBO_C_JOB_DONE;
-  value.outcome = TURBO_C_JOB_IO_FAILED;
-  *job = value;
-  return TURBO_C_SPAWN_FAILED;
+  return turbo_c_spawn_argv_(job, argv, options, now_ms);
 }
+
+/* Performs HTTP LLM queries via Python's stdlib urllib.request with strictly
+ * positional sys.argv arguments. No sh -c, no eval, and no API keys exposed in
+ * process argv listings. */
 static inline TurboCResult
 turbo_c_ed_http_start(TurboCJob *job, const char *provider,
                       const char *endpoint, const char *model,
                       const char *api_key_env, const char *prompt,
                       TurboCJobOptions options, uint64_t now_ms) {
+  static const char py_ed_http[] =
+      "import os, sys, json, urllib.request, urllib.error\n"
+      "mode, ep, mod, key_spec, prompt = sys.argv[1:6]\n"
+      "k = os.environ.get(key_spec, '') if key_spec else ''\n"
+      "if not k and key_spec not in ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY', "
+      "'OPENCODE_API_KEY'):\n"
+      "  k = key_spec\n"
+      "if mode == 'opencode-go' and (not k or k in ('OPENCODE_API_KEY', "
+      "'OPENAI_API_KEY')):\n"
+      "  auth_p = os.path.expanduser('~/.local/share/opencode/auth.json')\n"
+      "  if os.path.isfile(auth_p):\n"
+      "    try:\n"
+      "      k = json.load(open(auth_p)).get('opencode', {}).get('key', '')\n"
+      "    except Exception:\n"
+      "      pass\n"
+      "headers = {'Content-Type': 'application/json'}\n"
+      "if mode == 'anthropic':\n"
+      "  headers['x-api-key'] = k\n"
+      "  headers['anthropic-version'] = '2023-06-01'\n"
+      "  body = {'model': mod, 'max_tokens': 4096, 'messages': [{'role': "
+      "'user', 'content': prompt}]}\n"
+      "else:\n"
+      "  headers['Authorization'] = 'Bearer ' + k\n"
+      "  if mode == 'opencode-go':\n"
+      "    headers['x-opencode-session'] = 'ses_timui_ed'\n"
+      "  body = {'model': mod, 'messages': [{'role': 'user', 'content': "
+      "prompt}]}\n"
+      "req = urllib.request.Request(ep, data=json.dumps(body).encode('utf-8'), "
+      "headers=headers, method='POST')\n"
+      "try:\n"
+      "  with urllib.request.urlopen(req, timeout=45) as resp:\n"
+      "    raw = resp.read().decode('utf-8', errors='replace')\n"
+      "except urllib.error.HTTPError as e:\n"
+      "  raw = e.read().decode('utf-8', errors='replace')\n"
+      "except Exception as e:\n"
+      "  print(str(e))\n"
+      "  sys.exit(1)\n"
+      "try:\n"
+      "  d = json.loads(raw)\n"
+      "  if mode == 'anthropic' and isinstance(d.get('content'), list) and "
+      "d['content']:\n"
+      "    print(d['content'][0].get('text', ''))\n"
+      "  elif 'choices' in d and d['choices']:\n"
+      "    print(d['choices'][0].get('message', {}).get('content', ''))\n"
+      "  else:\n"
+      "    err = d.get('error', {})\n"
+      "    print(err.get('message', str(d)) if isinstance(err, dict) else "
+      "str(err))\n"
+      "except Exception:\n"
+      "  print(raw)\n";
   const char *bin = getenv("TIMUI_ED_BIN");
+  const char *ep_in = endpoint && endpoint[0] ? endpoint : "";
+  const char *resolved_prov = provider && provider[0] ? provider : "opencode";
+  int is_http_ep, is_opencode_go, is_anthropic;
+
+  if (!prompt || !prompt[0])
+    return TURBO_C_INVALID_ARGUMENT;
   if (bin && bin[0])
     return turbo_c_ed_job_start(job, bin, model, prompt, options, now_ms);
 
-  const char *ep_in = endpoint && endpoint[0] ? endpoint : "";
   if (!strncmp(ep_in, "cli:", 4) || !strcmp(ep_in, "cli") ||
       !strcmp(ep_in, "opencode")) {
     const char *cli_bin = !strncmp(ep_in, "cli:", 4) ? ep_in + 4 : NULL;
@@ -493,19 +486,20 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
                                 model, prompt, options, now_ms);
   }
 
-  const char *resolved_prov = provider && provider[0] ? provider : "opencode";
-  int is_http_ep =
-      !strncmp(ep_in, "http://", 7) || !strncmp(ep_in, "https://", 8);
-  int is_opencode_go = !strcmp(resolved_prov, "opencode-go") ||
-                       (model && !strncmp(model, "opencode-go/", 12)) ||
-                       (is_http_ep && strstr(ep_in, "opencode.ai") != NULL);
-  int is_anthropic = !strcmp(resolved_prov, "anthropic") ||
-                     (is_http_ep && strstr(ep_in, "/v1/messages") != NULL &&
-                      strstr(ep_in, "/chat/completions") == NULL);
+  is_http_ep = !strncmp(ep_in, "http://", 7) || !strncmp(ep_in, "https://", 8);
+  is_opencode_go = !strcmp(resolved_prov, "opencode-go") ||
+                   (model && !strncmp(model, "opencode-go/", 12)) ||
+                   (is_http_ep && strstr(ep_in, "opencode.ai") != NULL);
+  is_anthropic = !strcmp(resolved_prov, "anthropic") ||
+                 (is_http_ep && strstr(ep_in, "/v1/messages") != NULL &&
+                  strstr(ep_in, "/chat/completions") == NULL);
 
   if (is_opencode_go || is_anthropic || is_http_ep ||
       !strcmp(resolved_prov, "openai")) {
-    char script[2048];
+    char *argv[9];
+    const char *mode_str = is_opencode_go ? "opencode-go"
+                           : is_anthropic ? "anthropic"
+                                          : "openai";
     const char *resolved_ep =
         is_http_ep       ? ep_in
         : is_opencode_go ? "https://opencode.ai/zen/go/v1/chat/completions"
@@ -524,316 +518,94 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
                                : is_opencode_go ? "OPENCODE_API_KEY"
                                : is_anthropic   ? "ANTHROPIC_API_KEY"
                                                 : "OPENAI_API_KEY";
-
-    if (is_opencode_go) {
-      (void)snprintf(
-          script, sizeof script,
-          "K=\"$(eval \"echo \\${%s:-}\")\"\n"
-          "if [ -z \"$K\" ]; then K=\"%s\"; fi\n"
-          "if [ \"$K\" = \"OPENCODE_API_KEY\" ] || [ \"$K\" = "
-          "\"OPENAI_API_KEY\" ] || [ -z \"$K\" ]; then\n"
-          "  if [ -f \"$HOME/.local/share/opencode/auth.json\" ]; then\n"
-          "    K=$(python3 -c 'import json,os; "
-          "d=json.load(open(os.path.expanduser(\"~/.local/share/opencode/"
-          "auth.json\"))); print(d.get(\"opencode\",{}).get(\"key\",\"\"))' "
-          "2>/dev/null)\n"
-          "  fi\n"
-          "fi\n"
-          "B=$(python3 -c 'import sys, json; print(json.dumps({\"model\": "
-          "sys.argv[1], \"messages\": [{\"role\": \"user\", \"content\": "
-          "sys.argv[2]}]}))' \"%s\" \"$1\" 2>/dev/null)\n"
-          "curl -sS --max-time 45 -H \"Content-Type: application/json\" -H "
-          "\"Authorization: Bearer $K\" -H \"x-opencode-session: "
-          "ses_timui_ed\" \"%s\" -d \"$B\" | "
-          "python3 -c 'import sys, json; d=json.load(sys.stdin); "
-          "print(d[\"choices\"][0][\"message\"][\"content\"]) if \"choices\" "
-          "in d else print(d.get(\"error\", {}).get(\"message\", str(d)))' "
-          "2>/dev/null",
-          resolved_key, resolved_key, resolved_mod, resolved_ep);
-    } else if (is_anthropic) {
-      (void)snprintf(
-          script, sizeof script,
-          "K=\"$(eval \"echo \\${%s:-}\")\"\n"
-          "if [ -z \"$K\" ] && [ \"%s\" != \"ANTHROPIC_API_KEY\" ]; then "
-          "K=\"%s\"; fi\n"
-          "B=$(python3 -c 'import sys, json; print(json.dumps({\"model\": "
-          "sys.argv[1], \"max_tokens\": 4096, \"messages\": [{\"role\": "
-          "\"user\", \"content\": sys.argv[2]}]}))' \"%s\" \"$1\" "
-          "2>/dev/null)\n"
-          "curl -sS --max-time 45 -H \"Content-Type: application/json\" -H "
-          "\"x-api-key: $K\" -H \"anthropic-version: 2023-06-01\" \"%s\" -d "
-          "\"$B\" | "
-          "python3 -c 'import sys, json; d=json.load(sys.stdin); "
-          "print(d[\"content\"][0][\"text\"]) if \"content\" in d and "
-          "isinstance(d[\"content\"], list) and len(d[\"content\"]) > 0 else "
-          "print(d.get(\"error\", {}).get(\"message\", str(d)))' 2>/dev/null",
-          resolved_key, resolved_key, resolved_key, resolved_mod, resolved_ep);
-    } else {
-      (void)snprintf(
-          script, sizeof script,
-          "K=\"$(eval \"echo \\${%s:-}\")\"\n"
-          "if [ -z \"$K\" ] && [ \"%s\" != \"OPENAI_API_KEY\" ] && [ \"%s\" != "
-          "\"OPENCODE_API_KEY\" ]; then K=\"%s\"; fi\n"
-          "B=$(python3 -c 'import sys, json; print(json.dumps({\"model\": "
-          "sys.argv[1], \"messages\": [{\"role\": \"user\", \"content\": "
-          "sys.argv[2]}]}))' \"%s\" \"$1\" 2>/dev/null)\n"
-          "curl -sS --max-time 45 -H \"Content-Type: application/json\" -H "
-          "\"Authorization: Bearer $K\" \"%s\" -d \"$B\" | "
-          "python3 -c 'import sys, json; d=json.load(sys.stdin); "
-          "print(d[\"choices\"][0][\"message\"][\"content\"]) if \"choices\" "
-          "in d else print(d.get(\"error\", {}).get(\"message\", str(d)))' "
-          "2>/dev/null",
-          resolved_key, resolved_key, resolved_key, resolved_key, resolved_mod,
-          resolved_ep);
-    }
-
-    char *argv[6];
-    int fds[2] = {-1, -1}, error = 0, actions_ready = 0, attr_ready = 0;
-    posix_spawn_file_actions_t actions;
-    posix_spawnattr_t attr;
-    sigset_t empty, defaults;
-    TurboCJob value = TURBO_C_JOB_INIT;
-    extern char **environ;
-
-    if (!job || !prompt || !prompt[0] || !options.timeout_ms ||
-        !options.kill_grace_ms || !options.output_limit ||
-        options.output_limit > TURBO_C_OUTPUT_BYTES ||
-        now_ms > UINT64_MAX - options.timeout_ms)
-      return TURBO_C_INVALID_ARGUMENT;
-    if (job->state != TURBO_C_JOB_IDLE && job->state != TURBO_C_JOB_DONE)
-      return TURBO_C_BUSY;
-
-    argv[0] = (char *)"sh";
+    argv[0] = (char *)"python3";
     argv[1] = (char *)"-c";
-    argv[2] = script;
-    argv[3] = (char *)"sh";
-    argv[4] = (char *)prompt;
-    argv[5] = NULL;
-
-    value.options = options;
-    value.deadline_ms = now_ms + options.timeout_ms;
-    value.last_now_ms = now_ms;
-    if (pipe(fds) < 0 || turbo_c_pipe_fd_(&fds[0], 1) < 0 ||
-        turbo_c_pipe_fd_(&fds[1], 0) < 0) {
-      error = errno;
-      goto failed;
-    }
-    error = posix_spawn_file_actions_init(&actions);
-    if (error)
-      goto failed;
-    actions_ready = 1;
-    error = posix_spawnattr_init(&attr);
-    if (error)
-      goto failed;
-    attr_ready = 1;
-    if (sigemptyset(&empty) || sigemptyset(&defaults) ||
-        sigaddset(&defaults, SIGTERM) || sigaddset(&defaults, SIGINT) ||
-        sigaddset(&defaults, SIGPIPE)) {
-      error = errno;
-      goto failed;
-    }
-    error = posix_spawnattr_setpgroup(&attr, 0);
-    if (error)
-      goto failed;
-    error = posix_spawnattr_setsigmask(&attr, &empty);
-    if (error)
-      goto failed;
-    error = posix_spawnattr_setsigdefault(&attr, &defaults);
-    if (error)
-      goto failed;
-    error = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP |
-                                                POSIX_SPAWN_SETSIGMASK |
-                                                POSIX_SPAWN_SETSIGDEF);
-    if (error)
-      goto failed;
-    error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO,
-                                             "/dev/null", O_RDONLY, 0);
-    if (error)
-      goto failed;
-    error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
-    if (error)
-      goto failed;
-    error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO);
-    if (error)
-      goto failed;
-    error = posix_spawn_file_actions_addclose(&actions, fds[0]);
-    if (error)
-      goto failed;
-    error = posix_spawn_file_actions_addclose(&actions, fds[1]);
-    if (error)
-      goto failed;
-    error = posix_spawnp(&value.pid, argv[0], &actions, &attr, argv, environ);
-    if (error)
-      goto failed;
-    (void)posix_spawn_file_actions_destroy(&actions);
-    (void)posix_spawnattr_destroy(&attr);
-    (void)close(fds[1]);
-    value.pipe_fd = fds[0];
-    value.state = TURBO_C_JOB_RUNNING;
-    *job = value;
-    return TURBO_C_OK;
-  failed:
-    if (actions_ready)
-      (void)posix_spawn_file_actions_destroy(&actions);
-    if (attr_ready)
-      (void)posix_spawnattr_destroy(&attr);
-    if (fds[0] >= 0)
-      (void)close(fds[0]);
-    if (fds[1] >= 0)
-      (void)close(fds[1]);
-    value.error_number = error;
-    value.pid = 0;
-    value.state = TURBO_C_JOB_DONE;
-    value.outcome = TURBO_C_JOB_IO_FAILED;
-    *job = value;
-    return TURBO_C_SPAWN_FAILED;
+    argv[2] = (char *)py_ed_http;
+    argv[3] = (char *)mode_str;
+    argv[4] = (char *)resolved_ep;
+    argv[5] = (char *)resolved_mod;
+    argv[6] = (char *)resolved_key;
+    argv[7] = (char *)prompt;
+    argv[8] = NULL;
+    return turbo_c_spawn_argv_(job, argv, options, now_ms);
   }
 
-  const char *resolved_mod =
-      model && model[0] ? model : "opencode/deepseek-v4.1-flash-free";
-  return turbo_c_ed_job_start(job, bin, resolved_mod, prompt, options, now_ms);
+  return turbo_c_ed_job_start(
+      job, bin, model && model[0] ? model : "opencode/deepseek-v4.1-flash-free",
+      prompt, options, now_ms);
 }
 
+/* Validates $CC with turbo_c_command_parse (rejecting shell metacharacters) and
+ * runs compiler + lldb --batch inside a private TemporaryDirectory without a
+ * shell. Never executes the compiled binary directly if lldb is unavailable. */
 static inline TurboCResult
 turbo_c_debug_step_start(TurboCJob *job, const char *source_path,
                          size_t stop_line, int step_count, int step_into,
                          TurboCJobOptions options, uint64_t now_ms) {
-  char script[2048];
+  static const char py_dbg[] =
+      "import os, sys, re, shutil, tempfile, subprocess\n"
+      "src, line, steps, step_cmd = sys.argv[1], sys.argv[2], int(sys.argv[3]),"
+      " sys.argv[4]\n"
+      "cc_argv = sys.argv[5:]\n"
+      "if not shutil.which('lldb'):\n"
+      "  print('Debugger error: lldb not found in PATH')\n"
+      "  sys.exit(1)\n"
+      "with tempfile.TemporaryDirectory(prefix='timui-dbg-') as tmp:\n"
+      "  bin_path = os.path.join(tmp, 'a.out')\n"
+      "  c = subprocess.run(cc_argv + [src, '-o', bin_path], "
+      "stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)\n"
+      "  if c.returncode != 0:\n"
+      "    sys.stdout.write(c.stdout)\n"
+      "    sys.exit(c.returncode)\n"
+      "  cmd = ['lldb', '--batch', '-o', f'b {line}', '-o', 'r']\n"
+      "  for _ in range(max(0, steps)):\n"
+      "    cmd.extend(['-o', step_cmd])\n"
+      "  cmd.extend(['-o', 'frame variable', '-o', 'bt 3', bin_path])\n"
+      "  r = subprocess.run(cmd, stdout=subprocess.PIPE, "
+      "stderr=subprocess.STDOUT, text=True)\n"
+      "  pat = re.compile(r'(frame #|stop reason|\\([a-zA-Z0-9_ *]+\\) "
+      "[a-zA-Z0-9_]+ =|->|Process .* exited)')\n"
+      "  matched = [ln for ln in r.stdout.splitlines() if pat.search(ln)]\n"
+      "  for ln in matched[:12]:\n"
+      "    print(ln)\n";
+  TurboCCommand command;
+  TurboCResult r;
   char line_arg[32], steps_arg[32];
-  char *argv[8];
-  int fds[2] = {-1, -1}, error = 0, actions_ready = 0, attr_ready = 0;
-  posix_spawn_file_actions_t actions;
-  posix_spawnattr_t attr;
-  sigset_t empty, defaults;
-  TurboCJob value = TURBO_C_JOB_INIT;
-  extern char **environ;
+  char source_operand[TURBO_C_PATH_BYTES + 3u];
+  char *argv[TURBO_C_ARGC_MAX + 9u];
+  size_t i;
 
-  if (!job || !source_path || !source_path[0] || !options.timeout_ms ||
-      !options.kill_grace_ms || !options.output_limit ||
-      options.output_limit > TURBO_C_OUTPUT_BYTES ||
-      now_ms > UINT64_MAX - options.timeout_ms)
+  if (!job || !turbo_c_path_valid_(source_path))
     return TURBO_C_INVALID_ARGUMENT;
-  if (job->state != TURBO_C_JOB_IDLE && job->state != TURBO_C_JOB_DONE)
+  if (job->state != TURBO_C_JOB_IDLE)
     return TURBO_C_BUSY;
+  r = turbo_c_command_parse(NULL, "-g -O0", &command);
+  if (r != TURBO_C_OK)
+    return r;
 
   (void)snprintf(line_arg, sizeof line_arg, "%zu",
                  stop_line > 0 ? stop_line : 1u);
   (void)snprintf(steps_arg, sizeof steps_arg, "%d",
                  step_count > 0 ? step_count : 0);
-  (void)snprintf(
-      script, sizeof script,
-      "SRC=\"$1\"; LINE=\"$2\"; STEPS=\"$3\"; BIN=\"/tmp/timui-dbg-$$\"\n"
-      "trap 'rm -rf \"$BIN\" \"$BIN.dSYM\"' EXIT\n"
-      "${CC:-cc} -g -O0 \"$SRC\" -o \"$BIN\" 2>&1 || exit 1\n"
-      "if command -v lldb >/dev/null 2>&1; then\n"
-      "  STEP_ARGS=\"\"\n"
-      "  i=0\n"
-      "  while [ \"$i\" -lt \"$STEPS\" ]; do\n"
-      "    STEP_ARGS=\"$STEP_ARGS -o '%s'\"\n"
-      "    i=$((i + 1))\n"
-      "  done\n"
-      "  eval \"lldb --batch -o 'b $LINE' -o 'r' $STEP_ARGS -o 'frame "
-      "variable' "
-      "-o 'bt 3' \\\"$BIN\\\"\" 2>&1 | "
-      "grep -E '(frame #|stop reason|\\([a-zA-Z0-9_ *]+\\) [a-zA-Z0-9_]+ =|->|"
-      "Process .* exited)' | head -n 12\n"
-      "else\n"
-      "  \"$BIN\" 2>&1 | head -n 10\n"
-      "fi\n",
-      step_into ? "thread step-in" : "thread step-over");
-
-  argv[0] = (char *)"sh";
+  argv[0] = (char *)"python3";
   argv[1] = (char *)"-c";
-  argv[2] = script;
-  argv[3] = (char *)"sh";
-  argv[4] = (char *)source_path;
-  argv[5] = line_arg;
-  argv[6] = steps_arg;
-  argv[7] = NULL;
-
-  value.options = options;
-  value.deadline_ms = now_ms + options.timeout_ms;
-  value.last_now_ms = now_ms;
-  if (pipe(fds) < 0 || turbo_c_pipe_fd_(&fds[0], 1) < 0 ||
-      turbo_c_pipe_fd_(&fds[1], 0) < 0) {
-    error = errno;
-    goto failed;
-  }
-  error = posix_spawn_file_actions_init(&actions);
-  if (error)
-    goto failed;
-  actions_ready = 1;
-  error = posix_spawnattr_init(&attr);
-  if (error)
-    goto failed;
-  attr_ready = 1;
-  if (sigemptyset(&empty) || sigemptyset(&defaults) ||
-      sigaddset(&defaults, SIGTERM) || sigaddset(&defaults, SIGINT) ||
-      sigaddset(&defaults, SIGPIPE)) {
-    error = errno;
-    goto failed;
-  }
-  error = posix_spawnattr_setpgroup(&attr, 0);
-  if (error)
-    goto failed;
-  error = posix_spawnattr_setsigmask(&attr, &empty);
-  if (error)
-    goto failed;
-  error = posix_spawnattr_setsigdefault(&attr, &defaults);
-  if (error)
-    goto failed;
-  error = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP |
-                                              POSIX_SPAWN_SETSIGMASK |
-                                              POSIX_SPAWN_SETSIGDEF);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null",
-                                           O_RDONLY, 0);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_addclose(&actions, fds[0]);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_addclose(&actions, fds[1]);
-  if (error)
-    goto failed;
-  error = posix_spawnp(&value.pid, argv[0], &actions, &attr, argv, environ);
-  if (error)
-    goto failed;
-  (void)posix_spawn_file_actions_destroy(&actions);
-  (void)posix_spawnattr_destroy(&attr);
-  (void)close(fds[1]);
-  value.pipe_fd = fds[0];
-  value.state = TURBO_C_JOB_RUNNING;
-  *job = value;
-  return TURBO_C_OK;
-failed:
-  if (actions_ready)
-    (void)posix_spawn_file_actions_destroy(&actions);
-  if (attr_ready)
-    (void)posix_spawnattr_destroy(&attr);
-  if (fds[0] >= 0)
-    (void)close(fds[0]);
-  if (fds[1] >= 0)
-    (void)close(fds[1]);
-  value.error_number = error;
-  value.pid = 0;
-  value.state = TURBO_C_JOB_DONE;
-  value.outcome = TURBO_C_JOB_IO_FAILED;
-  *job = value;
-  return TURBO_C_SPAWN_FAILED;
+  argv[2] = (char *)py_dbg;
+  argv[3] = (char *)turbo_c_path_operand_(source_path, source_operand);
+  argv[4] = line_arg;
+  argv[5] = steps_arg;
+  argv[6] = (char *)(step_into ? "thread step-in" : "thread step-over");
+  for (i = 0; i < command.argc; ++i)
+    argv[7u + i] = command.bytes + command.offsets[i];
+  argv[7u + i] = NULL;
+  return turbo_c_spawn_argv_(job, argv, options, now_ms);
 }
 
-static inline TurboCResult
-turbo_c_lsp_query_start(TurboCJob *job, const char *mode,
-                        const char *source_path, size_t line, size_t col,
-                        TurboCJobOptions options, uint64_t now_ms) {
+/* Queries clangd via JSON-RPC over stdio using 0-based line and 0-based UTF-16
+ * character offset (`line0`, `utf16_col0`), matching the LSP 3.17 Position
+ * specification. */
+static inline TurboCResult turbo_c_lsp_query_start(
+    TurboCJob *job, const char *mode, const char *source_path, size_t line0,
+    size_t utf16_col0, TurboCJobOptions options, uint64_t now_ms) {
   static const char py_lsp[] =
       "import sys, os, json, subprocess, urllib.parse\n"
       "mode, path, line, col = sys.argv[1], os.path.abspath(sys.argv[2]), "
@@ -892,24 +664,13 @@ turbo_c_lsp_query_start(TurboCJob *job, const char *mode,
       "    break\n"
       "p.kill()\n";
   char line_arg[32], col_arg[32];
-  char *argv[9];
-  int fds[2] = {-1, -1}, error = 0, actions_ready = 0, attr_ready = 0;
-  posix_spawn_file_actions_t actions;
-  posix_spawnattr_t attr;
-  sigset_t empty, defaults;
-  TurboCJob value = TURBO_C_JOB_INIT;
-  extern char **environ;
+  char *argv[8];
 
-  if (!job || !mode || !source_path || !source_path[0] || !options.timeout_ms ||
-      !options.kill_grace_ms || !options.output_limit ||
-      options.output_limit > TURBO_C_OUTPUT_BYTES ||
-      now_ms > UINT64_MAX - options.timeout_ms)
+  if (!mode || !mode[0] || !turbo_c_path_valid_(source_path))
     return TURBO_C_INVALID_ARGUMENT;
-  if (job->state != TURBO_C_JOB_IDLE && job->state != TURBO_C_JOB_DONE)
-    return TURBO_C_BUSY;
 
-  (void)snprintf(line_arg, sizeof line_arg, "%zu", line);
-  (void)snprintf(col_arg, sizeof col_arg, "%zu", col);
+  (void)snprintf(line_arg, sizeof line_arg, "%zu", line0);
+  (void)snprintf(col_arg, sizeof col_arg, "%zu", utf16_col0);
   argv[0] = (char *)"python3";
   argv[1] = (char *)"-c";
   argv[2] = (char *)py_lsp;
@@ -918,85 +679,9 @@ turbo_c_lsp_query_start(TurboCJob *job, const char *mode,
   argv[5] = line_arg;
   argv[6] = col_arg;
   argv[7] = NULL;
-
-  value.options = options;
-  value.deadline_ms = now_ms + options.timeout_ms;
-  value.last_now_ms = now_ms;
-  if (pipe(fds) < 0 || turbo_c_pipe_fd_(&fds[0], 1) < 0 ||
-      turbo_c_pipe_fd_(&fds[1], 0) < 0) {
-    error = errno;
-    goto failed;
-  }
-  error = posix_spawn_file_actions_init(&actions);
-  if (error)
-    goto failed;
-  actions_ready = 1;
-  error = posix_spawnattr_init(&attr);
-  if (error)
-    goto failed;
-  attr_ready = 1;
-  if (sigemptyset(&empty) || sigemptyset(&defaults) ||
-      sigaddset(&defaults, SIGTERM) || sigaddset(&defaults, SIGINT) ||
-      sigaddset(&defaults, SIGPIPE)) {
-    error = errno;
-    goto failed;
-  }
-  error = posix_spawnattr_setpgroup(&attr, 0);
-  if (error)
-    goto failed;
-  error = posix_spawnattr_setsigmask(&attr, &empty);
-  if (error)
-    goto failed;
-  error = posix_spawnattr_setsigdefault(&attr, &defaults);
-  if (error)
-    goto failed;
-  error = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP |
-                                              POSIX_SPAWN_SETSIGMASK |
-                                              POSIX_SPAWN_SETSIGDEF);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null",
-                                           O_RDONLY, 0);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_addclose(&actions, fds[0]);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_addclose(&actions, fds[1]);
-  if (error)
-    goto failed;
-  error = posix_spawnp(&value.pid, argv[0], &actions, &attr, argv, environ);
-  if (error)
-    goto failed;
-  (void)posix_spawn_file_actions_destroy(&actions);
-  (void)posix_spawnattr_destroy(&attr);
-  (void)close(fds[1]);
-  value.pipe_fd = fds[0];
-  value.state = TURBO_C_JOB_RUNNING;
-  *job = value;
-  return TURBO_C_OK;
-failed:
-  if (actions_ready)
-    (void)posix_spawn_file_actions_destroy(&actions);
-  if (attr_ready)
-    (void)posix_spawnattr_destroy(&attr);
-  if (fds[0] >= 0)
-    (void)close(fds[0]);
-  if (fds[1] >= 0)
-    (void)close(fds[1]);
-  value.error_number = error;
-  value.pid = 0;
-  value.state = TURBO_C_JOB_DONE;
-  value.outcome = TURBO_C_JOB_IO_FAILED;
-  *job = value;
-  return TURBO_C_SPAWN_FAILED;
+  return turbo_c_spawn_argv_(job, argv, options, now_ms);
 }
+
 static inline uint64_t turbo_c_add_ms_(uint64_t now, uint64_t delta) {
   return now > UINT64_MAX - delta ? UINT64_MAX : now + delta;
 }

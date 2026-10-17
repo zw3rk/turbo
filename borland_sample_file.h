@@ -99,4 +99,12 @@ failed:
   errno = saved_errno;
   return result;
 }
+#ifdef TIMUI_BORLAND_H
+static inline TimuiBorlandResult borland_sample_text_replace_span(
+    TimuiBorlandTextBuffer *buffer, uint64_t base_revision, size_t start,
+    size_t end, const char *insert_ptr, size_t insert_len) {
+  TimuiBorlandTextEdit edit = {start, end, {insert_ptr, insert_len}, 0};
+  return timui_borland_text_apply(buffer, base_revision, &edit, 1u);
+}
+#endif
 #endif

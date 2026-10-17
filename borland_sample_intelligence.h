@@ -72,11 +72,10 @@ static void sample_intel_copy_trimmed_(char *dst, size_t cap, const char *src,
   dst[j] = '\0';
 }
 
-/* Fast structural AST / symbol outline parser for C/C++ and Haskell buffers.
+/* Fast structural AST / symbol outline parser for C11 source buffers.
  * Populates up to `cap` symbols in `out` and returns the count. */
 static size_t sample_outline_parse_(const TimuiBorlandTextSnapshot *snap,
-                                    bool is_haskell, SampleSymbol *out,
-                                    size_t cap) {
+                                    SampleSymbol *out, size_t cap) {
   size_t count = 0, line_idx;
   int brace_depth = 0;
   bool in_block_comment = false;
@@ -93,29 +92,6 @@ static size_t sample_outline_parse_(const TimuiBorlandTextSnapshot *snap,
     len = lend - lstart;
     while (p < len && (line[p] == ' ' || line[p] == '\t'))
       ++p;
-    if (is_haskell) {
-      if (p == 0 && len > 0 && sample_intel_is_ident_start_(line[0])) {
-        size_t id_end = 1;
-        while (id_end < len && (sample_intel_is_ident_char_(line[id_end]) ||
-                                line[id_end] == '\''))
-          ++id_end;
-        if (id_end < len &&
-            (strstr(line + id_end, "::") != NULL ||
-             memchr(line + id_end, '=', len - id_end) != NULL)) {
-          SampleSymbol *sym = &out[count++];
-          size_t nlen =
-              id_end < sizeof(sym->name) - 1 ? id_end : sizeof(sym->name) - 1;
-          memcpy(sym->name, line, nlen);
-          sym->name[nlen] = '\0';
-          sample_intel_copy_trimmed_(sym->signature, sizeof(sym->signature),
-                                     line, len);
-          sym->line = line_idx;
-          sym->byte_offset = lstart;
-          sym->kind = SAMPLE_SYM_FUNCTION;
-        }
-      }
-      continue;
-    }
     /* Preprocessor directives at top level or indented */
     if (!in_block_comment && p < len && line[p] == '#') {
       size_t d = p + 1;
@@ -398,7 +374,7 @@ static size_t sample_complete_collect_(const SampleApp *app,
     return 0;
 
   /* 1. Document symbols */
-  sym_count = sample_outline_parse_(snap, false, syms, 64);
+  sym_count = sample_outline_parse_(snap, syms, 64);
   for (i = 0; i < sym_count && count < max_items; ++i) {
     if (prefix_len == 0 || (strlen(syms[i].name) >= prefix_len &&
                             !strncmp(syms[i].name, prefix, prefix_len) &&
@@ -500,6 +476,45 @@ static size_t sample_complete_collect_(const SampleApp *app,
   return count;
 }
 
+/* Compute exact 0-based line and 0-based UTF-16 code-unit offset for LSP 3.17
+ * Position requests from a byte offset in `snap`. */
+static bool sample_lsp_utf16_pos_(const TimuiBorlandTextSnapshot *snap,
+                                  size_t cursor, size_t *out_line0,
+                                  size_t *out_utf16_col0) {
+  size_t line_idx;
+  if (!snap || !snap->bytes.ptr || !out_line0 || !out_utf16_col0)
+    return false;
+  if (cursor > snap->length)
+    cursor = snap->length;
+  *out_line0 = 0;
+  *out_utf16_col0 = 0;
+  for (line_idx = 0; line_idx < snap->line_count; ++line_idx) {
+    size_t lstart = 0, lend = 0, ldend = 0;
+    if (timui_borland_text_line(snap, line_idx, &lstart, &lend, &ldend) !=
+        TIMUI_BORLAND_OK)
+      continue;
+    if (cursor <= lend || line_idx + 1u == snap->line_count) {
+      size_t end = cursor < lend ? cursor : lend;
+      size_t p = lstart, utf16_units = 0;
+      while (p < end) {
+        uint32_t cp = 0;
+        int n = timui_utf8_decode(snap->bytes.ptr + p, end - p, &cp);
+        if (n <= 0) {
+          ++p;
+          ++utf16_units;
+        } else {
+          p += (size_t)n;
+          utf16_units += cp > 0xFFFFu ? 2u : 1u;
+        }
+      }
+      *out_line0 = line_idx;
+      *out_utf16_col0 = utf16_units;
+      return true;
+    }
+  }
+  return true;
+}
+
 /* Parse compiler/clangd diagnostic lines (`file:line:col: error|warning: ...`)
  * from `tool_text` and append `TIMUI_BORLAND_DECORATION_DIAGNOSTIC` spans for
  * matching lines in `snap`. */
@@ -579,5 +594,30 @@ sample_diagnostics_decorations_(const SampleApp *app, const SampleFile *file,
     *out_spans = alloc;
   return count;
 }
+
+/* Pluggable language intelligence profile so new language frontends (e.g. Chez
+ * Scheme, Prolog, Haskell) can supply their own lexer, outline parser, and LSP
+ * languageId without modifying the workbench host. */
+typedef struct SampleLanguageProfile {
+  const char *name;
+  const char *lsp_language_id;
+  bool (*is_ident_start)(char c);
+  bool (*is_ident_char)(char c);
+  TimuiBorlandResult (*tokenize)(const TimuiBorlandContext *ctx,
+                                 const TimuiBorlandTextSnapshot *snap,
+                                 TimuiBorlandScratch *scratch,
+                                 const TimuiBorlandDecoration **out_spans,
+                                 size_t *out_count);
+  size_t (*parse_outline)(const TimuiBorlandTextSnapshot *snap,
+                          SampleSymbol *out, size_t cap);
+} SampleLanguageProfile;
+
+static const SampleLanguageProfile sample_language_c11_ = {
+    "C11",
+    "c",
+    sample_intel_is_ident_start_,
+    sample_intel_is_ident_char_,
+    timui_borland_syntax_c,
+    sample_outline_parse_};
 
 #endif

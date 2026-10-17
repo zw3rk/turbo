@@ -711,7 +711,7 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
       timui_borland_text_snapshot(active_file->text, &doc_snap) ==
           TIMUI_BORLAND_OK) {
     SampleSymbol syms[24];
-    size_t scount = sample_outline_parse_(&doc_snap, false, syms, 24);
+    size_t scount = sample_language_c11_.parse_outline(&doc_snap, syms, 24);
     doc_ptr = doc_snap.bytes.ptr;
     doc_bytes = doc_snap.length > 1800u ? 1800u : doc_snap.length;
     for (i = 0; i < scount && outline_at + 80 < sizeof(outline_buf); ++i) {
@@ -754,8 +754,7 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
   app->ed_len = 0;
   app->ed_text[0] = 0;
 
-  if (app->ed_job.state == TURBO_C_JOB_IDLE ||
-      app->ed_job.state == TURBO_C_JOB_DONE) {
+  if (app->ed_job.state == TURBO_C_JOB_IDLE) {
     TurboCJobOptions opt = {60000, 100, TURBO_C_OUTPUT_BYTES};
     TurboCResult res = turbo_c_ed_http_start(
         &app->ed_job, app->ed_provider, app->ed_endpoint, app->ed_model,
@@ -931,7 +930,7 @@ static int sample_goto_def_(SampleApp *app, SampleModel *model,
     sample_message_(app, "Go to Definition: no identifier under cursor", false);
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   }
-  scount = sample_outline_parse_(&snap, false, syms, 64);
+  scount = sample_language_c11_.parse_outline(&snap, syms, 64);
   for (i = 0; i < scount; ++i) {
     if (!strcmp(syms[i].name, word)) {
       TimuiBorlandEditorState cand = view->state;
@@ -951,23 +950,25 @@ static int sample_goto_def_(SampleApp *app, SampleModel *model,
   }
   /* Also query clangd LSP in background for cross-file / header definitions */
   {
-    TimuiBorlandEditorPosition pos;
-    if (timui_borland_editor_position(&app->context, &snap, &view->state,
-                                      &view->options,
-                                      &pos) == TIMUI_BORLAND_OK) {
+    size_t line0 = 0, utf16_col0 = 0;
+    char msg[128];
+    bool started = false;
+    if (sample_lsp_utf16_pos_(&snap, view->state.cursor, &line0, &utf16_col0)) {
       TurboCJobOptions opt = {5000, 80, TURBO_C_OUTPUT_BYTES};
       if (app->lsp_job.state == TURBO_C_JOB_DONE)
         (void)turbo_c_job_release(&app->lsp_job);
-      if (app->lsp_job.state == TURBO_C_JOB_IDLE)
-        (void)turbo_c_lsp_query_start(
-            &app->lsp_job, "def", file->path, pos.physical_row + 1u,
-            pos.cell_column + 1u, opt, timui_now_ms());
+      if (app->lsp_job.state == TURBO_C_JOB_IDLE &&
+          turbo_c_lsp_query_start(&app->lsp_job, "def", file->path, line0,
+                                  utf16_col0, opt,
+                                  timui_now_ms()) == TURBO_C_OK)
+        started = true;
     }
-  }
-  {
-    char msg[128];
-    (void)snprintf(msg, sizeof msg,
-                   "Go to Definition: querying clangd for '%s'...", word);
+    if (started)
+      (void)snprintf(msg, sizeof msg,
+                     "Go to Definition: querying clangd for '%s'...", word);
+    else
+      (void)snprintf(msg, sizeof msg,
+                     "Go to Definition: '%s' not found in buffer", word);
     sample_message_(app, msg, false);
   }
   return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
@@ -993,7 +994,7 @@ static int sample_hover_(SampleApp *app, SampleModel *model,
     sample_message_(app, "Hover: no symbol under cursor", false);
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   }
-  scount = sample_outline_parse_(&snap, false, syms, 64);
+  scount = sample_language_c11_.parse_outline(&snap, syms, 64);
   for (i = 0; i < scount; ++i) {
     if (!strcmp(syms[i].name, word)) {
       char msg[192];
@@ -1019,20 +1020,24 @@ static int sample_hover_(SampleApp *app, SampleModel *model,
   }
   /* Query clangd LSP in background when not resolved locally */
   if (!found_local) {
-    TimuiBorlandEditorPosition pos;
+    size_t line0 = 0, utf16_col0 = 0;
     char msg[128];
-    if (timui_borland_editor_position(&app->context, &snap, &view->state,
-                                      &view->options,
-                                      &pos) == TIMUI_BORLAND_OK) {
+    bool started = false;
+    if (sample_lsp_utf16_pos_(&snap, view->state.cursor, &line0, &utf16_col0)) {
       TurboCJobOptions opt = {5000, 80, TURBO_C_OUTPUT_BYTES};
       if (app->lsp_job.state == TURBO_C_JOB_DONE)
         (void)turbo_c_job_release(&app->lsp_job);
-      if (app->lsp_job.state == TURBO_C_JOB_IDLE)
-        (void)turbo_c_lsp_query_start(
-            &app->lsp_job, "hover", file->path, pos.physical_row + 1u,
-            pos.cell_column + 1u, opt, timui_now_ms());
+      if (app->lsp_job.state == TURBO_C_JOB_IDLE &&
+          turbo_c_lsp_query_start(&app->lsp_job, "hover", file->path, line0,
+                                  utf16_col0, opt,
+                                  timui_now_ms()) == TURBO_C_OK)
+        started = true;
     }
-    (void)snprintf(msg, sizeof msg, "Hover: querying clangd for '%s'...", word);
+    if (started)
+      (void)snprintf(msg, sizeof msg, "Hover: querying clangd for '%s'...",
+                     word);
+    else
+      (void)snprintf(msg, sizeof msg, "Hover: no local doc for '%s'", word);
     sample_message_(app, msg, false);
   }
   return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
@@ -1050,7 +1055,7 @@ static int sample_outline_open_(SampleApp *app, SampleModel *model,
   if (!view || !file || !file->text ||
       timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  scount = sample_outline_parse_(&snap, false, syms, 32);
+  scount = sample_language_c11_.parse_outline(&snap, syms, 32);
   app->outline_count = scount;
   app->outline_selected = 0;
   body[0] = '\0';

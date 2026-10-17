@@ -581,7 +581,49 @@ class Samples(unittest.TestCase):
                 b"  return 0;\n"
                 b"}\n"
             )
-            with self.interactive("turbo_c", path) as (p, fd, wire, wait):
+            fake_bin_dir = Path(d) / "bin"
+            fake_bin_dir.mkdir()
+            fake_clangd = fake_bin_dir / "clangd"
+            fake_clangd.write_text(
+                "#!/usr/bin/env python3\n"
+                "import sys, json\n"
+                "while True:\n"
+                "    cl = 0\n"
+                "    while True:\n"
+                "        h = sys.stdin.buffer.readline().decode('ascii', errors='replace').strip()\n"
+                "        if not h:\n"
+                "            break\n"
+                "        if h.lower().startswith('content-length:'):\n"
+                "            cl = int(h.split(':', 1)[1].strip())\n"
+                "    if cl <= 0:\n"
+                "        break\n"
+                "    msg = json.loads(sys.stdin.buffer.read(cl).decode('utf-8', errors='replace'))\n"
+                "    method = msg.get('method', '')\n"
+                "    if method == 'initialize':\n"
+                "        resp = {'jsonrpc': '2.0', 'id': msg['id'], 'result': {'capabilities': {}}}\n"
+                "    elif method == 'textDocument/hover':\n"
+                "        resp = {'jsonrpc': '2.0', 'id': msg['id'], 'result': {'contents': {'value': 'clangd-hover: extern int external_api(int)'}}}\n"
+                "    elif method == 'textDocument/definition':\n"
+                "        resp = {'jsonrpc': '2.0', 'id': msg['id'], 'result': [{'uri': 'file:///usr/include/ext.h', 'range': {'start': {'line': 41, 'character': 0}}}]}\n"
+                "    else:\n"
+                "        continue\n"
+                "    body = json.dumps(resp).encode('utf-8')\n"
+                "    sys.stdout.buffer.write(f'Content-Length: {len(body)}\\r\\n\\r\\n'.encode('ascii') + body)\n"
+                "    sys.stdout.buffer.flush()\n"
+            )
+            fake_clangd.chmod(0o755)
+            fake_lldb = fake_bin_dir / "lldb"
+            fake_lldb.write_text(
+                "#!/bin/sh\n"
+                "echo '* thread #1, stop reason = step in'\n"
+                "echo '    frame #0: 0x0000000100003f50 intel`compute_sum(a=2, b=3) at intel.c:3:10'\n"
+                "echo '(int) a = 2'\n"
+                "echo '(int) b = 3'\n"
+            )
+            fake_lldb.chmod(0o755)
+            env = os.environ.copy()
+            env["PATH"] = f"{fake_bin_dir}{os.pathsep}{env.get('PATH', '')}"
+            with self.interactive("turbo_c", path, env) as (p, fd, wire, wait):
                 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
                 self.assertTrue(wait(lambda: b"compute_sum" in wire))
                 # 1. Open Symbol Outline (Alt-O), verify symbols, and press Enter to jump to compute_sum
@@ -599,16 +641,36 @@ class Samples(unittest.TestCase):
                 wire.clear()
                 os.write(fd, b"\x1bi")
                 self.assertTrue(wait(lambda: b"[fn] int compute_sum(int a," in wire))
-                # 4. Move to end of line 3, type "pri", then trigger Ctrl-Space (\x1b[32;5u)
+                # 4. Press Alt-G (Go to Definition) on local symbol "compute_sum"
+                wire.clear()
+                os.write(fd, b"\x1bg")
+                self.assertTrue(wait(lambda: b"Defined at intel.c:2" in wire))
+                # 5. Press F7 (\x1b[18~) Trace Into debugger (DAP / LLDB) and verify active line & locals in Messages
+                wire.clear()
+                os.write(fd, b"\x1b[18~")
+                self.assertTrue(wait(lambda: b"step complete" in wire and b"(int)" in wire))
+                # 6. Move to end of line 3, type "pri", then trigger Ctrl-Space (\x1b[32;5u)
                 wire.clear()
                 os.write(fd, b"\x1b[B\x1b[F\r  pri")
                 self.assertTrue(wait(lambda: b"pri" in wire))
                 wire.clear()
                 os.write(fd, b"\x1b[32;5u")
                 self.assertTrue(wait(lambda: b"Complete" in wire and b"printf" in wire))
-                # Accept completion with Enter (\r), save with F2 (\x1bOQ), and quit with Alt-X (\x1bx)
+                # Accept completion with Enter (\r), then test async clangd Hover & Go to Definition on unknown symbol
                 wire.clear()
-                os.write(fd, b"\r\x1bOQ\x1bx")
+                os.write(fd, b"\r\r  external_api")
+                self.assertTrue(wait(lambda: b"external_api" in wire))
+                # 7. Press Alt-I on "external_api" -> queries clangd LSP hover asynchronously
+                wire.clear()
+                os.write(fd, b"\x1bi")
+                self.assertTrue(wait(lambda: b"clangd-hover:" in wire and b"external_api(int)" in wire))
+                # 8. Press Alt-G on "external_api" -> queries clangd LSP definition asynchronously
+                wire.clear()
+                os.write(fd, b"\x1bg")
+                self.assertTrue(wait(lambda: b"/usr/include/ext.h:42" in wire))
+                # Save with F2 (\x1bOQ), and quit with Alt-X (\x1bx)
+                wire.clear()
+                os.write(fd, b"\x1bOQ\x1bx")
                 self.assertTrue(wait(lambda: p.poll() is not None))
                 self.assertEqual(p.returncode, 0)
             self.assertIn(b"  printf\n", path.read_bytes())

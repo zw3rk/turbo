@@ -22,6 +22,31 @@ typedef struct {
   SampleSymbolKind kind;
 } SampleSymbol;
 
+typedef struct {
+  const char *name;
+  const char *signature;
+} SampleStdDoc;
+
+typedef struct SampleLanguageProfile {
+  const char *name;
+  const char *lsp_language_id;
+  const char *lsp_server_bin;
+  const char *const *extensions;
+  bool (*is_ident_start)(char c);
+  bool (*is_ident_char)(char c);
+  TimuiBorlandResult (*tokenize)(const TimuiBorlandContext *ctx,
+                                 const TimuiBorlandTextSnapshot *snap,
+                                 TimuiBorlandScratch *scratch,
+                                 const TimuiBorlandDecoration **out_spans,
+                                 size_t *out_count);
+  size_t (*parse_outline)(const TimuiBorlandTextSnapshot *snap,
+                          SampleSymbol *out, size_t cap);
+  const SampleStdDoc *builtin_docs;
+  size_t builtin_doc_count;
+  const char *const *keywords;
+  size_t keyword_count;
+} SampleLanguageProfile;
+
 static bool sample_intel_is_ident_start_(char c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
 }
@@ -259,13 +284,15 @@ static const char *sample_symbol_kind_tag_(SampleSymbolKind kind) {
   }
 }
 
-/* Extract the identifier prefix immediately preceding `cursor` (for completion)
- * or surrounding `cursor` (for hover / go-to-definition). */
-static size_t sample_intel_word_at_(const TimuiBorlandTextSnapshot *snap,
-                                    size_t cursor, bool prefix_only,
-                                    char *out_word, size_t cap,
-                                    size_t *out_start, size_t *out_end) {
+static size_t sample_intel_word_at_lang_(const SampleLanguageProfile *lang,
+                                         const TimuiBorlandTextSnapshot *snap,
+                                         size_t cursor, bool prefix_only,
+                                         char *out_word, size_t cap,
+                                         size_t *out_start, size_t *out_end) {
   size_t s, e;
+  bool (*is_id_char)(char) = (lang && lang->is_ident_char)
+                                 ? lang->is_ident_char
+                                 : sample_intel_is_ident_char_;
   if (!snap || !snap->bytes.ptr || !cap) {
     if (out_word && cap)
       out_word[0] = '\0';
@@ -274,11 +301,11 @@ static size_t sample_intel_word_at_(const TimuiBorlandTextSnapshot *snap,
   if (cursor > snap->length)
     cursor = snap->length;
   s = cursor;
-  while (s > 0 && sample_intel_is_ident_char_(snap->bytes.ptr[s - 1]))
+  while (s > 0 && is_id_char(snap->bytes.ptr[s - 1]))
     --s;
   e = cursor;
   if (!prefix_only) {
-    while (e < snap->length && sample_intel_is_ident_char_(snap->bytes.ptr[e]))
+    while (e < snap->length && is_id_char(snap->bytes.ptr[e]))
       ++e;
   }
   if (out_start)
@@ -296,12 +323,16 @@ static size_t sample_intel_word_at_(const TimuiBorlandTextSnapshot *snap,
   return len;
 }
 
+static inline size_t sample_intel_word_at_(const TimuiBorlandTextSnapshot *snap,
+                                           size_t cursor, bool prefix_only,
+                                           char *out_word, size_t cap,
+                                           size_t *out_start, size_t *out_end) {
+  return sample_intel_word_at_lang_(NULL, snap, cursor, prefix_only, out_word,
+                                    cap, out_start, out_end);
+}
+
 /* Standard C11 & POSIX library quick-reference for instant Hover & Completion
  */
-typedef struct {
-  const char *name;
-  const char *signature;
-} SampleStdDoc;
 
 static const SampleStdDoc sample_std_docs_[] = {
     {"printf", "int printf(const char *fmt, ...) — <stdio.h> Formatted output"},
@@ -350,60 +381,95 @@ static const SampleStdDoc sample_std_docs_[] = {
      "void assert(scalar expression) — <assert.h> Diagnostic assertion"},
     {"main", "int main(int argc, char **argv) — Program entry point"}};
 
+static const char *const sample_c11_extensions_[] = {".c", ".h", NULL};
+
+static const char *const sample_c11_keywords_[] = {
+    "include",  "define",   "ifdef",   "ifndef", "endif",  "pragma", "struct",
+    "typedef",  "enum",     "union",   "static", "inline", "const",  "unsigned",
+    "uint64_t", "uint32_t", "size_t",  "int",    "char",   "void",   "bool",
+    "true",     "false",    "NULL",    "return", "sizeof", "switch", "case",
+    "break",    "continue", "default", "while",  "for",    "if",     "else"};
+
+static const SampleLanguageProfile sample_language_c11_ = {
+    "C11",
+    "c",
+    "clangd",
+    sample_c11_extensions_,
+    sample_intel_is_ident_start_,
+    sample_intel_is_ident_char_,
+    timui_borland_syntax_c,
+    sample_outline_parse_,
+    sample_std_docs_,
+    sizeof(sample_std_docs_) / sizeof(sample_std_docs_[0]),
+    sample_c11_keywords_,
+    sizeof(sample_c11_keywords_) / sizeof(sample_c11_keywords_[0])};
+
 /* Build completion candidates matching `prefix` from:
- * 1. Symbols in the active document (`sample_outline_parse_`)
+ * 1. Symbols in the active document (`lang->parse_outline`)
  * 2. Identifiers across all open workspace documents
- * 3. C11 keywords and standard library functions */
-static size_t sample_complete_collect_(const SampleApp *app,
-                                       const TimuiBorlandTextSnapshot *snap,
-                                       const char *prefix, size_t prefix_len,
-                                       char items[][64], char details[][64],
-                                       size_t max_items) {
+ * 3. Standard library functions and language keywords */
+static size_t sample_complete_collect_lang_(
+    const SampleApp *app, const SampleLanguageProfile *lang,
+    const TimuiBorlandTextSnapshot *snap, const char *prefix, size_t prefix_len,
+    char items[][64], char details[][64], size_t max_items) {
   size_t count = 0, i, j;
   SampleSymbol syms[64];
   size_t sym_count;
-  static const char *const keywords[] = {
-      "include", "define",   "ifdef",    "ifndef",   "endif",  "pragma",
-      "struct",  "typedef",  "enum",     "union",    "static", "inline",
-      "const",   "unsigned", "uint64_t", "uint32_t", "size_t", "int",
-      "char",    "void",     "bool",     "true",     "false",  "NULL",
-      "return",  "sizeof",   "switch",   "case",     "break",  "continue",
-      "default", "while",    "for",      "if",       "else"};
+  size_t (*parse_outline)(const TimuiBorlandTextSnapshot *, SampleSymbol *,
+                          size_t) = (lang && lang->parse_outline)
+                                        ? lang->parse_outline
+                                        : sample_outline_parse_;
+  bool (*is_id_start)(char) = (lang && lang->is_ident_start)
+                                  ? lang->is_ident_start
+                                  : sample_intel_is_ident_start_;
+  bool (*is_id_char)(char) = (lang && lang->is_ident_char)
+                                 ? lang->is_ident_char
+                                 : sample_intel_is_ident_char_;
+  const SampleStdDoc *builtin_docs =
+      lang ? lang->builtin_docs : sample_std_docs_;
+  size_t builtin_doc_count =
+      lang ? lang->builtin_doc_count
+           : (sizeof(sample_std_docs_) / sizeof(sample_std_docs_[0]));
+  const char *const *keywords = lang ? lang->keywords : sample_c11_keywords_;
+  size_t keyword_count =
+      lang ? lang->keyword_count
+           : (sizeof(sample_c11_keywords_) / sizeof(sample_c11_keywords_[0]));
 
   if (!items || !max_items)
     return 0;
 
   /* 1. Document symbols */
-  sym_count = sample_outline_parse_(snap, syms, 64);
-  for (i = 0; i < sym_count && count < max_items; ++i) {
-    if (prefix_len == 0 || (strlen(syms[i].name) >= prefix_len &&
-                            !strncmp(syms[i].name, prefix, prefix_len) &&
-                            strlen(syms[i].name) != prefix_len)) {
-      bool dup = false;
-      for (j = 0; j < count; ++j)
-        if (!strcmp(items[j], syms[i].name)) {
-          dup = true;
-          break;
+  if (parse_outline && snap) {
+    sym_count = parse_outline(snap, syms, 64);
+    for (i = 0; i < sym_count && count < max_items; ++i) {
+      if (prefix_len == 0 || (strlen(syms[i].name) >= prefix_len &&
+                              !strncmp(syms[i].name, prefix, prefix_len) &&
+                              strlen(syms[i].name) != prefix_len)) {
+        bool dup = false;
+        for (j = 0; j < count; ++j)
+          if (!strcmp(items[j], syms[i].name)) {
+            dup = true;
+            break;
+          }
+        if (!dup) {
+          (void)snprintf(items[count], 64, "%s", syms[i].name);
+          if (details)
+            (void)snprintf(details[count], 64, "[%s] L%zu",
+                           sample_symbol_kind_tag_(syms[i].kind),
+                           syms[i].line + 1u);
+          ++count;
         }
-      if (!dup) {
-        (void)snprintf(items[count], 64, "%s", syms[i].name);
-        if (details)
-          (void)snprintf(details[count], 64, "[%s] L%zu",
-                         sample_symbol_kind_tag_(syms[i].kind),
-                         syms[i].line + 1u);
-        ++count;
       }
     }
   }
 
   /* 2. Buffer identifiers */
-  if (snap && snap->bytes.ptr) {
+  if (snap && snap->bytes.ptr && is_id_start && is_id_char) {
     size_t pos = 0;
     while (pos < snap->length && count < max_items) {
-      if (sample_intel_is_ident_start_(snap->bytes.ptr[pos])) {
+      if (is_id_start(snap->bytes.ptr[pos])) {
         size_t start = pos++;
-        while (pos < snap->length &&
-               sample_intel_is_ident_char_(snap->bytes.ptr[pos]))
+        while (pos < snap->length && is_id_char(snap->bytes.ptr[pos]))
           ++pos;
         size_t len = pos - start;
         if (len > prefix_len && len < 60 &&
@@ -430,50 +496,63 @@ static size_t sample_complete_collect_(const SampleApp *app,
     }
   }
 
-  /* 3. Standard library functions */
-  for (i = 0; i < sizeof(sample_std_docs_) / sizeof(sample_std_docs_[0]) &&
-              count < max_items;
-       ++i) {
-    const char *name = sample_std_docs_[i].name;
-    if (prefix_len == 0 ||
-        (strlen(name) > prefix_len && !strncmp(name, prefix, prefix_len))) {
-      bool dup = false;
-      for (j = 0; j < count; ++j)
-        if (!strcmp(items[j], name)) {
-          dup = true;
-          break;
+  /* 3. Builtin docs */
+  if (builtin_docs) {
+    for (i = 0; i < builtin_doc_count && count < max_items; ++i) {
+      const char *name = builtin_docs[i].name;
+      if (!name)
+        continue;
+      if (prefix_len == 0 ||
+          (strlen(name) > prefix_len && !strncmp(name, prefix, prefix_len))) {
+        bool dup = false;
+        for (j = 0; j < count; ++j)
+          if (!strcmp(items[j], name)) {
+            dup = true;
+            break;
+          }
+        if (!dup) {
+          (void)snprintf(items[count], 64, "%s", name);
+          if (details)
+            (void)snprintf(details[count], 64, "[stdlib]");
+          ++count;
         }
-      if (!dup) {
-        (void)snprintf(items[count], 64, "%s", name);
-        if (details)
-          (void)snprintf(details[count], 64, "[stdlib]");
-        ++count;
       }
     }
   }
 
   /* 4. Keywords */
-  for (i = 0; i < sizeof(keywords) / sizeof(keywords[0]) && count < max_items;
-       ++i) {
-    const char *kw = keywords[i];
-    if (prefix_len == 0 ||
-        (strlen(kw) > prefix_len && !strncmp(kw, prefix, prefix_len))) {
-      bool dup = false;
-      for (j = 0; j < count; ++j)
-        if (!strcmp(items[j], kw)) {
-          dup = true;
-          break;
+  if (keywords) {
+    for (i = 0; i < keyword_count && count < max_items; ++i) {
+      const char *kw = keywords[i];
+      if (!kw)
+        continue;
+      if (prefix_len == 0 ||
+          (strlen(kw) > prefix_len && !strncmp(kw, prefix, prefix_len))) {
+        bool dup = false;
+        for (j = 0; j < count; ++j)
+          if (!strcmp(items[j], kw)) {
+            dup = true;
+            break;
+          }
+        if (!dup) {
+          (void)snprintf(items[count], 64, "%s", kw);
+          if (details)
+            (void)snprintf(details[count], 64, "[kw]");
+          ++count;
         }
-      if (!dup) {
-        (void)snprintf(items[count], 64, "%s", kw);
-        if (details)
-          (void)snprintf(details[count], 64, "[kw]");
-        ++count;
       }
     }
   }
   (void)app;
   return count;
+}
+
+static inline size_t sample_complete_collect_(
+    const SampleApp *app, const TimuiBorlandTextSnapshot *snap,
+    const char *prefix, size_t prefix_len, char items[][64], char details[][64],
+    size_t max_items) {
+  return sample_complete_collect_lang_(app, &sample_language_c11_, snap, prefix,
+                                       prefix_len, items, details, max_items);
 }
 
 /* Compute exact 0-based line and 0-based UTF-16 code-unit offset for LSP 3.17
@@ -595,29 +674,6 @@ sample_diagnostics_decorations_(const SampleApp *app, const SampleFile *file,
   return count;
 }
 
-/* Pluggable language intelligence profile so new language frontends (e.g. Chez
- * Scheme, Prolog, Haskell) can supply their own lexer, outline parser, and LSP
- * languageId without modifying the workbench host. */
-typedef struct SampleLanguageProfile {
-  const char *name;
-  const char *lsp_language_id;
-  bool (*is_ident_start)(char c);
-  bool (*is_ident_char)(char c);
-  TimuiBorlandResult (*tokenize)(const TimuiBorlandContext *ctx,
-                                 const TimuiBorlandTextSnapshot *snap,
-                                 TimuiBorlandScratch *scratch,
-                                 const TimuiBorlandDecoration **out_spans,
-                                 size_t *out_count);
-  size_t (*parse_outline)(const TimuiBorlandTextSnapshot *snap,
-                          SampleSymbol *out, size_t cap);
-} SampleLanguageProfile;
-
-static const SampleLanguageProfile sample_language_c11_ = {
-    "C11",
-    "c",
-    sample_intel_is_ident_start_,
-    sample_intel_is_ident_char_,
-    timui_borland_syntax_c,
-    sample_outline_parse_};
+#include "borland_sample_languages.h"
 
 #endif

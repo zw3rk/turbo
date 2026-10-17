@@ -870,7 +870,9 @@ static int sample_job_poll_(SampleApp *app) {
   (void)sample_dbg_poll_(app);
   if (app->job.state == TURBO_C_JOB_IDLE)
     return 1;
-  (void)turbo_c_job_poll(&app->job, timui_now_ms());
+  TurboCResult poll_res = turbo_c_job_poll(&app->job, timui_now_ms());
+  if (poll_res == TURBO_C_IO_ERROR)
+    sample_log_message_(app, "Job poll: I/O failure");
   app->tool_len =
       borland_sample_printable(app->job.output, app->job.output_len,
                                app->tool_text, sizeof app->tool_text);
@@ -924,7 +926,9 @@ static int sample_ed_poll_(SampleApp *app) {
   size_t old = app->ed_len;
   if (app->ed_job.state == TURBO_C_JOB_IDLE)
     return 1;
-  (void)turbo_c_job_poll(&app->ed_job, timui_now_ms());
+  TurboCResult poll_res = turbo_c_job_poll(&app->ed_job, timui_now_ms());
+  if (poll_res == TURBO_C_IO_ERROR)
+    sample_log_message_(app, "Ed poll: I/O failure");
   if (app->ed_job.output_len > 0) {
     app->ed_len = sample_ed_clean_(app->ed_job.output, app->ed_job.output_len,
                                    app->ed_text, sizeof app->ed_text);
@@ -980,7 +984,11 @@ static int sample_ed_poll_(SampleApp *app) {
 static int sample_lsp_poll_(SampleApp *app) {
   if (app->lsp_job.state == TURBO_C_JOB_IDLE)
     return 1;
-  (void)turbo_c_job_poll(&app->lsp_job, timui_now_ms());
+  TurboCResult poll_res = turbo_c_job_poll(&app->lsp_job, timui_now_ms());
+  if (poll_res == TURBO_C_IO_ERROR) {
+    sample_message_(app, "LSP poll: I/O failure", true);
+    sample_log_message_(app, "LSP poll: I/O failure");
+  }
   if (app->lsp_job.state == TURBO_C_JOB_DONE) {
     if (app->lsp_job.output_len > 0) {
       char clean[512];
@@ -1017,7 +1025,11 @@ static int sample_lsp_poll_(SampleApp *app) {
 static int sample_dbg_poll_(SampleApp *app) {
   if (app->dbg_job.state == TURBO_C_JOB_IDLE)
     return 1;
-  (void)turbo_c_job_poll(&app->dbg_job, timui_now_ms());
+  TurboCResult poll_res = turbo_c_job_poll(&app->dbg_job, timui_now_ms());
+  if (poll_res == TURBO_C_IO_ERROR) {
+    sample_message_(app, "Debugger poll: I/O failure", true);
+    sample_log_message_(app, "Debugger poll: I/O failure");
+  }
   if (app->dbg_job.state == TURBO_C_JOB_DONE) {
     if (app->dbg_job.output_len > 0) {
       char clean[2048];
@@ -1590,10 +1602,6 @@ static uint64_t sample_revisions_(const SampleApp *app) {
   }
   return sum;
 }
-static bool sample_has_suffix_(const char *path, const char *suffix) {
-  size_t plen = strlen(path), slen = strlen(suffix);
-  return plen >= slen && !memcmp(path + plen - slen, suffix, slen);
-}
 static void sample_syntax_(SampleApp *app,
                            TimuiBorlandWorkbenchEditorInput *input) {
   const TimuiBorlandDecoration *spans[SAMPLE_FILES];
@@ -1617,16 +1625,11 @@ static void sample_syntax_(SampleApp *app,
         timui_borland_text_snapshot(app->files[i].text, &snap) !=
             TIMUI_BORLAND_OK)
       continue;
-    if (app->turbo)
-      r = sample_language_c11_.tokenize(&app->context, &snap, &app->scratch,
-                                        &spans[i], &counts[i]);
-    else if (sample_has_suffix_(path, ".hs") ||
-             sample_has_suffix_(path, ".lhs"))
-      r = timui_borland_syntax_haskell(&app->context, &snap, &app->scratch,
-                                       &spans[i], &counts[i]);
-    else if (sample_has_suffix_(path, ".c") || sample_has_suffix_(path, ".h"))
-      r = timui_borland_syntax_c(&app->context, &snap, &app->scratch, &spans[i],
-                                 &counts[i]);
+    const SampleLanguageProfile *lang =
+        sample_language_for_path_(path, app->turbo);
+    if (lang && lang->tokenize)
+      r = lang->tokenize(&app->context, &snap, &app->scratch, &spans[i],
+                         &counts[i]);
     if (r != TIMUI_BORLAND_OK) {
       spans[i] = NULL;
       counts[i] = 0;
@@ -2024,11 +2027,13 @@ static void sample_complete_handle_(SampleApp *app, TimuiFrame *frame) {
           timui_borland_text_snapshot(file->text, &snap) == TIMUI_BORLAND_OK) {
         char prefix[64];
         size_t wstart = 0, wend = 0;
+        const SampleLanguageProfile *lang =
+            sample_language_for_path_(file->path, app->turbo);
         size_t plen =
-            sample_intel_word_at_(&snap, view->state.cursor, true, prefix,
-                                  sizeof prefix, &wstart, &wend);
-        app->complete_count = sample_complete_collect_(
-            app, &snap, prefix, plen, app->complete_items,
+            sample_intel_word_at_lang_(lang, &snap, view->state.cursor, true,
+                                       prefix, sizeof prefix, &wstart, &wend);
+        app->complete_count = sample_complete_collect_lang_(
+            app, lang, &snap, prefix, plen, app->complete_items,
             app->complete_details, 16);
         app->complete_prefix_len = plen;
         app->complete_word_start = wstart;

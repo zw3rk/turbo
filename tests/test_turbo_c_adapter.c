@@ -330,11 +330,21 @@ static int files_(void) {
 static int aux_spawners_(void) {
   TurboCJob job = TURBO_C_JOB_INIT;
   TurboCJobOptions options = {2000, 25, TURBO_C_OUTPUT_BYTES};
+  struct stat st;
+  char aux_dir[] = "/tmp/timui-turbo-aux-XXXXXX";
+  char source_path[512], lldb_path[512], fake_lsp_path[512];
+  const char *old_path;
+  char saved_path[8192], new_path[8192];
+  int n, fd;
+
   CHECK(unsetenv("OPENCODE_CONFIG_CONTENT") == 0);
   CHECK(unsetenv("XDG_DATA_HOME") == 0);
   CHECK(unsetenv("XDG_CONFIG_HOME") == 0);
   CHECK(unsetenv("TIMUI_ED_BIN") == 0);
-  /* 1. Ed spawner: exact argv, IDLE/overflow enforcement, no parent setenv */
+  turbo_c_remove_tree_("/tmp/timui-ed-empty", 0u);
+  turbo_c_remove_tree_("/tmp/timui-ed-data", 0u);
+  /* 1. Ed spawner: exact argv, IDLE/overflow enforcement, no parent setenv,
+   * and no static temporary directories */
   CHECK(turbo_c_ed_job_start(&job, self, "model;$(touch marker)",
                              "prompt;$(touch marker)", options,
                              UINT64_MAX - options.timeout_ms) ==
@@ -356,11 +366,15 @@ static int aux_spawners_(void) {
   CHECK(turbo_c_ed_job_start(&job, self, "m", "p", options, clock_()) ==
         TURBO_C_BUSY);
   CHECK(turbo_c_job_release(&job) == TURBO_C_OK);
-  /* 2. HTTP spawner: cli:<bin> routing and IDLE/argument validation */
+  CHECK(lstat("/tmp/timui-ed-empty", &st) < 0 && errno == ENOENT);
+  CHECK(lstat("/tmp/timui-ed-data", &st) < 0 && errno == ENOENT);
+
+  /* 2. HTTP spawner: cli:<bin> routing, IDLE/argument validation,
+   * loopback connection failure and shell-injection resistance */
   {
     char cli_ep[4096];
-    int n = snprintf(cli_ep, sizeof cli_ep, "cli:%s", self);
-    CHECK(n > 0 && (size_t)n < sizeof cli_ep);
+    int n_cli = snprintf(cli_ep, sizeof cli_ep, "cli:%s", self);
+    CHECK(n_cli > 0 && (size_t)n_cli < sizeof cli_ep);
     CHECK(turbo_c_ed_http_start(&job, "openai", cli_ep, "gpt-test",
                                 "OPENAI_API_KEY", "", options,
                                 clock_()) == TURBO_C_INVALID_ARGUMENT);
@@ -372,18 +386,146 @@ static int aux_spawners_(void) {
           strstr(job.output, "ARG:hello world\n"));
     CHECK(turbo_c_job_release(&job) == TURBO_C_OK);
   }
-  /* 3. Debugger spawner: validates $CC via turbo_c_command_parse */
+  CHECK(mkdtemp(aux_dir));
+  (void)unlink("/tmp/timui-injected");
+  CHECK(turbo_c_ed_http_start(
+            &job, "openai", "http://127.0.0.1:1/v1/chat/completions",
+            "gpt;$(touch /tmp/timui-injected)",
+            "KEY;$(touch /tmp/timui-injected)", "hello injection test", options,
+            clock_()) == TURBO_C_OK);
+  CHECK(wait_(&job) == 0 && job.outcome == TURBO_C_JOB_EXITED &&
+        job.exit_code != 0);
+  CHECK(lstat("/tmp/timui-injected", &st) < 0 && errno == ENOENT);
+  CHECK(turbo_c_job_release(&job) == TURBO_C_OK);
+
+  /* 3. Debugger spawner: validates $CC via turbo_c_command_parse,
+   * executes fake lldb from PATH on valid C source */
   CHECK(setenv("CC", "cc; touch marker", 1) == 0);
   CHECK(turbo_c_debug_step_start(&job, "source.c", 10, 1, 1, options,
                                  clock_()) == TURBO_C_INVALID_ARGUMENT);
   CHECK(job.state == TURBO_C_JOB_IDLE);
   CHECK(unsetenv("CC") == 0);
-  /* 4. LSP spawner: validates arguments and overflow bounds */
+
+  n = snprintf(source_path, sizeof source_path, "%s/source.c", aux_dir);
+  CHECK(n > 0 && (size_t)n < sizeof source_path);
+  fd = open(source_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  CHECK(fd >= 0);
+  {
+    const char c_code[] = "int main(void) { int x = 42; return 0; }\n";
+    CHECK(write(fd, c_code, sizeof c_code - 1u) ==
+          (ssize_t)(sizeof c_code - 1u));
+    CHECK(close(fd) == 0);
+  }
+
+  n = snprintf(lldb_path, sizeof lldb_path, "%s/lldb", aux_dir);
+  CHECK(n > 0 && (size_t)n < sizeof lldb_path);
+  fd = open(lldb_path, O_WRONLY | O_CREAT | O_TRUNC, 0700);
+  CHECK(fd >= 0);
+  {
+    const char lldb_script[] =
+        "#!/bin/sh\n"
+        "printf 'frame #0: 0x0001 main at source.c:2\\n(int) x = 42\\n'\n"
+        "echo \"$@\"\n";
+    CHECK(write(fd, lldb_script, sizeof lldb_script - 1u) ==
+          (ssize_t)(sizeof lldb_script - 1u));
+    CHECK(close(fd) == 0);
+    CHECK(chmod(lldb_path, 0700) == 0);
+  }
+
+  old_path = getenv("PATH");
+  if (old_path) {
+    n = snprintf(saved_path, sizeof saved_path, "%s", old_path);
+    CHECK(n > 0 && (size_t)n < sizeof saved_path);
+    n = snprintf(new_path, sizeof new_path, "%s:%s", aux_dir, old_path);
+    CHECK(n > 0 && (size_t)n < sizeof new_path);
+  } else {
+    n = snprintf(new_path, sizeof new_path, "%s", aux_dir);
+    CHECK(n > 0 && (size_t)n < sizeof new_path);
+  }
+  CHECK(setenv("PATH", new_path, 1) == 0);
+
+  CHECK(turbo_c_debug_step_start(&job, source_path, 2, 1, 1, options,
+                                 clock_()) == TURBO_C_OK);
+  CHECK(wait_(&job) == 0 && job.outcome == TURBO_C_JOB_EXITED &&
+        job.exit_code == 0);
+  CHECK(strstr(job.output, "frame #0") && strstr(job.output, "(int) x = 42"));
+  CHECK(turbo_c_job_release(&job) == TURBO_C_OK);
+
+  /* 4. LSP spawner: validates arguments, and queries fake LSP server */
+  n = snprintf(fake_lsp_path, sizeof fake_lsp_path, "%s/fake_lsp", aux_dir);
+  CHECK(n > 0 && (size_t)n < sizeof fake_lsp_path);
+  fd = open(fake_lsp_path, O_WRONLY | O_CREAT | O_TRUNC, 0700);
+  CHECK(fd >= 0);
+  {
+    const char py_fake_lsp[] =
+        "#!/usr/bin/env python3\n"
+        "import sys, json\n"
+        "def send(msg):\n"
+        "    b = json.dumps(msg).encode('utf-8')\n"
+        "    sys.stdout.buffer.write(f'Content-Length: "
+        "{len(b)}\\r\\n\\r\\n'.encode('ascii') + b)\n"
+        "    sys.stdout.buffer.flush()\n"
+        "def recv():\n"
+        "    cl = 0\n"
+        "    while True:\n"
+        "        line = sys.stdin.buffer.readline()\n"
+        "        if not line: return None\n"
+        "        s = line.decode('ascii', errors='replace').strip()\n"
+        "        if not s: break\n"
+        "        if s.lower().startswith('content-length:'):\n"
+        "            cl = int(s.split(':', 1)[1].strip())\n"
+        "    if cl <= 0: return None\n"
+        "    return json.loads(sys.stdin.buffer.read(cl).decode('utf-8', "
+        "errors='replace'))\n"
+        "lang_id = ''\n"
+        "while True:\n"
+        "    msg = recv()\n"
+        "    if not msg: break\n"
+        "    mid = msg.get('id')\n"
+        "    method = msg.get('method')\n"
+        "    if mid == 1:\n"
+        "        send({'jsonrpc': '2.0', 'id': 1, 'result': {'capabilities': "
+        "{}}})\n"
+        "    elif method == 'textDocument/didOpen':\n"
+        "        lang_id = msg.get('params', {}).get('textDocument', "
+        "{}).get('languageId', '')\n"
+        "    elif mid == 2 or method == 'textDocument/hover':\n"
+        "        pos = msg.get('params', {}).get('position', {})\n"
+        "        line = pos.get('line', 0)\n"
+        "        col = pos.get('character', 0)\n"
+        "        send({'jsonrpc': '2.0', 'id': 2, 'result': {'contents': "
+        "{'value': f'LSP_OK:{lang_id}:{line}:{col}'}}})\n"
+        "        break\n";
+    CHECK(write(fd, py_fake_lsp, sizeof py_fake_lsp - 1u) ==
+          (ssize_t)(sizeof py_fake_lsp - 1u));
+    CHECK(close(fd) == 0);
+    CHECK(chmod(fake_lsp_path, 0700) == 0);
+  }
+
   CHECK(turbo_c_lsp_query_start(&job, "", "source.c", 0, 0, options,
                                 clock_()) == TURBO_C_INVALID_ARGUMENT);
   CHECK(turbo_c_lsp_query_start(&job, "hover", "source.c", 0, 0, options,
                                 UINT64_MAX - options.timeout_ms) ==
         TURBO_C_INVALID_ARGUMENT);
+  CHECK(turbo_c_lsp_query_start_lang(&job, NULL, NULL, "", "source.c", 0, 0,
+                                     options,
+                                     clock_()) == TURBO_C_INVALID_ARGUMENT);
+
+  CHECK(turbo_c_lsp_query_start_lang(&job, fake_lsp_path, "scheme", "hover",
+                                     source_path, 7, 14, options,
+                                     clock_()) == TURBO_C_OK);
+  CHECK(wait_(&job) == 0 && job.outcome == TURBO_C_JOB_EXITED &&
+        job.exit_code == 0);
+  CHECK(strstr(job.output, "LSP_OK:scheme:7:14"));
+  CHECK(turbo_c_job_release(&job) == TURBO_C_OK);
+
+  if (old_path)
+    CHECK(setenv("PATH", saved_path, 1) == 0);
+  else
+    CHECK(unsetenv("PATH") == 0);
+
+  turbo_c_remove_tree_(aux_dir, 0u);
+  CHECK(lstat(aux_dir, &st) < 0 && errno == ENOENT);
   return 0;
 }
 int main(int argc, char **argv) {

@@ -678,12 +678,89 @@ class Samples(unittest.TestCase):
     def test_public_facade_only(self):
         for name in ("borland_editor.c", "turbo_c.c", "borland_sample.h",
                      "borland_sample_effects.h", "borland_sample_search.h",
-                     "borland_sample_demo.h", "borland_sample_intelligence.h"):
+                     "borland_sample_demo.h", "borland_sample_intelligence.h",
+                     "borland_sample_languages.h"):
             source = (Path(ARGS.root) / "examples" / name).read_text()
             for forbidden in ("TimuiBorlandTextEdit", "timui_borland_workbench_pack(",
                               "timui_borland_editor_reduce(", "system(", "popen(",
                               "../src/", "->transport", "->frame", "->cells"):
                 self.assertNotIn(forbidden, source)
+
+    def test_pluggable_languages_scheme_and_prolog(self):
+        with tempfile.TemporaryDirectory(prefix="timui-pluggable-") as d:
+            # 1. Opening a Chez Scheme file (test.ss)
+            scheme_path = Path(d) / "test.ss"
+            scheme_path.write_bytes(b"(define (fib-step n)\n  (call/cc (lambda (k) n)))\n")
+            with self.interactive("borland_editor", scheme_path) as (p, fd, wire, wait):
+                fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+                self.assertTrue(wait(lambda: b"fib-step" in wire))
+                # Verify Alt-O (\x1bo) Symbol Outline lists fib-step and pressing \r jumps to fib-step (line 1)
+                wire.clear()
+                os.write(fd, b"\x1bo")
+                self.assertTrue(wait(lambda: b"Symbol Outline" in wire and b"fib-step" in wire))
+                wire.clear()
+                os.write(fd, b"\r")
+                self.assertTrue(wait(lambda: b"to fib-step" in wire and b"1)" in wire))
+                # Verify Alt-I (\x1bi) Hover on fib-step shows [fn] (define (fib-step n)
+                wire.clear()
+                os.write(fd, b"\x1bi")
+                self.assertTrue(wait(lambda: b"[fn] (define (fib-step n)" in wire))
+                # Move to call/cc (line 2, col 4) and press Alt-I (\x1bi) to verify Chez Scheme builtin doc (call/cc proc)
+                wire.clear()
+                os.write(fd, b"\x1b[B\x1b[H\x1b[C\x1b[C\x1b[C\x1b[C\x1bi")
+                self.assertTrue(wait(lambda: b"(call/cc proc)" in wire))
+                # Quit
+                os.write(fd, b"\x1bx")
+                self.assertTrue(wait(lambda: p.poll() is not None))
+                self.assertEqual(p.returncode, 0)
+
+            # 2. Opening a Prolog file (rules.pl)
+            prolog_path = Path(d) / "rules.pl"
+            prolog_path.write_bytes(b"ancestor(X, Y) :- parent(X, Y).\n")
+            with self.interactive("borland_editor", prolog_path) as (p, fd, wire, wait):
+                fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+                self.assertTrue(wait(lambda: b"ancestor" in wire))
+                # Verify Alt-O (\x1bo) Symbol Outline lists ancestor and pressing \r jumps to ancestor (line 1)
+                wire.clear()
+                os.write(fd, b"\x1bo")
+                self.assertTrue(wait(lambda: b"Symbol Outline" in wire and b"ancestor" in wire))
+                wire.clear()
+                os.write(fd, b"\r")
+                self.assertTrue(wait(lambda: b"to ancestor" in wire and b"1)" in wire))
+                # Verify Alt-I (\x1bi) Hover on ancestor shows [fn] ancestor(X, Y) :- parent(X, Y).
+                wire.clear()
+                os.write(fd, b"\x1bi")
+                self.assertTrue(wait(lambda: b"[fn] ancestor(X, Y) :- parent(" in wire and b"Y)." in wire))
+                # Quit
+                os.write(fd, b"\x1bx")
+                self.assertTrue(wait(lambda: p.poll() is not None))
+                self.assertEqual(p.returncode, 0)
+
+            # 3. Verify that in turbo_c, opening a .hs file does NOT use Haskell syntax highlighting
+            haskell_path = Path(d) / "test.hs"
+            haskell_path.write_bytes(b"module Main where\n\nfib :: Int -> Int\nfib 0 = 0\n")
+            with self.interactive("turbo_c", haskell_path) as (p, fd, wire, wait):
+                fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+                self.assertTrue(wait(lambda: b"test.hs" in wire))
+                # Open About Turbo C dialog (Alt-Space, then 'a')
+                wire.clear()
+                os.write(fd, b"\x1b a")
+                self.assertTrue(wait(lambda: b"About Turbo C" in wire))
+                self.assertNotIn(b"Haskell", bytes(wire))
+                wire.clear()
+                os.write(fd, b"\x1b")
+                self.assertTrue(wait(lambda: b"test.hs" in wire))
+                # Symbol Outline on .hs file in turbo_c finds no top-level symbols (treated as C11)
+                wire.clear()
+                os.write(fd, b"\x1bo")
+                self.assertTrue(wait(lambda: b"Symbol Outline" in wire and b"top-level" in wire and b"found" in wire))
+                wire.clear()
+                os.write(fd, b"\x1b")
+                self.assertTrue(wait(lambda: b"test.hs" in wire))
+                wire.clear()
+                os.write(fd, b"\x1bx")
+                self.assertTrue(wait(lambda: p.poll() is not None))
+                self.assertEqual(p.returncode, 0)
 
 
 if __name__ == "__main__":

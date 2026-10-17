@@ -600,22 +600,26 @@ turbo_c_debug_step_start(TurboCJob *job, const char *source_path,
   return turbo_c_spawn_argv_(job, argv, options, now_ms);
 }
 
-/* Queries clangd via JSON-RPC over stdio using 0-based line and 0-based UTF-16
- * character offset (`line0`, `utf16_col0`), matching the LSP 3.17 Position
- * specification. */
-static inline TurboCResult turbo_c_lsp_query_start(
-    TurboCJob *job, const char *mode, const char *source_path, size_t line0,
-    size_t utf16_col0, TurboCJobOptions options, uint64_t now_ms) {
+/* Queries LSP server via JSON-RPC over stdio using 0-based line and 0-based
+ * UTF-16 character offset (`line0`, `utf16_col0`), matching the LSP 3.17
+ * Position specification. Defaults to clangd and C language ID when null or
+ * empty. */
+static inline TurboCResult turbo_c_lsp_query_start_lang(
+    TurboCJob *job, const char *lsp_bin, const char *lang_id, const char *mode,
+    const char *source_path, size_t line0, size_t utf16_col0,
+    TurboCJobOptions options, uint64_t now_ms) {
   static const char py_lsp[] =
       "import sys, os, json, subprocess, urllib.parse\n"
-      "mode, path, line, col = sys.argv[1], os.path.abspath(sys.argv[2]), "
-      "int(sys.argv[3]), int(sys.argv[4])\n"
+      "lsp_bin, lang_id, mode, path, line, col = sys.argv[1], sys.argv[2], "
+      "sys.argv[3], os.path.abspath(sys.argv[4]), int(sys.argv[5]), "
+      "int(sys.argv[6])\n"
       "uri = 'file://' + urllib.parse.quote(path)\n"
       "root = 'file://' + urllib.parse.quote(os.path.dirname(path))\n"
       "try:\n"
       "  text = open(path, 'r', errors='replace').read()\n"
-      "  p = subprocess.Popen(['clangd', '--log=error', "
-      "'--background-index=false'], stdin=subprocess.PIPE, "
+      "  cmd = [lsp_bin, '--log=error', '--background-index=false'] if "
+      "os.path.basename(lsp_bin) == 'clangd' else [lsp_bin]\n"
+      "  p = subprocess.Popen(cmd, stdin=subprocess.PIPE, "
       "stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)\n"
       "except Exception:\n"
       "  sys.exit(1)\n"
@@ -639,7 +643,8 @@ static inline TurboCResult turbo_c_lsp_query_start(
       "recv()\n"
       "send({'jsonrpc':'2.0','method':'initialized','params':{}})\n"
       "send({'jsonrpc':'2.0','method':'textDocument/didOpen','params':{"
-      "'textDocument':{'uri':uri,'languageId':'c','version':1,'text':text}}})\n"
+      "'textDocument':{'uri':uri,'languageId':lang_id,'version':1,'text':text}}"
+      "})\n"
       "m = 'textDocument/hover' if mode == 'hover' else "
       "'textDocument/definition'\n"
       "send({'jsonrpc':'2.0','id':2,'method':m,'params':{'textDocument':{'uri':"
@@ -662,9 +667,14 @@ static inline TurboCResult turbo_c_lsp_query_start(
       "      print(f'DEF:{urllib.parse.unquote(u[7:]) if "
       "u.startswith(\"file://\") else path}:{ln+1}')\n"
       "    break\n"
-      "p.kill()\n";
+      "try:\n"
+      "  p.kill()\n"
+      "except Exception:\n"
+      "  pass\n";
+  const char *bin = (lsp_bin && lsp_bin[0]) ? lsp_bin : "clangd";
+  const char *lang = (lang_id && lang_id[0]) ? lang_id : "c";
   char line_arg[32], col_arg[32];
-  char *argv[8];
+  char *argv[10];
 
   if (!mode || !mode[0] || !turbo_c_path_valid_(source_path))
     return TURBO_C_INVALID_ARGUMENT;
@@ -674,12 +684,21 @@ static inline TurboCResult turbo_c_lsp_query_start(
   argv[0] = (char *)"python3";
   argv[1] = (char *)"-c";
   argv[2] = (char *)py_lsp;
-  argv[3] = (char *)mode;
-  argv[4] = (char *)source_path;
-  argv[5] = line_arg;
-  argv[6] = col_arg;
-  argv[7] = NULL;
+  argv[3] = (char *)bin;
+  argv[4] = (char *)lang;
+  argv[5] = (char *)mode;
+  argv[6] = (char *)source_path;
+  argv[7] = line_arg;
+  argv[8] = col_arg;
+  argv[9] = NULL;
   return turbo_c_spawn_argv_(job, argv, options, now_ms);
+}
+
+static inline TurboCResult turbo_c_lsp_query_start(
+    TurboCJob *job, const char *mode, const char *source_path, size_t line0,
+    size_t utf16_col0, TurboCJobOptions options, uint64_t now_ms) {
+  return turbo_c_lsp_query_start_lang(job, "clangd", "c", mode, source_path,
+                                      line0, utf16_col0, options, now_ms);
 }
 
 static inline uint64_t turbo_c_add_ms_(uint64_t now, uint64_t delta) {

@@ -711,7 +711,11 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
       timui_borland_text_snapshot(active_file->text, &doc_snap) ==
           TIMUI_BORLAND_OK) {
     SampleSymbol syms[24];
-    size_t scount = sample_language_c11_.parse_outline(&doc_snap, syms, 24);
+    const SampleLanguageProfile *lang = sample_language_for_path_(
+        active_file ? active_file->path : NULL, app->turbo);
+    size_t scount = (lang && lang->parse_outline)
+                        ? lang->parse_outline(&doc_snap, syms, 24)
+                        : 0;
     doc_ptr = doc_snap.bytes.ptr;
     doc_bytes = doc_snap.length > 1800u ? 1800u : doc_snap.length;
     for (i = 0; i < scount && outline_at + 80 < sizeof(outline_buf); ++i) {
@@ -897,11 +901,14 @@ static int sample_complete_open_(SampleApp *app, SampleModel *model,
   if (!view || !file || !file->text ||
       timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  prefix_len = sample_intel_word_at_(&snap, view->state.cursor, true, prefix,
-                                     sizeof prefix, &wstart, &wend);
-  app->complete_count =
-      sample_complete_collect_(app, &snap, prefix, prefix_len,
-                               app->complete_items, app->complete_details, 16);
+  const SampleLanguageProfile *lang =
+      sample_language_for_path_(file->path, app->turbo);
+  prefix_len =
+      sample_intel_word_at_lang_(lang, &snap, view->state.cursor, true, prefix,
+                                 sizeof prefix, &wstart, &wend);
+  app->complete_count = sample_complete_collect_lang_(
+      app, lang, &snap, prefix, prefix_len, app->complete_items,
+      app->complete_details, 16);
   app->complete_prefix_len = prefix_len;
   app->complete_word_start = wstart;
   app->complete_selected = 0;
@@ -924,13 +931,16 @@ static int sample_goto_def_(SampleApp *app, SampleModel *model,
   if (!view || !file || !file->text ||
       timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  wlen = sample_intel_word_at_(&snap, view->state.cursor, false, word,
-                               sizeof word, NULL, NULL);
+  const SampleLanguageProfile *lang =
+      sample_language_for_path_(file->path, app->turbo);
+  wlen = sample_intel_word_at_lang_(lang, &snap, view->state.cursor, false,
+                                    word, sizeof word, NULL, NULL);
   if (!wlen) {
     sample_message_(app, "Go to Definition: no identifier under cursor", false);
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   }
-  scount = sample_language_c11_.parse_outline(&snap, syms, 64);
+  scount =
+      (lang && lang->parse_outline) ? lang->parse_outline(&snap, syms, 64) : 0;
   for (i = 0; i < scount; ++i) {
     if (!strcmp(syms[i].name, word)) {
       TimuiBorlandEditorState cand = view->state;
@@ -948,24 +958,26 @@ static int sample_goto_def_(SampleApp *app, SampleModel *model,
       return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
     }
   }
-  /* Also query clangd LSP in background for cross-file / header definitions */
+  /* Also query LSP in background for cross-file / header definitions */
   {
     size_t line0 = 0, utf16_col0 = 0;
     char msg[128];
     bool started = false;
-    if (sample_lsp_utf16_pos_(&snap, view->state.cursor, &line0, &utf16_col0)) {
+    if (lang && lang->lsp_server_bin && lang->lsp_language_id &&
+        sample_lsp_utf16_pos_(&snap, view->state.cursor, &line0, &utf16_col0)) {
       TurboCJobOptions opt = {5000, 80, TURBO_C_OUTPUT_BYTES};
       if (app->lsp_job.state == TURBO_C_JOB_DONE)
         (void)turbo_c_job_release(&app->lsp_job);
       if (app->lsp_job.state == TURBO_C_JOB_IDLE &&
-          turbo_c_lsp_query_start(&app->lsp_job, "def", file->path, line0,
-                                  utf16_col0, opt,
-                                  timui_now_ms()) == TURBO_C_OK)
+          turbo_c_lsp_query_start_lang(
+              &app->lsp_job, lang->lsp_server_bin, lang->lsp_language_id, "def",
+              file->path, line0, utf16_col0, opt, timui_now_ms()) == TURBO_C_OK)
         started = true;
     }
     if (started)
       (void)snprintf(msg, sizeof msg,
-                     "Go to Definition: querying clangd for '%s'...", word);
+                     "Go to Definition: querying %s for '%s'...",
+                     lang->lsp_server_bin, word);
     else
       (void)snprintf(msg, sizeof msg,
                      "Go to Definition: '%s' not found in buffer", word);
@@ -988,13 +1000,16 @@ static int sample_hover_(SampleApp *app, SampleModel *model,
   if (!view || !file || !file->text ||
       timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  wlen = sample_intel_word_at_(&snap, view->state.cursor, false, word,
-                               sizeof word, NULL, NULL);
+  const SampleLanguageProfile *lang =
+      sample_language_for_path_(file->path, app->turbo);
+  wlen = sample_intel_word_at_lang_(lang, &snap, view->state.cursor, false,
+                                    word, sizeof word, NULL, NULL);
   if (!wlen) {
     sample_message_(app, "Hover: no symbol under cursor", false);
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   }
-  scount = sample_language_c11_.parse_outline(&snap, syms, 64);
+  scount =
+      (lang && lang->parse_outline) ? lang->parse_outline(&snap, syms, 64) : 0;
   for (i = 0; i < scount; ++i) {
     if (!strcmp(syms[i].name, word)) {
       char msg[192];
@@ -1007,35 +1022,36 @@ static int sample_hover_(SampleApp *app, SampleModel *model,
       break;
     }
   }
-  if (!found_local) {
-    for (i = 0; i < sizeof(sample_std_docs_) / sizeof(sample_std_docs_[0]);
-         ++i) {
-      if (!strcmp(sample_std_docs_[i].name, word)) {
-        sample_message_(app, sample_std_docs_[i].signature, false);
-        sample_log_message_(app, sample_std_docs_[i].signature);
+  if (!found_local && lang && lang->builtin_docs) {
+    for (i = 0; i < lang->builtin_doc_count; ++i) {
+      if (!strcmp(lang->builtin_docs[i].name, word)) {
+        sample_message_(app, lang->builtin_docs[i].signature, false);
+        sample_log_message_(app, lang->builtin_docs[i].signature);
         found_local = true;
         break;
       }
     }
   }
-  /* Query clangd LSP in background when not resolved locally */
+  /* Query LSP in background when not resolved locally */
   if (!found_local) {
     size_t line0 = 0, utf16_col0 = 0;
     char msg[128];
     bool started = false;
-    if (sample_lsp_utf16_pos_(&snap, view->state.cursor, &line0, &utf16_col0)) {
+    if (lang && lang->lsp_server_bin && lang->lsp_language_id &&
+        sample_lsp_utf16_pos_(&snap, view->state.cursor, &line0, &utf16_col0)) {
       TurboCJobOptions opt = {5000, 80, TURBO_C_OUTPUT_BYTES};
       if (app->lsp_job.state == TURBO_C_JOB_DONE)
         (void)turbo_c_job_release(&app->lsp_job);
       if (app->lsp_job.state == TURBO_C_JOB_IDLE &&
-          turbo_c_lsp_query_start(&app->lsp_job, "hover", file->path, line0,
-                                  utf16_col0, opt,
-                                  timui_now_ms()) == TURBO_C_OK)
+          turbo_c_lsp_query_start_lang(&app->lsp_job, lang->lsp_server_bin,
+                                       lang->lsp_language_id, "hover",
+                                       file->path, line0, utf16_col0, opt,
+                                       timui_now_ms()) == TURBO_C_OK)
         started = true;
     }
     if (started)
-      (void)snprintf(msg, sizeof msg, "Hover: querying clangd for '%s'...",
-                     word);
+      (void)snprintf(msg, sizeof msg, "Hover: querying %s for '%s'...",
+                     lang->lsp_server_bin, word);
     else
       (void)snprintf(msg, sizeof msg, "Hover: no local doc for '%s'", word);
     sample_message_(app, msg, false);
@@ -1055,7 +1071,10 @@ static int sample_outline_open_(SampleApp *app, SampleModel *model,
   if (!view || !file || !file->text ||
       timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  scount = sample_language_c11_.parse_outline(&snap, syms, 32);
+  const SampleLanguageProfile *lang =
+      sample_language_for_path_(file->path, app->turbo);
+  scount =
+      (lang && lang->parse_outline) ? lang->parse_outline(&snap, syms, 32) : 0;
   app->outline_count = scount;
   app->outline_selected = 0;
   body[0] = '\0';

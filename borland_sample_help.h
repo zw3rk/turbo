@@ -70,7 +70,43 @@ static int sample_help_(SampleApp *app, SampleModel *model,
       return 0;
     at += (size_t)n;
   }
-  if (!sample_dialog_(app, model, action, SAMPLE_SPAN("Help: Esc/F1 closes"),
+  if (app->run_supported) {
+    at = 0;
+    n = snprintf(
+        text, sizeof text,
+        "  --- File & Workspace -------------------------------------------\n"
+        "  F1          Help                 F2          Save file\n"
+        "  F3          Open file            Alt-X       Quit IDE\n"
+        "  Alt-F3      Close window         F5          Zoom / unzoom\n"
+        "  F6 / Alt-N  Next window          Shift-F6    Previous window\n"
+        "  F10         Menu bar             Alt-Space   System menu\n"
+        "\n"
+        "  --- Editing & Search -------------------------------------------\n"
+        "  Ctrl-F      Find text            Ctrl-R      Replace all\n"
+        "  F11         Undo                 F12         Redo\n"
+        "  Ctrl-Ins    Copy selection       Shift-Del   Cut selection\n"
+        "  Shift-Ins   Paste clipboard      Ins         Overwrite mode\n"
+        "\n"
+        "  --- Compiler, Run & Docks --------------------------------------\n"
+        "  F9 / Alt-F9 Compile / Make       Ctrl-F9     %s\n"
+        "  Alt-0       Workspace dock       Alt-M       Messages dock\n"
+        "  Alt-E       Ed AI dock           Alt-A       Ask Ed\n"
+        "%s",
+        app->turbo ? "Build & Run program" : "Run (Turbo C only)",
+        app->args.emacs_keys
+            ? "\n"
+              "  --- Emacs Keys (--keys emacs) "
+              "----------------------------------\n"
+              "  Ctrl-A/E    Line start/end       Ctrl-B/F    Left/right\n"
+              "  Ctrl-P/N    Up/down              Ctrl-K/Y    Kill/yank\n"
+            : "");
+    if (n < 0 || (size_t)n >= sizeof text)
+      return 0;
+    at = (size_t)n;
+  }
+  if (!sample_dialog_(app, model, action,
+                      app->run_supported ? SAMPLE_SPAN("Help")
+                                         : SAMPLE_SPAN("Help: Esc/F1 closes"),
                       false, (TimuiBorlandSpan){text, at}, true))
     return 0;
   app->help_visible = app->modal && app->path_document != NULL;
@@ -79,15 +115,13 @@ static int sample_help_(SampleApp *app, SampleModel *model,
 static int sample_about_(SampleApp *app, SampleModel *model,
                          const TimuiBorlandWorkbenchAction *action) {
   static const char turbo_text[] =
-      "          zw3rk Turbo C IDE (timui.h)\n"
-      "              Version 0.4.0 (2026)\n"
-      "       Copyright (c) 2026 zw3rk pte. ltd.\n"
-      "     C11 / Haskell Syntax + OpenCode Ed Dock\n";
+      "                 Turbo C IDE\n"
+      "             Version 0.4.0 (2026)\n"
+      "       Copyright (c) 2026 zw3rk pte. ltd.\n";
   static const char editor_text[] =
-      "          zw3rk Text Editor (timui.h)\n"
-      "              Version 0.4.0 (2026)\n"
-      "       Copyright (c) 2026 zw3rk pte. ltd.\n"
-      "     C11 / Haskell Syntax + OpenCode Ed Dock\n";
+      "                 Text Editor\n"
+      "             Version 0.4.0 (2026)\n"
+      "       Copyright (c) 2026 zw3rk pte. ltd.\n";
   const char *body = app->turbo ? turbo_text : editor_text;
   if (app->about_visible)
     return sample_close_(app, model, action);

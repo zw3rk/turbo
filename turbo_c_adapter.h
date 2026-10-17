@@ -332,14 +332,15 @@ static inline TurboCResult turbo_c_ed_job_start(TurboCJob *job, const char *bin,
                                                 const char *prompt,
                                                 TurboCJobOptions options,
                                                 uint64_t now_ms) {
-  char *argv[8];
+  char *argv[12];
   int fds[2] = {-1, -1}, error = 0, actions_ready = 0, attr_ready = 0;
   posix_spawn_file_actions_t actions;
   posix_spawnattr_t attr;
   sigset_t empty, defaults;
   TurboCJob value = TURBO_C_JOB_INIT;
   extern char **environ;
-  const char *resolved_bin = bin && bin[0] ? bin : "opencode";
+  int custom_bin = bin && bin[0] != '\0';
+  const char *resolved_bin = custom_bin ? bin : "opencode";
   const char *resolved_model =
       model && model[0] ? model : "opencode/deepseek-v4.1-flash-free";
   if (!job || !prompt || !prompt[0] || !options.timeout_ms ||
@@ -349,18 +350,52 @@ static inline TurboCResult turbo_c_ed_job_start(TurboCJob *job, const char *bin,
     return TURBO_C_INVALID_ARGUMENT;
   if (job->state != TURBO_C_JOB_IDLE && job->state != TURBO_C_JOB_DONE)
     return TURBO_C_BUSY;
-  (void)setenv("OPENCODE_CONFIG_CONTENT",
-               "{\"snapshot\":false,\"small_model\":\"opencode/"
-               "deepseek-v4.1-flash-free\"}",
-               0);
-  argv[0] = (char *)resolved_bin;
-  argv[1] = (char *)"run";
-  argv[2] = (char *)"--title";
-  argv[3] = (char *)"Ed";
-  argv[4] = (char *)"-m";
-  argv[5] = (char *)resolved_model;
-  argv[6] = (char *)prompt;
-  argv[7] = NULL;
+  (void)setenv(
+      "OPENCODE_CONFIG_CONTENT",
+      "{\"snapshot\":false,\"lsp\":false,\"small_model\":\"opencode/"
+      "deepseek-v4.1-flash-free\",\"agent\":{\"build\":{\"tools\":{\"bash\":"
+      "false,\"edit\":false,\"write\":false,\"patch\":false,\"Read\":false,"
+      "\"read\":false,\"glob\":false,\"grep\":false,\"list\":false,\"task\":"
+      "false,\"todowrite\":false,\"webfetch\":false,\"websearch\":false,"
+      "\"codesearch\":false,\"skill\":false}}}}",
+      1);
+  if (!custom_bin) {
+    const char *home = getenv("HOME");
+    (void)mkdir("/tmp/timui-ed-empty", 0700);
+    (void)mkdir("/tmp/timui-ed-data", 0700);
+    (void)mkdir("/tmp/timui-ed-data/opencode", 0700);
+    if (home && home[0]) {
+      char src[512];
+      (void)snprintf(src, sizeof src, "%s/.local/share/opencode/auth.json",
+                     home);
+      (void)symlink(src, "/tmp/timui-ed-data/opencode/auth.json");
+      (void)snprintf(src, sizeof src, "%s/.local/share/opencode/account.json",
+                     home);
+      (void)symlink(src, "/tmp/timui-ed-data/opencode/account.json");
+    }
+    (void)setenv("XDG_DATA_HOME", "/tmp/timui-ed-data", 1);
+    (void)setenv("XDG_CONFIG_HOME", "/tmp/timui-ed-empty", 1);
+    argv[0] = (char *)resolved_bin;
+    argv[1] = (char *)"run";
+    argv[2] = (char *)"--pure";
+    argv[3] = (char *)"--dir";
+    argv[4] = (char *)"/tmp/timui-ed-empty";
+    argv[5] = (char *)"--title";
+    argv[6] = (char *)"Ed";
+    argv[7] = (char *)"-m";
+    argv[8] = (char *)resolved_model;
+    argv[9] = (char *)prompt;
+    argv[10] = NULL;
+  } else {
+    argv[0] = (char *)resolved_bin;
+    argv[1] = (char *)"run";
+    argv[2] = (char *)"--title";
+    argv[3] = (char *)"Ed";
+    argv[4] = (char *)"-m";
+    argv[5] = (char *)resolved_model;
+    argv[6] = (char *)prompt;
+    argv[7] = NULL;
+  }
   value.options = options;
   value.deadline_ms = now_ms + options.timeout_ms;
   value.last_now_ms = now_ms;
@@ -449,23 +484,55 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
     return turbo_c_ed_job_start(job, bin, model, prompt, options, now_ms);
 
   const char *resolved_prov = provider && provider[0] ? provider : "opencode";
-  if (!strcmp(resolved_prov, "openai") || !strcmp(resolved_prov, "anthropic")) {
+  int is_opencode_go = !strcmp(resolved_prov, "opencode-go") ||
+                       (model && !strncmp(model, "opencode-go/", 12));
+  if (is_opencode_go || !strcmp(resolved_prov, "openai") ||
+      !strcmp(resolved_prov, "anthropic")) {
     char script[2048];
     const char *resolved_ep =
-        endpoint && endpoint[0] ? endpoint
+        is_opencode_go ? "https://opencode.ai/zen/go/v1/chat/completions"
+        : endpoint && endpoint[0] ? endpoint
         : !strcmp(resolved_prov, "anthropic")
             ? "https://api.anthropic.com/v1/messages"
             : "https://api.openai.com/v1/chat/completions";
-    const char *resolved_mod = model && model[0] ? model
-                               : !strcmp(resolved_prov, "anthropic")
-                                   ? "claude-3-5-sonnet-20241022"
-                                   : "gpt-4o";
-    const char *resolved_key = api_key_env && api_key_env[0] ? api_key_env
-                               : !strcmp(resolved_prov, "anthropic")
-                                   ? "ANTHROPIC_API_KEY"
-                                   : "OPENAI_API_KEY";
+    const char *resolved_mod =
+        is_opencode_go
+            ? (model && !strncmp(model, "opencode-go/", 12) ? model + 12
+               : model && model[0]                          ? model
+                                   : "deepseek-v4.1-flash")
+        : model && model[0]                   ? model
+        : !strcmp(resolved_prov, "anthropic") ? "claude-3-5-sonnet-20241022"
+                                              : "gpt-4o";
+    const char *resolved_key =
+        is_opencode_go
+            ? (api_key_env && api_key_env[0] ? api_key_env : "OPENCODE_API_KEY")
+        : api_key_env && api_key_env[0]       ? api_key_env
+        : !strcmp(resolved_prov, "anthropic") ? "ANTHROPIC_API_KEY"
+                                              : "OPENAI_API_KEY";
 
-    if (!strcmp(resolved_prov, "anthropic")) {
+    if (is_opencode_go) {
+      (void)snprintf(
+          script, sizeof script,
+          "K=\"$(eval \"echo \\${%s:-}\")\"\n"
+          "if [ -z \"$K\" ] && [ -f "
+          "\"$HOME/.local/share/opencode/auth.json\" ]; then\n"
+          "  K=$(python3 -c 'import json,os; "
+          "d=json.load(open(os.path.expanduser(\"~/.local/share/opencode/"
+          "auth.json\"))); print(d.get(\"opencode\",{}).get(\"key\",\"\"))' "
+          "2>/dev/null)\n"
+          "fi\n"
+          "B=$(python3 -c 'import sys, json; print(json.dumps({\"model\": "
+          "sys.argv[1], \"messages\": [{\"role\": \"user\", \"content\": "
+          "sys.argv[2]}]}))' \"%s\" \"$1\" 2>/dev/null)\n"
+          "curl -sS --max-time 45 -H \"Content-Type: application/json\" -H "
+          "\"Authorization: Bearer $K\" -H \"x-opencode-session: "
+          "ses_timui_ed\" \"%s\" -d \"$B\" | "
+          "python3 -c 'import sys, json; d=json.load(sys.stdin); "
+          "print(d[\"choices\"][0][\"message\"][\"content\"]) if \"choices\" "
+          "in d else print(d.get(\"error\", {}).get(\"message\", str(d)))' "
+          "2>/dev/null",
+          resolved_key, resolved_mod, resolved_ep);
+    } else if (!strcmp(resolved_prov, "anthropic")) {
       (void)snprintf(
           script, sizeof script,
           "K=\"$(eval \"echo \\${%s:-}\")\"\n"

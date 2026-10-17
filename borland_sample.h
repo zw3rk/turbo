@@ -139,6 +139,7 @@ typedef struct {
   SampleConfirmation quit_confirmation[SAMPLE_FILES];
   size_t quit_count;
   char status[256], error[256];
+  uint64_t status_set_ms;
   char messages_text[4096];
   size_t messages_len;
   bool ed_config_visible;
@@ -230,6 +231,7 @@ static void sample_message_(SampleApp *app, const char *message, bool failed) {
     n = sizeof app->status - 1u;
   memcpy(app->status, message, n);
   app->status[n] = 0;
+  app->status_set_ms = timui_now_ms();
   if (failed) {
     memcpy(app->error, app->status, n + 1u);
     if (app->args.demo)
@@ -702,7 +704,7 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
   /* The facade owns a local clipboard. Terminal bracketed paste still works. */
   config.external_clipboard = false;
   config.files = sample_files_(app, entries);
-  sample_menu_config_(&config);
+  sample_menu_config_(app, &config);
   app->editor_config = config;
   app->editor_config.files = (TimuiBorlandFileList){NULL, 0, {NULL, 0}};
   if (timui_borland_workbench_editor_create(
@@ -900,6 +902,143 @@ static int sample_command_help_(SampleApp *app, TimuiFrame *frame,
   (void)timui_text_block(frame, rect, spans, at, options);
   return 1;
 }
+static void sample_paint_chrome_extras_(SampleApp *app,
+                                        TimuiCellBuffer *buffer) {
+  SampleModel model;
+  size_t i;
+  if (!app->workbench || !sample_model_(app, &model))
+    return;
+  /* 1. Modified indicator on active dirty editor window & Workspace sidebar. */
+  if (app->run_supported && !app->modal &&
+      model.value.workspace.window_count > 0) {
+    const char *mod_glyph = app->args.ascii ? "*" : "\342\230\274";
+    size_t mod_len = app->args.ascii ? 1u : 3u;
+    const TimuiBorlandWindowState *w =
+        &model.windows[model.value.workspace.window_count - 1u];
+    if (w->scope_id == 1 && w->id == model.value.workspace.active_window) {
+      size_t v;
+      for (v = 0; v < model.value.view_count; ++v) {
+        if (model.views[v].state.view_id == w->view_id) {
+          SampleFile *f =
+              sample_file_(app, model.views[v].state.document_id,
+                           model.views[v].state.document_generation);
+          if (f && f->text && timui_borland_text_dirty(f->text)) {
+            int by = w->rect.y + w->rect.h - 1;
+            int bx = w->rect.x + 2;
+            if (by > 0 && by < buffer->h - 1 && bx > 0 &&
+                bx + 2 < w->rect.x + w->rect.w && bx + 2 < buffer->w) {
+              TimuiCell *existing = timui_cells_get(buffer, bx, by);
+              if (existing && (existing->codepoint == 0x2550u ||
+                               existing->codepoint == '-')) {
+                TimuiStyle ms = {existing->fg, existing->bg, existing->attrs};
+                timui_draw_text(buffer, bx, by, (TimuiStr){mod_glyph, mod_len},
+                                ms);
+              }
+            }
+          }
+          break;
+        }
+      }
+    }
+    if (app->dock_left && app->dock_layout.left.pane.w > 4) {
+      TimuiRect lp = app->dock_layout.left.pane;
+      for (i = 0; i < app->file_count && (int)i + 1 < lp.h; ++i) {
+        if (app->files[i].text &&
+            timui_borland_text_dirty(app->files[i].text)) {
+          int tx = lp.x + lp.w - 2;
+          int ty = lp.y + 1 + (int)i;
+          if (tx > lp.x + 1 + (int)strlen(app->files[i].title)) {
+            TimuiCell *c = timui_cells_get(buffer, tx, ty);
+            if (c && c->codepoint == ' ') {
+              TimuiStyle s = {0xffff55u, c->bg, TIMUI_ATTR_BOLD};
+              timui_draw_text(buffer, tx, ty, (TimuiStr){"*", 1}, s);
+            }
+          }
+        }
+      }
+    }
+  }
+  /* 2. Field prompt labels on 60x7 Search (Find / Replace) dialog cards. */
+  if (app->modal && model.value.workspace.window_count > 0 &&
+      model.value.view_count > 0) {
+    const TimuiBorlandWindowState *mw =
+        &model.windows[model.value.workspace.window_count - 1u];
+    const TimuiBorlandWorkbenchEditorView *mv =
+        &model.views[model.value.view_count - 1u];
+    if (((*mv).frame_flags & TIMUI_BORLAND_FRAME_CARD) &&
+        !mv->options.read_only && mw->rect.h == 7 && mw->rect.w >= 24 &&
+        app->search.request) {
+      TimuiStyle lbl_style = {0x000000u, 0xaaaaaau, 0};
+      TimuiStyle key_style = {0xffff55u, 0xaaaaaau, TIMUI_ATTR_BOLD};
+      const char *label =
+          app->search.replacement ? "New text:" : "Text to find:";
+      if (label) {
+        int lx = mw->rect.x + 3;
+        int ly = mw->rect.y + 1;
+        size_t llen = strlen(label);
+        timui_draw_text(buffer, lx, ly, (TimuiStr){label, llen}, lbl_style);
+        timui_draw_text(buffer, lx, ly, (TimuiStr){label, 1}, key_style);
+        if (app->search.request && app->search.replacement &&
+            app->search.query_len > 0 && mw->rect.w > 30) {
+          char find_info[64];
+          int fn = snprintf(
+              find_info, sizeof find_info, "(Find: %.*s)",
+              (int)(app->search.query_len > 20 ? 20 : app->search.query_len),
+              app->search.query);
+          if (fn > 0) {
+            size_t flen = (size_t)fn;
+            int fx = mw->rect.x + mw->rect.w - 3 - (int)flen;
+            if (fx > lx + (int)llen + 2)
+              timui_draw_text(buffer, fx, ly, (TimuiStr){find_info, flen},
+                              lbl_style);
+          }
+        }
+      }
+    }
+    /* 3. Classic Borland Turbo Vision Cyan Help Window styling in interactive
+     * mode. */
+    if (app->help_visible && app->run_supported) {
+      TimuiRect hr = mw->rect;
+      int x, y;
+      uint32_t cyan_bg = 0x00aaaau;
+      for (y = hr.y; y < hr.y + hr.h && y < buffer->h; ++y) {
+        if (y < 0)
+          continue;
+        for (x = hr.x; x < hr.x + hr.w && x < buffer->w; ++x) {
+          TimuiCell *c = timui_cells_get(buffer, x, y);
+          if (!c)
+            continue;
+          bool on_border = (x == hr.x || x == hr.x + hr.w - 1 || y == hr.y ||
+                            y == hr.y + hr.h - 1);
+          c->bg = cyan_bg;
+          if (on_border) {
+            c->fg = 0xffffffu;
+          } else {
+            int rel_x = x - (hr.x + 1);
+            TimuiCell *line_start = timui_cells_get(buffer, hr.x + 3, y);
+            bool is_header = line_start && line_start->codepoint == '-';
+            if (is_header) {
+              c->fg = 0xffffffu;
+              c->attrs |= TIMUI_ATTR_BOLD;
+            } else if ((rel_x >= 2 && rel_x < 14) ||
+                       (rel_x >= 35 && rel_x < 47)) {
+              c->fg = 0xffff55u;
+              c->attrs |= TIMUI_ATTR_BOLD;
+            } else {
+              c->fg = 0x000000u;
+            }
+          }
+        }
+      }
+      if (hr.w > 36 && hr.y + hr.h - 1 < buffer->h) {
+        static const char hint[] = " Esc/F1 Close  PgUp/PgDn Scroll ";
+        TimuiStyle hs = {0xffff55u, cyan_bg, TIMUI_ATTR_BOLD};
+        timui_draw_text(buffer, hr.x + 3, hr.y + hr.h - 1,
+                        (TimuiStr){hint, sizeof(hint) - 1u}, hs);
+      }
+    }
+  }
+}
 static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root) {
   TimuiCellBuffer *buffer = timui_frame_buffer(frame);
   TimuiResolvedStyle status_style;
@@ -907,6 +1046,7 @@ static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root) {
                                TIMUI_BORLAND_PART_STATUS, 0, NULL, NULL, NULL,
                                &status_style) != TIMUI_BORLAND_OK)
     return 0;
+  sample_paint_chrome_extras_(app, buffer);
   if (root.h > 0) {
     /* Keep the facade's last-row position/dirty/refusal status visible.
      * Tiny terminals collapse to one application row. */
@@ -1263,20 +1403,42 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
   if (ended != TIMUI_OK && ended != TIMUI_ERR_WOULD_BLOCK)
     ok = 0;
   timui_borland_workbench_proposal_release(&proposal);
+  if (app->run_supported && !app->modal && app->status[0] && !app->error[0] &&
+      (strncmp(app->status, "Saved", 5) == 0 ||
+       strncmp(app->status, "compiler:", 9) == 0 ||
+       strncmp(app->status, "Run ", 4) == 0 ||
+       strncmp(app->status, "Find", 4) == 0 ||
+       strncmp(app->status, "Cancelled Search", 16) == 0 ||
+       strncmp(app->status, "Replace All", 11) == 0 ||
+       strncmp(app->status, "Opened", 6) == 0 ||
+       strncmp(app->status, "Reopened", 8) == 0) &&
+      app->status_set_ms > 0 && now_ms > app->status_set_ms + 3000u) {
+    app->status[0] = 0;
+    timui_request_redraw(app->ui);
+  }
   if (timui_borland_workbench_queue_pop(&queue, &proposal) ==
       TIMUI_BORLAND_OK) {
     uint64_t rev_before = sample_revisions_(app);
     bool was_modal = app->modal;
-    TimuiBorlandWorkbenchOutcome outcome =
-        timui_borland_workbench_update(app->workbench, &proposal, &box);
-    if (outcome.accepted && !was_modal && !app->modal && !app->error[0] &&
+    char status_before[sizeof app->status];
+    bool had_transient_status =
         (strncmp(app->status, "Saved", 5) == 0 ||
          strncmp(app->status, "compiler:", 9) == 0 ||
-         strncmp(app->status, "Run ", 4) == 0) &&
-        sample_revisions_(app) != rev_before)
-      app->status[0] = 0;
+         strncmp(app->status, "Run ", 4) == 0 ||
+         strncmp(app->status, "Find", 4) == 0 ||
+         strncmp(app->status, "Cancelled Search", 16) == 0 ||
+         strncmp(app->status, "Replace All", 11) == 0 ||
+         strncmp(app->status, "Opened", 6) == 0 ||
+         strncmp(app->status, "Reopened", 8) == 0);
+    memcpy(status_before, app->status, sizeof status_before);
+    TimuiBorlandWorkbenchOutcome outcome =
+        timui_borland_workbench_update(app->workbench, &proposal, &box);
     if (!sample_outcome_(app, &outcome, box))
       ok = 0;
+    if (outcome.accepted && !was_modal && !app->modal && !app->error[0] &&
+        had_transient_status && strcmp(app->status, status_before) == 0 &&
+        sample_revisions_(app) != rev_before)
+      app->status[0] = 0;
     timui_borland_workbench_outbox_release(&box);
     timui_request_redraw(app->ui);
   }

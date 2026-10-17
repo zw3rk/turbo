@@ -3,7 +3,8 @@
  * The sample graph is immutable. Configure owns a copy of every definition. */
 #ifndef TIMUI_BORLAND_SAMPLE_MENUS_H
 #define TIMUI_BORLAND_SAMPLE_MENUS_H
-static void sample_menu_config_(TimuiBorlandWorkbenchEditorConfig *config) {
+static void sample_menu_config_(const SampleApp *app,
+                                TimuiBorlandWorkbenchEditorConfig *config) {
   static const TimuiBorlandMenuEntry root[] = {
       {0, 2, SAMPLE_SPAN("File"), 'f', false},
       {0, 3, SAMPLE_SPAN("Edit"), 'e', false},
@@ -11,6 +12,28 @@ static void sample_menu_config_(TimuiBorlandWorkbenchEditorConfig *config) {
       {0, 7, SAMPLE_SPAN("Compile"), 'c', false},
       {0, 5, SAMPLE_SPAN("Window"), 'w', false},
       {0, 6, SAMPLE_SPAN("Help"), 'h', false}};
+  static const TimuiBorlandMenuEntry root_sys_unicode[] = {
+      {0, 8, SAMPLE_SPAN("\342\211\241"), ' ', false},
+      {0, 2, SAMPLE_SPAN("File"), 'f', false},
+      {0, 3, SAMPLE_SPAN("Edit"), 'e', false},
+      {0, 4, SAMPLE_SPAN("Search"), 's', false},
+      {0, 7, SAMPLE_SPAN("Compile"), 'c', false},
+      {0, 5, SAMPLE_SPAN("Window"), 'w', false},
+      {0, 6, SAMPLE_SPAN("Help"), 'h', false}};
+  static const TimuiBorlandMenuEntry root_sys_ascii[] = {
+      {0, 8, SAMPLE_SPAN("="), ' ', false},
+      {0, 2, SAMPLE_SPAN("File"), 'f', false},
+      {0, 3, SAMPLE_SPAN("Edit"), 'e', false},
+      {0, 4, SAMPLE_SPAN("Search"), 's', false},
+      {0, 7, SAMPLE_SPAN("Compile"), 'c', false},
+      {0, 5, SAMPLE_SPAN("Window"), 'w', false},
+      {0, 6, SAMPLE_SPAN("Help"), 'h', false}};
+  static const TimuiBorlandMenuEntry sys[] = {
+      {SAMPLE_ABOUT, 0, {NULL, 0}, 0, false},
+      {0, 0, {NULL, 0}, 0, true},
+      {SAMPLE_CONFIGURE_ED, 0, {NULL, 0}, 0, false},
+      {0, 0, {NULL, 0}, 0, true},
+      {SAMPLE_QUIT, 0, {NULL, 0}, 0, false}};
   static const TimuiBorlandMenuEntry file[] = {
       {SAMPLE_OPEN, 0, {NULL, 0}, 0, false},
       {TIMUI_BORLAND_COMMAND_SAVE, 0, {NULL, 0}, 0, false},
@@ -60,8 +83,32 @@ static void sample_menu_config_(TimuiBorlandWorkbenchEditorConfig *config) {
       {5, window, sizeof window / sizeof window[0]},
       {6, help, sizeof help / sizeof help[0]},
       {7, compile, sizeof compile / sizeof compile[0]}};
-  config->menus = menus;
-  config->menu_count = sizeof menus / sizeof menus[0];
+  static const TimuiBorlandMenuDefinition menus_sys_unicode[] = {
+      {1, root_sys_unicode,
+       sizeof root_sys_unicode / sizeof root_sys_unicode[0]},
+      {2, file, sizeof file / sizeof file[0]},
+      {3, edit, sizeof edit / sizeof edit[0]},
+      {4, search, sizeof search / sizeof search[0]},
+      {5, window, sizeof window / sizeof window[0]},
+      {6, help, sizeof help / sizeof help[0]},
+      {7, compile, sizeof compile / sizeof compile[0]},
+      {8, sys, sizeof sys / sizeof sys[0]}};
+  static const TimuiBorlandMenuDefinition menus_sys_ascii[] = {
+      {1, root_sys_ascii, sizeof root_sys_ascii / sizeof root_sys_ascii[0]},
+      {2, file, sizeof file / sizeof file[0]},
+      {3, edit, sizeof edit / sizeof edit[0]},
+      {4, search, sizeof search / sizeof search[0]},
+      {5, window, sizeof window / sizeof window[0]},
+      {6, help, sizeof help / sizeof help[0]},
+      {7, compile, sizeof compile / sizeof compile[0]},
+      {8, sys, sizeof sys / sizeof sys[0]}};
+  if (app && app->run_supported) {
+    config->menus = app->args.ascii ? menus_sys_ascii : menus_sys_unicode;
+    config->menu_count = sizeof menus_sys_unicode / sizeof menus_sys_unicode[0];
+  } else {
+    config->menus = menus;
+    config->menu_count = sizeof menus / sizeof menus[0];
+  }
   config->menu_root_id = 1;
   config->menu_bar = true;
 }

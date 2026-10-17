@@ -209,7 +209,7 @@ class Samples(unittest.TestCase):
                 os.write(fd, b"A\x1bOR" + os.fsencode(second) + b"\rE")
                 self.assertTrue(wait(lambda: b"Esecond" in wire))
                 os.write(fd, b"\x1bx")
-                self.assertTrue(wait(lambda: b"Unsaved changes" in wire))
+                self.assertTrue(wait(lambda: b"Unsaved" in wire and b"changes" in wire))
                 self.assertIsNone(p.poll())
                 # A new edit invalidates the prior all-document confirmation.
                 previous_screen = bytes(wire)

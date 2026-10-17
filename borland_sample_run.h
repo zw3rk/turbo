@@ -9,8 +9,12 @@ static int sample_ui_open_(SampleApp *app, const TimuiConfig *config,
                            const TimuiOutputOptions *output) {
   TimuiTheme theme = timui_borland_theme();
   TimuiBorlandAppearance appearance = timui_borland_appearance(app->args.ascii);
-  TimuiResult result =
-      timui_open_bounded(config, output, timui_now_ms() + 1000, &app->ui);
+  TimuiResult result;
+  if (app->run_supported) {
+    appearance.parts[TIMUI_BORLAND_PART_TITLE_ACTIVE].padding = 1;
+    appearance.parts[TIMUI_BORLAND_PART_TITLE_INACTIVE].padding = 1;
+  }
+  result = timui_open_bounded(config, output, timui_now_ms() + 1000, &app->ui);
   if ((result != TIMUI_OK && result != TIMUI_ERR_WOULD_BLOCK) ||
       timui_routed_input_configure(app->ui, true) != TIMUI_OK ||
       timui_borland_style_install(&app->context, app->ui, &app->style, &theme,

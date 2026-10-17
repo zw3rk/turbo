@@ -127,7 +127,8 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
               action->request.command_id == SAMPLE_OPEN ||
               action->request.command_id == SAMPLE_ABOUT ||
               action->request.command_id == SAMPLE_ASK_ED ||
-              action->request.command_id == SAMPLE_CONFIGURE_ED;
+              action->request.command_id == SAMPLE_CONFIGURE_ED ||
+              action->request.kind == TIMUI_BORLAND_WORKBENCH_SEARCH || replace;
   int target_w = action->request.command_id == SAMPLE_ABOUT          ? 56
                  : action->request.command_id == SAMPLE_CONFIGURE_ED ? 64
                  : read_only                                         ? 72

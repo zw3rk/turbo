@@ -511,14 +511,27 @@ class Samples(unittest.TestCase):
                 with self.interactive(name, path, env) as (p, fd, wire, wait):
                     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
                     self.assertTrue(wait(lambda: b"main" in wire))
-                    # Open Help -> About... and verify no "Borland" in title or body
-                    os.write(fd, b"\x1bh")
+                    # Open System Menu (Alt-Space) -> About... and verify License & no "Borland"
+                    os.write(fd, b"\x1b ")
                     self.assertTrue(wait(lambda: b"bout" in wire))
                     wire.clear()
                     os.write(fd, b"a")
-                    self.assertTrue(wait(lambda: b"zw3rk" in wire))
+                    self.assertTrue(wait(lambda: b"zw3rk" in wire and b"Apache License 2.0" in wire))
                     self.assertNotIn(b"Borland", bytes(wire))
+                    wire.clear()
                     os.write(fd, b"\x1b")
+                    self.assertTrue(wait(lambda: len(wire) > 0))
+                    # Open System Menu (Alt-Space) -> Configure Ed... and verify 3-field form
+                    wire.clear()
+                    os.write(fd, b"\x1b ")
+                    self.assertTrue(wait(lambda: b"onfigure Ed" in wire))
+                    wire.clear()
+                    os.write(fd, b"c")
+                    self.assertTrue(wait(lambda: b"ndpoint:" in wire and b"PI Key :" in wire and b"odel ID:" in wire))
+                    # Switch to Model ID field (Tab twice), clear with Ctrl-U, type model, press Enter
+                    wire.clear()
+                    os.write(fd, b"\t\t\x15opencode/deepseek-v4.1-flash-free\r")
+                    self.assertTrue(wait(lambda: len(wire) > 0))
                     # Open Ask Ed inline dock input
                     os.write(fd, b"\x1ba")
                     self.assertTrue(wait(lambda: b"Ask Ed" in wire))

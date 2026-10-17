@@ -114,14 +114,15 @@ static int sample_help_(SampleApp *app, SampleModel *model,
 }
 static int sample_about_(SampleApp *app, SampleModel *model,
                          const TimuiBorlandWorkbenchAction *action) {
-  static const char turbo_text[] =
-      "                 Turbo C IDE\n"
-      "             Version 0.4.0 (2026)\n"
-      "       Copyright (c) 2026 zw3rk pte. ltd.\n";
+  static const char turbo_text[] = "                 Turbo C IDE\n"
+                                   "             Version 0.4.0 (2026)\n"
+                                   "       Copyright (c) 2026 zw3rk pte. ltd.\n"
+                                   "      License: APL2 (Apache License 2.0)\n";
   static const char editor_text[] =
       "                 Text Editor\n"
       "             Version 0.4.0 (2026)\n"
-      "       Copyright (c) 2026 zw3rk pte. ltd.\n";
+      "       Copyright (c) 2026 zw3rk pte. ltd.\n"
+      "      License: APL2 (Apache License 2.0)\n";
   const char *body = app->turbo ? turbo_text : editor_text;
   if (app->about_visible)
     return sample_close_(app, model, action);

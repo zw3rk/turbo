@@ -483,43 +483,61 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
   if (bin && bin[0])
     return turbo_c_ed_job_start(job, bin, model, prompt, options, now_ms);
 
+  const char *ep_in = endpoint && endpoint[0] ? endpoint : "";
+  if (!strncmp(ep_in, "cli:", 4) || !strcmp(ep_in, "cli") ||
+      !strcmp(ep_in, "opencode")) {
+    const char *cli_bin = !strncmp(ep_in, "cli:", 4) ? ep_in + 4 : NULL;
+    while (cli_bin && *cli_bin == ' ')
+      ++cli_bin;
+    return turbo_c_ed_job_start(job, (cli_bin && cli_bin[0]) ? cli_bin : NULL,
+                                model, prompt, options, now_ms);
+  }
+
   const char *resolved_prov = provider && provider[0] ? provider : "opencode";
+  int is_http_ep =
+      !strncmp(ep_in, "http://", 7) || !strncmp(ep_in, "https://", 8);
   int is_opencode_go = !strcmp(resolved_prov, "opencode-go") ||
-                       (model && !strncmp(model, "opencode-go/", 12));
-  if (is_opencode_go || !strcmp(resolved_prov, "openai") ||
-      !strcmp(resolved_prov, "anthropic")) {
+                       (model && !strncmp(model, "opencode-go/", 12)) ||
+                       (is_http_ep && strstr(ep_in, "opencode.ai") != NULL);
+  int is_anthropic = !strcmp(resolved_prov, "anthropic") ||
+                     (is_http_ep && strstr(ep_in, "/v1/messages") != NULL &&
+                      strstr(ep_in, "/chat/completions") == NULL);
+
+  if (is_opencode_go || is_anthropic || is_http_ep ||
+      !strcmp(resolved_prov, "openai")) {
     char script[2048];
     const char *resolved_ep =
-        is_opencode_go ? "https://opencode.ai/zen/go/v1/chat/completions"
-        : endpoint && endpoint[0] ? endpoint
-        : !strcmp(resolved_prov, "anthropic")
-            ? "https://api.anthropic.com/v1/messages"
-            : "https://api.openai.com/v1/chat/completions";
+        is_http_ep       ? ep_in
+        : is_opencode_go ? "https://opencode.ai/zen/go/v1/chat/completions"
+        : is_anthropic   ? "https://api.anthropic.com/v1/messages"
+                         : "https://api.openai.com/v1/chat/completions";
     const char *resolved_mod =
         is_opencode_go
             ? (model && !strncmp(model, "opencode-go/", 12) ? model + 12
+               : model && !strncmp(model, "opencode/", 9)   ? model + 9
                : model && model[0]                          ? model
                                    : "deepseek-v4.1-flash")
-        : model && model[0]                   ? model
-        : !strcmp(resolved_prov, "anthropic") ? "claude-3-5-sonnet-20241022"
-                                              : "gpt-4o";
-    const char *resolved_key =
-        is_opencode_go
-            ? (api_key_env && api_key_env[0] ? api_key_env : "OPENCODE_API_KEY")
-        : api_key_env && api_key_env[0]       ? api_key_env
-        : !strcmp(resolved_prov, "anthropic") ? "ANTHROPIC_API_KEY"
-                                              : "OPENAI_API_KEY";
+        : model && model[0] ? model
+        : is_anthropic      ? "claude-3-5-sonnet-20241022"
+                            : "gpt-4o";
+    const char *resolved_key = api_key_env && api_key_env[0] ? api_key_env
+                               : is_opencode_go ? "OPENCODE_API_KEY"
+                               : is_anthropic   ? "ANTHROPIC_API_KEY"
+                                                : "OPENAI_API_KEY";
 
     if (is_opencode_go) {
       (void)snprintf(
           script, sizeof script,
           "K=\"$(eval \"echo \\${%s:-}\")\"\n"
-          "if [ -z \"$K\" ] && [ -f "
-          "\"$HOME/.local/share/opencode/auth.json\" ]; then\n"
-          "  K=$(python3 -c 'import json,os; "
+          "if [ -z \"$K\" ]; then K=\"%s\"; fi\n"
+          "if [ \"$K\" = \"OPENCODE_API_KEY\" ] || [ \"$K\" = "
+          "\"OPENAI_API_KEY\" ] || [ -z \"$K\" ]; then\n"
+          "  if [ -f \"$HOME/.local/share/opencode/auth.json\" ]; then\n"
+          "    K=$(python3 -c 'import json,os; "
           "d=json.load(open(os.path.expanduser(\"~/.local/share/opencode/"
           "auth.json\"))); print(d.get(\"opencode\",{}).get(\"key\",\"\"))' "
           "2>/dev/null)\n"
+          "  fi\n"
           "fi\n"
           "B=$(python3 -c 'import sys, json; print(json.dumps({\"model\": "
           "sys.argv[1], \"messages\": [{\"role\": \"user\", \"content\": "
@@ -531,11 +549,13 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
           "print(d[\"choices\"][0][\"message\"][\"content\"]) if \"choices\" "
           "in d else print(d.get(\"error\", {}).get(\"message\", str(d)))' "
           "2>/dev/null",
-          resolved_key, resolved_mod, resolved_ep);
-    } else if (!strcmp(resolved_prov, "anthropic")) {
+          resolved_key, resolved_key, resolved_mod, resolved_ep);
+    } else if (is_anthropic) {
       (void)snprintf(
           script, sizeof script,
           "K=\"$(eval \"echo \\${%s:-}\")\"\n"
+          "if [ -z \"$K\" ] && [ \"%s\" != \"ANTHROPIC_API_KEY\" ]; then "
+          "K=\"%s\"; fi\n"
           "B=$(python3 -c 'import sys, json; print(json.dumps({\"model\": "
           "sys.argv[1], \"max_tokens\": 4096, \"messages\": [{\"role\": "
           "\"user\", \"content\": sys.argv[2]}]}))' \"%s\" \"$1\" "
@@ -547,11 +567,13 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
           "print(d[\"content\"][0][\"text\"]) if \"content\" in d and "
           "isinstance(d[\"content\"], list) and len(d[\"content\"]) > 0 else "
           "print(d.get(\"error\", {}).get(\"message\", str(d)))' 2>/dev/null",
-          resolved_key, resolved_mod, resolved_ep);
+          resolved_key, resolved_key, resolved_key, resolved_mod, resolved_ep);
     } else {
       (void)snprintf(
           script, sizeof script,
           "K=\"$(eval \"echo \\${%s:-}\")\"\n"
+          "if [ -z \"$K\" ] && [ \"%s\" != \"OPENAI_API_KEY\" ] && [ \"%s\" != "
+          "\"OPENCODE_API_KEY\" ]; then K=\"%s\"; fi\n"
           "B=$(python3 -c 'import sys, json; print(json.dumps({\"model\": "
           "sys.argv[1], \"messages\": [{\"role\": \"user\", \"content\": "
           "sys.argv[2]}]}))' \"%s\" \"$1\" 2>/dev/null)\n"
@@ -561,7 +583,8 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
           "print(d[\"choices\"][0][\"message\"][\"content\"]) if \"choices\" "
           "in d else print(d.get(\"error\", {}).get(\"message\", str(d)))' "
           "2>/dev/null",
-          resolved_key, resolved_mod, resolved_ep);
+          resolved_key, resolved_key, resolved_key, resolved_key, resolved_mod,
+          resolved_ep);
     }
 
     char *argv[6];

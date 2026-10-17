@@ -130,7 +130,7 @@ typedef struct {
   int compile_exit;
   TurboCJobOutcome compile_outcome;
   bool compile_finished;
-  bool run_supported;
+  bool run_supported, tty_session;
   SampleRunPhase run_phase;
   TurboCRun run;
   char run_directory[64], run_executable[80];
@@ -143,6 +143,9 @@ typedef struct {
   char messages_text[4096];
   size_t messages_len;
   bool ed_config_visible;
+  int ed_config_field, ed_cfg_caret_x, ed_cfg_caret_y;
+  char ed_cfg_buf[3][256];
+  size_t ed_cfg_len[3];
   char ed_provider[32];
   char ed_endpoint[256];
   char ed_model[128];
@@ -478,6 +481,16 @@ static void sample_ed_config_load_(SampleApp *app) {
       (void)snprintf(app->ed_key_env, sizeof app->ed_key_env, "%s", buf + 8);
   }
   fclose(fp);
+  if (!strcmp(app->ed_provider, "opencode") &&
+      !strcmp(app->ed_endpoint, "https://api.openai.com/v1/chat/completions")) {
+    (void)snprintf(app->ed_provider, sizeof app->ed_provider, "%s",
+                   "opencode-go");
+    (void)snprintf(app->ed_endpoint, sizeof app->ed_endpoint, "%s",
+                   "https://opencode.ai/zen/go/v1/chat/completions");
+    if (!strcmp(app->ed_key_env, "OPENAI_API_KEY"))
+      (void)snprintf(app->ed_key_env, sizeof app->ed_key_env, "%s",
+                     "OPENCODE_API_KEY");
+  }
 }
 
 #include "borland_sample_menus.h"
@@ -494,17 +507,17 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
   if (!app->ed_provider[0]) {
     const char *p = getenv("TIMUI_ED_PROVIDER");
     (void)snprintf(app->ed_provider, sizeof app->ed_provider, "%s",
-                   p && p[0] ? p : "opencode");
+                   p && p[0] ? p : "opencode-go");
     const char *ep = getenv("TIMUI_ED_ENDPOINT");
-    (void)snprintf(app->ed_endpoint, sizeof app->ed_endpoint, "%s",
-                   ep && ep[0] ? ep
-                               : "https://api.openai.com/v1/chat/completions");
+    (void)snprintf(
+        app->ed_endpoint, sizeof app->ed_endpoint, "%s",
+        ep && ep[0] ? ep : "https://opencode.ai/zen/go/v1/chat/completions");
     const char *m = getenv("TIMUI_ED_MODEL");
     (void)snprintf(app->ed_model, sizeof app->ed_model, "%s",
                    m && m[0] ? m : "opencode/deepseek-v4.1-flash-free");
     const char *k = getenv("TIMUI_ED_KEY_ENV");
     (void)snprintf(app->ed_key_env, sizeof app->ed_key_env, "%s",
-                   k && k[0] ? k : "OPENAI_API_KEY");
+                   k && k[0] ? k : "OPENCODE_API_KEY");
     if (app->run_supported)
       sample_ed_config_load_(app);
   }
@@ -1037,6 +1050,87 @@ static void sample_paint_chrome_extras_(SampleApp *app,
                         (TimuiStr){hint, sizeof(hint) - 1u}, hs);
       }
     }
+    /* 4. Clickable Apache-2.0 OSC 8 hyperlink on the About card. */
+    if (app->about_visible && mw->rect.h >= 11 && mw->rect.w >= 40) {
+      static const char lic_uri[] =
+          "https://www.apache.org/licenses/LICENSE-2.0";
+      static const char lic_lbl[] = "License: ";
+      static const char lic_txt[] = "APL2 (Apache License 2.0)";
+      TimuiStyle lbl_st = {0x000000u, 0xaaaaaau, 0};
+      TimuiStyle lnk_st = {0x0000aau, 0xaaaaaau, TIMUI_ATTR_UNDERLINE};
+      int ly = mw->rect.y + 5;
+      int lx = mw->rect.x + 3 + 6;
+      uint32_t link_id = timui_hyperlink_set(buffer, lic_uri);
+      timui_draw_text(buffer, lx, ly, (TimuiStr){lic_lbl, sizeof(lic_lbl) - 1u},
+                      lbl_st);
+      if (link_id)
+        timui_draw_text_linked(buffer, lx + (int)(sizeof(lic_lbl) - 1u), ly,
+                               (TimuiStr){lic_txt, sizeof(lic_txt) - 1u},
+                               lnk_st, link_id);
+      else
+        timui_draw_text(buffer, lx + (int)(sizeof(lic_lbl) - 1u), ly,
+                        (TimuiStr){lic_txt, sizeof(lic_txt) - 1u}, lnk_st);
+    }
+    /* 5. Multi-field Configure Ed form card (only field values are editable).
+     */
+    if (app->ed_config_visible && mw->rect.h >= 11 && mw->rect.w >= 36) {
+      static const char *const labels[3] = {
+          "Endpoint:", "API Key :", "Model ID:"};
+      static const char hint[] =
+          "Tab/Up/Down: switch field   Enter: save   cli:<cmd> for CLI";
+      TimuiStyle surface_st = {0x000000u, 0xaaaaaau, 0};
+      TimuiStyle key_st = {0xffff55u, 0xaaaaaau, TIMUI_ATTR_BOLD};
+      TimuiStyle hint_st = {0x000000u, 0xaaaaaau, 0};
+      int f_idx;
+      int lx = mw->rect.x + 3;
+      int vx = mw->rect.x + 14;
+      int vw = mw->rect.w - 17;
+      if (vw < 8)
+        vw = 8;
+      timui_draw_fill(buffer,
+                      (TimuiRect){mw->rect.x + 2, mw->rect.y + 2,
+                                  mw->rect.w - 4, mw->rect.h - 6},
+                      surface_st);
+      for (f_idx = 0; f_idx < 3; ++f_idx) {
+        int fy = mw->rect.y + 2 + f_idx * 2;
+        bool active = (app->ed_config_field == f_idx);
+        TimuiStyle val_st = {0xffffffu, active ? 0x00aaaau : 0x0000aau,
+                             active ? TIMUI_ATTR_BOLD : 0};
+        const char *val = app->ed_cfg_buf[f_idx];
+        size_t vlen = app->ed_cfg_len[f_idx];
+        size_t skip = 0;
+        if (vlen >= (size_t)vw)
+          skip = vlen - (size_t)vw + 1u;
+        timui_draw_text(buffer, lx, fy, (TimuiStr){labels[f_idx], 9},
+                        surface_st);
+        timui_draw_text(buffer, lx, fy, (TimuiStr){labels[f_idx], 1}, key_st);
+        timui_draw_fill(buffer, (TimuiRect){vx, fy, vw, 1}, val_st);
+        if (vlen > skip)
+          timui_draw_text(buffer, vx, fy, (TimuiStr){val + skip, vlen - skip},
+                          val_st);
+        if (active) {
+          int cx = vx + (int)(vlen - skip);
+          if (cx >= vx + vw)
+            cx = vx + vw - 1;
+          app->ed_cfg_caret_x = cx;
+          app->ed_cfg_caret_y = fy;
+          {
+            TimuiCell *cc = timui_cells_get(buffer, cx, fy);
+            if (cc) {
+              cc->fg = 0x000000u;
+              cc->bg = 0xffff55u;
+            }
+          }
+        }
+      }
+      if (mw->rect.w > 20) {
+        size_t hlen = sizeof(hint) - 1u;
+        if ((int)hlen > mw->rect.w - 6)
+          hlen = (size_t)(mw->rect.w - 6);
+        timui_draw_text(buffer, lx, mw->rect.y + 7, (TimuiStr){hint, hlen},
+                        hint_st);
+      }
+    }
   }
 }
 static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root) {
@@ -1321,6 +1415,112 @@ static void sample_ed_input_handle_(SampleApp *app, TimuiFrame *frame) {
     }
   }
 }
+static void sample_ed_config_handle_(SampleApp *app, TimuiFrame *frame) {
+  const TimuiRoutedEvent *events = NULL;
+  size_t count = 0, i;
+  SampleModel model;
+  TimuiRect card_rect = {0, 0, 0, 0};
+  if (!app->ed_config_visible ||
+      timui_frame_events(frame, &events, &count) != TIMUI_OK || !events ||
+      !count)
+    return;
+  if (app->workbench && sample_model_(app, &model) &&
+      model.value.workspace.window_count > 0)
+    card_rect = model.windows[model.value.workspace.window_count - 1u].rect;
+  for (i = 0; i < count; ++i) {
+    TimuiEvent ev;
+    int fld = app->ed_config_field;
+    if (fld < 0 || fld > 2)
+      fld = 0;
+    if (events[i].claimed)
+      continue;
+    ev = events[i].event;
+    if (ev.kind == TIMUI_EVENT_MOUSE) {
+      if (ev.as.mouse.pressed && !ev.as.mouse.motion && card_rect.w >= 36 &&
+          card_rect.h >= 11) {
+        int f_idx;
+        int vx = card_rect.x + 3;
+        int vw = card_rect.w - 6;
+        for (f_idx = 0; f_idx < 3; ++f_idx) {
+          int fy = card_rect.y + 2 + f_idx * 2;
+          if (ev.as.mouse.y == fy && ev.as.mouse.x >= vx &&
+              ev.as.mouse.x < vx + vw) {
+            (void)timui_frame_event_claim(frame, events[i].token);
+            app->ed_config_field = f_idx;
+            timui_request_redraw(app->ui);
+            break;
+          }
+        }
+      }
+    } else if (ev.kind == TIMUI_EVENT_KEY &&
+               ev.as.key.action != TIMUI_KEY_RELEASE) {
+      if (ev.as.key.key == TIMUI_KEY_ENTER ||
+          ev.as.key.key == TIMUI_KEY_ESCAPE ||
+          (ev.as.key.key == TIMUI_KEY_F3 && (ev.as.key.mods & TIMUI_MOD_ALT))) {
+        continue;
+      }
+      if (ev.as.key.key == TIMUI_KEY_TAB || ev.as.key.codepoint == '\t') {
+        (void)timui_frame_event_claim(frame, events[i].token);
+        if (ev.as.key.mods & TIMUI_MOD_SHIFT)
+          app->ed_config_field = (fld + 2) % 3;
+        else
+          app->ed_config_field = (fld + 1) % 3;
+        timui_request_redraw(app->ui);
+      } else if (ev.as.key.key == TIMUI_KEY_DOWN) {
+        (void)timui_frame_event_claim(frame, events[i].token);
+        app->ed_config_field = (fld + 1) % 3;
+        timui_request_redraw(app->ui);
+      } else if (ev.as.key.key == TIMUI_KEY_UP) {
+        (void)timui_frame_event_claim(frame, events[i].token);
+        app->ed_config_field = (fld + 2) % 3;
+        timui_request_redraw(app->ui);
+      } else if (ev.as.key.key == TIMUI_KEY_BACKSPACE ||
+                 ev.as.key.codepoint == 0x08 || ev.as.key.codepoint == 0x7f) {
+        (void)timui_frame_event_claim(frame, events[i].token);
+        if (app->ed_cfg_len[fld] > 0) {
+          app->ed_cfg_len[fld] = timui_grapheme_prev(
+              app->ed_cfg_buf[fld], app->ed_cfg_len[fld], app->ed_cfg_len[fld]);
+          app->ed_cfg_buf[fld][app->ed_cfg_len[fld]] = '\0';
+          timui_request_redraw(app->ui);
+        }
+      } else if ((ev.as.key.mods & TIMUI_MOD_CTRL) &&
+                 (ev.as.key.codepoint == 'u' || ev.as.key.codepoint == 'U')) {
+        (void)timui_frame_event_claim(frame, events[i].token);
+        app->ed_cfg_len[fld] = 0;
+        app->ed_cfg_buf[fld][0] = '\0';
+        timui_request_redraw(app->ui);
+      } else if (ev.as.key.mods & TIMUI_MOD_ALT) {
+        if (ev.as.key.codepoint == 'e' || ev.as.key.codepoint == 'E') {
+          (void)timui_frame_event_claim(frame, events[i].token);
+          app->ed_config_field = 0;
+          timui_request_redraw(app->ui);
+        } else if (ev.as.key.codepoint == 'a' || ev.as.key.codepoint == 'A') {
+          (void)timui_frame_event_claim(frame, events[i].token);
+          app->ed_config_field = 1;
+          timui_request_redraw(app->ui);
+        } else if (ev.as.key.codepoint == 'm' || ev.as.key.codepoint == 'M') {
+          (void)timui_frame_event_claim(frame, events[i].token);
+          app->ed_config_field = 2;
+          timui_request_redraw(app->ui);
+        }
+      }
+    } else if (ev.kind == TIMUI_EVENT_TEXT) {
+      char utf8[4];
+      int n = timui_utf8_encode(ev.as.text.codepoint, utf8);
+      (void)timui_frame_event_claim(frame, events[i].token);
+      if (n > 0 && ev.as.text.codepoint >= 0x20 &&
+          ev.as.text.codepoint != 0x7f) {
+        if (app->ed_cfg_len[fld] + (size_t)n < sizeof(app->ed_cfg_buf[fld])) {
+          memcpy(app->ed_cfg_buf[fld] + app->ed_cfg_len[fld], utf8, (size_t)n);
+          app->ed_cfg_len[fld] += (size_t)n;
+          app->ed_cfg_buf[fld][app->ed_cfg_len[fld]] = '\0';
+          timui_request_redraw(app->ui);
+        }
+      }
+    }
+  }
+}
+
 /* Controlled frame wiring. The facade owns ordered routing, editor hit math,
  * mutations, shared-view rebase, paste and clipboard state.
  * Private explicit UI time for the native clock seam; I/O keeps real time.
@@ -1364,6 +1564,8 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
     else if (!proposal) {
       if (!app->modal)
         sample_ed_input_handle_(app, frame);
+      else if (app->ed_config_visible)
+        sample_ed_config_handle_(app, frame);
       result = timui_borland_workbench_reduce(app->workbench, frame, &input,
                                               &proposal);
       if (result != TIMUI_BORLAND_BUSY && result != TIMUI_BORLAND_OK) {
@@ -1654,9 +1856,10 @@ static int borland_sample_run(int argc, char **argv, bool turbo) {
   }
   config.title = turbo ? "Turbo C" : "Borland Editor";
   config.input_fd = app->input_pipe[0] >= 0 ? app->input_pipe[0] : STDIN_FILENO;
-  app->run_supported = !args.demo && !args.frames && isatty(config.input_fd) &&
-                       isatty(config.output_fd) &&
-                       tcgetpgrp(config.input_fd) == getpgrp();
+  app->tty_session = !args.demo && !args.frames && isatty(config.input_fd) &&
+                     isatty(config.output_fd);
+  app->run_supported =
+      app->tty_session && tcgetpgrp(config.input_fd) == getpgrp();
   config.flags = TIMUI_FLAG_ALT_SCREEN | TIMUI_FLAG_MOUSE |
                  TIMUI_FLAG_MOUSE_DRAG | TIMUI_FLAG_BRACKETED_PASTE |
                  TIMUI_FLAG_HIDE_CURSOR |

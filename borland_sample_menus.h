@@ -71,6 +71,9 @@ static void sample_menu_config_(const SampleApp *app,
       {SAMPLE_CONFIGURE_ED, 0, {NULL, 0}, 0, false},
       {0, 0, {NULL, 0}, 0, true},
       {SAMPLE_ABOUT, 0, {NULL, 0}, 0, false}};
+  static const TimuiBorlandMenuEntry help_sys[] = {
+      {SAMPLE_HELP, 0, {NULL, 0}, 0, false},
+      {SAMPLE_ASK_ED, 0, {NULL, 0}, 0, false}};
   static const TimuiBorlandMenuEntry compile[] = {
       {SAMPLE_COMPILE, 0, {NULL, 0}, 0, false},
       {SAMPLE_RUN, 0, {NULL, 0}, 0, false},
@@ -90,7 +93,7 @@ static void sample_menu_config_(const SampleApp *app,
       {3, edit, sizeof edit / sizeof edit[0]},
       {4, search, sizeof search / sizeof search[0]},
       {5, window, sizeof window / sizeof window[0]},
-      {6, help, sizeof help / sizeof help[0]},
+      {6, help_sys, sizeof help_sys / sizeof help_sys[0]},
       {7, compile, sizeof compile / sizeof compile[0]},
       {8, sys, sizeof sys / sizeof sys[0]}};
   static const TimuiBorlandMenuDefinition menus_sys_ascii[] = {
@@ -99,10 +102,10 @@ static void sample_menu_config_(const SampleApp *app,
       {3, edit, sizeof edit / sizeof edit[0]},
       {4, search, sizeof search / sizeof search[0]},
       {5, window, sizeof window / sizeof window[0]},
-      {6, help, sizeof help / sizeof help[0]},
+      {6, help_sys, sizeof help_sys / sizeof help_sys[0]},
       {7, compile, sizeof compile / sizeof compile[0]},
       {8, sys, sizeof sys / sizeof sys[0]}};
-  if (app && app->run_supported) {
+  if (app && (app->tty_session || app->run_supported)) {
     config->menus = app->args.ascii ? menus_sys_ascii : menus_sys_unicode;
     config->menu_count = sizeof menus_sys_unicode / sizeof menus_sys_unicode[0];
   } else {

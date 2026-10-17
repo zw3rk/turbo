@@ -130,11 +130,11 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
               action->request.command_id == SAMPLE_CONFIGURE_ED ||
               action->request.kind == TIMUI_BORLAND_WORKBENCH_SEARCH || replace;
   int target_w = action->request.command_id == SAMPLE_ABOUT          ? 56
-                 : action->request.command_id == SAMPLE_CONFIGURE_ED ? 64
+                 : action->request.command_id == SAMPLE_CONFIGURE_ED ? 66
                  : read_only                                         ? 72
                                                                      : 60;
-  int target_h = action->request.command_id == SAMPLE_ABOUT          ? 10
-                 : action->request.command_id == SAMPLE_CONFIGURE_ED ? 10
+  int target_h = action->request.command_id == SAMPLE_ABOUT          ? 11
+                 : action->request.command_id == SAMPLE_CONFIGURE_ED ? 12
                  : read_only                                         ? 18
                  : card                                              ? 7
                                                                      : 5;
@@ -699,21 +699,21 @@ static int sample_ask_ed_submit_(SampleApp *app, SampleModel *model,
 static int
 sample_configure_ed_open_(SampleApp *app, SampleModel *model,
                           const TimuiBorlandWorkbenchAction *action) {
-  char initial[1024];
-  int n = snprintf(
-      initial, sizeof initial,
-      "provider=%s\nendpoint=%s\nmodel=%s\nkey_env=%s\n",
-      app->ed_provider[0] ? app->ed_provider : "opencode",
-      app->ed_endpoint[0] ? app->ed_endpoint
-                          : "https://api.openai.com/v1/chat/completions",
-      app->ed_model[0] ? app->ed_model : "opencode/deepseek-v4.1-flash-free",
-      app->ed_key_env[0] ? app->ed_key_env : "OPENAI_API_KEY");
-  if (n < 0 || (size_t)n >= sizeof initial)
-    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  if (!sample_dialog_(
-          app, model, action,
-          SAMPLE_SPAN("Configure Ed (provider=opencode|openai|anthropic)"),
-          false, (TimuiBorlandSpan){initial, (size_t)n}, false))
+  (void)snprintf(app->ed_cfg_buf[0], sizeof app->ed_cfg_buf[0], "%s",
+                 app->ed_endpoint[0]
+                     ? app->ed_endpoint
+                     : "https://opencode.ai/zen/go/v1/chat/completions");
+  (void)snprintf(app->ed_cfg_buf[1], sizeof app->ed_cfg_buf[1], "%s",
+                 app->ed_key_env[0] ? app->ed_key_env : "OPENCODE_API_KEY");
+  (void)snprintf(app->ed_cfg_buf[2], sizeof app->ed_cfg_buf[2], "%s",
+                 app->ed_model[0] ? app->ed_model
+                                  : "opencode/deepseek-v4.1-flash-free");
+  app->ed_cfg_len[0] = strlen(app->ed_cfg_buf[0]);
+  app->ed_cfg_len[1] = strlen(app->ed_cfg_buf[1]);
+  app->ed_cfg_len[2] = strlen(app->ed_cfg_buf[2]);
+  app->ed_config_field = 0;
+  if (!sample_dialog_(app, model, action, SAMPLE_SPAN("Configure Ed"), false,
+                      (TimuiBorlandSpan){"", 0}, true))
     return 0;
   app->ed_config_visible = true;
   return 1;
@@ -722,52 +722,32 @@ sample_configure_ed_open_(SampleApp *app, SampleModel *model,
 static int
 sample_configure_ed_submit_(SampleApp *app, SampleModel *model,
                             const TimuiBorlandWorkbenchAction *action) {
-  TimuiBorlandTextSnapshot path;
-  if (!app->modal || !app->path_document ||
-      timui_borland_text_snapshot(app->path_document, &path) !=
-          TIMUI_BORLAND_OK)
+  if (!app->modal || !app->path_document)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   sample_remove_modal_(app, model);
   if (sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK)
     return 0;
-  size_t pos = 0;
-  while (pos < path.length) {
-    size_t end = pos;
-    while (end < path.length && path.bytes.ptr[end] != '\n' &&
-           path.bytes.ptr[end] != '\r')
-      ++end;
-    const char *line = path.bytes.ptr + pos;
-    size_t len = end - pos;
-    if (len >= 9 && !strncmp(line, "provider=", 9)) {
-      size_t vlen = len - 9;
-      if (vlen >= sizeof(app->ed_provider))
-        vlen = sizeof(app->ed_provider) - 1;
-      memcpy(app->ed_provider, line + 9, vlen);
-      app->ed_provider[vlen] = '\0';
-    } else if (len >= 9 && !strncmp(line, "endpoint=", 9)) {
-      size_t vlen = len - 9;
-      if (vlen >= sizeof(app->ed_endpoint))
-        vlen = sizeof(app->ed_endpoint) - 1;
-      memcpy(app->ed_endpoint, line + 9, vlen);
-      app->ed_endpoint[vlen] = '\0';
-    } else if (len >= 6 && !strncmp(line, "model=", 6)) {
-      size_t vlen = len - 6;
-      if (vlen >= sizeof(app->ed_model))
-        vlen = sizeof(app->ed_model) - 1;
-      memcpy(app->ed_model, line + 6, vlen);
-      app->ed_model[vlen] = '\0';
-    } else if (len >= 8 && !strncmp(line, "key_env=", 8)) {
-      size_t vlen = len - 8;
-      if (vlen >= sizeof(app->ed_key_env))
-        vlen = sizeof(app->ed_key_env) - 1;
-      memcpy(app->ed_key_env, line + 8, vlen);
-      app->ed_key_env[vlen] = '\0';
-    }
-    while (end < path.length &&
-           (path.bytes.ptr[end] == '\n' || path.bytes.ptr[end] == '\r'))
-      ++end;
-    pos = end;
-  }
+  if (app->ed_cfg_buf[0][0])
+    (void)snprintf(app->ed_endpoint, sizeof app->ed_endpoint, "%s",
+                   app->ed_cfg_buf[0]);
+  if (app->ed_cfg_buf[1][0])
+    (void)snprintf(app->ed_key_env, sizeof app->ed_key_env, "%s",
+                   app->ed_cfg_buf[1]);
+  if (app->ed_cfg_buf[2][0])
+    (void)snprintf(app->ed_model, sizeof app->ed_model, "%s",
+                   app->ed_cfg_buf[2]);
+  if (!strncmp(app->ed_endpoint, "cli", 3) ||
+      !strcmp(app->ed_endpoint, "opencode"))
+    (void)snprintf(app->ed_provider, sizeof app->ed_provider, "%s", "opencode");
+  else if (strstr(app->ed_endpoint, "opencode.ai") != NULL)
+    (void)snprintf(app->ed_provider, sizeof app->ed_provider, "%s",
+                   "opencode-go");
+  else if (strstr(app->ed_endpoint, "/v1/messages") != NULL &&
+           strstr(app->ed_endpoint, "/chat/completions") == NULL)
+    (void)snprintf(app->ed_provider, sizeof app->ed_provider, "%s",
+                   "anthropic");
+  else
+    (void)snprintf(app->ed_provider, sizeof app->ed_provider, "%s", "openai");
   if (app->run_supported)
     sample_ed_config_save_(app);
   sample_log_message_(app, "Ed configured");

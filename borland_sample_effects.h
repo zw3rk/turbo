@@ -699,14 +699,14 @@ static int
 sample_configure_ed_open_(SampleApp *app, SampleModel *model,
                           const TimuiBorlandWorkbenchAction *action) {
   char initial[1024];
-  int n = snprintf(initial, sizeof initial,
-                   "provider=%s\nendpoint=%s\nmodel=%s\nkey_env=%s\n",
-                   app->ed_provider[0] ? app->ed_provider : "opencode",
-                   app->ed_endpoint[0]
-                       ? app->ed_endpoint
-                       : "https://api.openai.com/v1/chat/completions",
-                   app->ed_model[0] ? app->ed_model : "opencode/beam-free",
-                   app->ed_key_env[0] ? app->ed_key_env : "OPENAI_API_KEY");
+  int n = snprintf(
+      initial, sizeof initial,
+      "provider=%s\nendpoint=%s\nmodel=%s\nkey_env=%s\n",
+      app->ed_provider[0] ? app->ed_provider : "opencode",
+      app->ed_endpoint[0] ? app->ed_endpoint
+                          : "https://api.openai.com/v1/chat/completions",
+      app->ed_model[0] ? app->ed_model : "opencode/deepseek-v4.1-flash-free",
+      app->ed_key_env[0] ? app->ed_key_env : "OPENAI_API_KEY");
   if (n < 0 || (size_t)n >= sizeof initial)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   if (!sample_dialog_(

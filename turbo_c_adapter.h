@@ -332,7 +332,7 @@ static inline TurboCResult turbo_c_ed_job_start(TurboCJob *job, const char *bin,
                                                 const char *prompt,
                                                 TurboCJobOptions options,
                                                 uint64_t now_ms) {
-  char *argv[6];
+  char *argv[8];
   int fds[2] = {-1, -1}, error = 0, actions_ready = 0, attr_ready = 0;
   posix_spawn_file_actions_t actions;
   posix_spawnattr_t attr;
@@ -340,7 +340,8 @@ static inline TurboCResult turbo_c_ed_job_start(TurboCJob *job, const char *bin,
   TurboCJob value = TURBO_C_JOB_INIT;
   extern char **environ;
   const char *resolved_bin = bin && bin[0] ? bin : "opencode";
-  const char *resolved_model = model && model[0] ? model : "opencode/beam-free";
+  const char *resolved_model =
+      model && model[0] ? model : "opencode/deepseek-v4.1-flash-free";
   if (!job || !prompt || !prompt[0] || !options.timeout_ms ||
       !options.kill_grace_ms || !options.output_limit ||
       options.output_limit > TURBO_C_OUTPUT_BYTES ||
@@ -348,12 +349,18 @@ static inline TurboCResult turbo_c_ed_job_start(TurboCJob *job, const char *bin,
     return TURBO_C_INVALID_ARGUMENT;
   if (job->state != TURBO_C_JOB_IDLE && job->state != TURBO_C_JOB_DONE)
     return TURBO_C_BUSY;
+  (void)setenv("OPENCODE_CONFIG_CONTENT",
+               "{\"snapshot\":false,\"small_model\":\"opencode/"
+               "deepseek-v4.1-flash-free\"}",
+               0);
   argv[0] = (char *)resolved_bin;
   argv[1] = (char *)"run";
-  argv[2] = (char *)"-m";
-  argv[3] = (char *)resolved_model;
-  argv[4] = (char *)prompt;
-  argv[5] = NULL;
+  argv[2] = (char *)"--title";
+  argv[3] = (char *)"Ed";
+  argv[4] = (char *)"-m";
+  argv[5] = (char *)resolved_model;
+  argv[6] = (char *)prompt;
+  argv[7] = NULL;
   value.options = options;
   value.deadline_ms = now_ms + options.timeout_ms;
   value.last_now_ms = now_ms;
@@ -592,7 +599,8 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
     return TURBO_C_SPAWN_FAILED;
   }
 
-  const char *resolved_mod = model && model[0] ? model : "opencode/beam-free";
+  const char *resolved_mod =
+      model && model[0] ? model : "opencode/deepseek-v4.1-flash-free";
   return turbo_c_ed_job_start(job, bin, resolved_mod, prompt, options, now_ms);
 }
 static inline uint64_t turbo_c_add_ms_(uint64_t now, uint64_t delta) {

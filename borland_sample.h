@@ -499,7 +499,7 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
                                : "https://api.openai.com/v1/chat/completions");
     const char *m = getenv("TIMUI_ED_MODEL");
     (void)snprintf(app->ed_model, sizeof app->ed_model, "%s",
-                   m && m[0] ? m : "opencode/beam-free");
+                   m && m[0] ? m : "opencode/deepseek-v4.1-flash-free");
     const char *k = getenv("TIMUI_ED_KEY_ENV");
     (void)snprintf(app->ed_key_env, sizeof app->ed_key_env, "%s",
                    k && k[0] ? k : "OPENAI_API_KEY");
@@ -603,7 +603,8 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
        TIMUI_BORLAND_EDITOR_NONE,
        true},
       {{SAMPLE_ASK_ED, SAMPLE_SPAN("Ask Ed..."),
-        SAMPLE_SPAN("Ask OpenCode Ed (beam-free)"), SAMPLE_SPAN("Alt-A"), 'K'},
+        SAMPLE_SPAN("Ask OpenCode Ed (deepseek-v4.1-flash-free)"),
+        SAMPLE_SPAN("Alt-A"), 'K'},
        TIMUI_BORLAND_SEMANTIC_APPLICATION,
        TIMUI_BORLAND_EDITOR_NONE,
        true},
@@ -1457,7 +1458,8 @@ static int borland_sample_run(int argc, char **argv, bool turbo) {
            "  --compile-timeout-ms N  --cancel-compile (Turbo demo only)\n"
            "  Turbo: CC (default cc) and CFLAGS are literal argv, without "
            "shell evaluation.\n"
-           "  Ed: TIMUI_ED_MODEL (default opencode/beam-free), Alt-A "
+           "  Ed: TIMUI_ED_MODEL (default opencode/deepseek-v4.1-flash-free), "
+           "Alt-A "
            "Ask Ed...\n",
            turbo ? "turbo_c" : "borland_editor");
     return 0;

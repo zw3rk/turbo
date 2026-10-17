@@ -184,7 +184,27 @@ static inline size_t sample_ed_clean_(const char *src, size_t len, char *dst,
     stripped[j++] = src[i++];
   }
   stripped[j] = 0;
-  result = borland_sample_printable(stripped, j, dst, cap);
+  {
+    const char *body = stripped;
+    size_t body_len = j;
+    while (body_len > 0 && (*body == '\n' || *body == '\r' || *body == ' ')) {
+      ++body;
+      --body_len;
+    }
+    if (body_len >= 7 && !memcmp(body, "> build", 7)) {
+      const char *nl = (const char *)memchr(body, '\n', body_len);
+      if (nl) {
+        size_t skip = (size_t)(nl - body) + 1u;
+        body += skip;
+        body_len -= skip;
+        while (body_len > 0 && (*body == '\n' || *body == '\r')) {
+          ++body;
+          --body_len;
+        }
+      }
+    }
+    result = borland_sample_printable(body, body_len, dst, cap);
+  }
   free(stripped);
   return result;
 }
@@ -359,8 +379,9 @@ static int sample_dock_paint_(SampleApp *app, TimuiFrame *frame) {
           status_str = " [thinking...]";
         else {
           (void)snprintf(status_buf, sizeof status_buf, " [%s]",
-                         app->ed_model[0] ? app->ed_model
-                                          : "opencode/beam-free");
+                         app->ed_model[0]
+                             ? app->ed_model
+                             : "opencode/deepseek-v4.1-flash-free");
           status_str = status_buf;
         }
         size_t slen = strlen(status_str);

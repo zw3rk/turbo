@@ -28,6 +28,8 @@ static int sample_ui_open_(SampleApp *app, const TimuiConfig *config,
   }
   app->terminal_w = app->terminal_h = 0;
   app->terminal_px_w = app->terminal_px_h = 0;
+  if (app->run_supported && config->output_fd >= 0)
+    (void)write(config->output_fd, "\x1b[?1036h\x1b[?1039h", 16);
   timui_full_redraw(app->ui);
   return 1;
 }
@@ -115,6 +117,8 @@ static int sample_run_resume_(SampleApp *app, const TimuiConfig *config,
 static int sample_run_step_(SampleApp *app, const TimuiConfig *config,
                             const TimuiOutputOptions *output) {
   if (app->run_phase == SAMPLE_RUN_CLOSING) {
+    if (app->run_supported && config->output_fd >= 0)
+      (void)write(config->output_fd, "\x1b[?1039l\x1b[?1036l", 16);
     TimuiResult closed = timui_close_result(app->ui, timui_now_ms());
     TurboCResult started;
     if (closed == TIMUI_ERR_WOULD_BLOCK)

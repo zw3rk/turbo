@@ -143,12 +143,37 @@ static int sample_tool_open_(SampleApp *app) {
   size_t view;
   if (app->tool_visible) {
     if (sample_model_(app, &model)) {
-      for (view = 0; view < model.value.view_count; ++view)
+      size_t tool_view = SIZE_MAX, tool_win = SIZE_MAX, w;
+      uint64_t active = model.value.workspace.active_window;
+      for (view = 0; view < model.value.view_count; ++view) {
         if (model.views[view].state.view_id == model.value.workspace.focus &&
             model.views[view].state.document_id != app->tool_id) {
           app->tool_restore_window = model.value.workspace.active_window;
-          break;
         }
+        if (model.views[view].state.document_id == app->tool_id)
+          tool_view = view;
+      }
+      if (app->run_supported && tool_view != SIZE_MAX &&
+          model.value.workspace.window_count > 1u) {
+        uint64_t tool_view_id = model.views[tool_view].state.view_id;
+        for (w = 0; w < model.value.workspace.window_count; ++w) {
+          if (model.windows[w].view_id == tool_view_id) {
+            tool_win = w;
+            break;
+          }
+        }
+        if (tool_win != SIZE_MAX &&
+            tool_win < model.value.workspace.window_count - 1u) {
+          TimuiBorlandWindowState tw = model.windows[tool_win];
+          for (w = tool_win; w < model.value.workspace.window_count - 1u; ++w)
+            model.windows[w] = model.windows[w + 1u];
+          model.windows[model.value.workspace.window_count - 1u] = tw;
+          sample_active_(&model, active);
+          ++model.value.workspace.epoch;
+          (void)timui_borland_workbench_editor_replace(app->workbench,
+                                                       &model.value);
+        }
+      }
     }
     return sample_tool_sync_(app);
   }

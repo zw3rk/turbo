@@ -45,6 +45,7 @@ static void sample_menu_config_(TimuiBorlandWorkbenchEditorConfig *config) {
   static const TimuiBorlandMenuEntry help[] = {
       {SAMPLE_HELP, 0, {NULL, 0}, 0, false},
       {SAMPLE_ASK_ED, 0, {NULL, 0}, 0, false},
+      {SAMPLE_CONFIGURE_ED, 0, {NULL, 0}, 0, false},
       {0, 0, {NULL, 0}, 0, true},
       {SAMPLE_ABOUT, 0, {NULL, 0}, 0, false}};
   static const TimuiBorlandMenuEntry compile[] = {

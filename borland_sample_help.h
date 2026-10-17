@@ -50,7 +50,7 @@ static int sample_help_(SampleApp *app, SampleModel *model,
       "%sF11/F12 Undo/Redo are sample extensions.\n"
       "Reopen: File menu. Cancel compiler: Compile menu.\n"
       "Alt-0 Workspace / Alt-E Ed / Alt-M Messages toggle docks.\n"
-      "Alt-A Ask Ed (OpenCode deepseek-v4.1-flash).\n"
+      "Alt-A Ask Ed (OpenCode beam-free).\n"
       "Alt-F/S/C/W/H or F10 opens menus; [x]/Alt-F3/Esc closes dialogs.\n"
       "Use arrows/PgUp/PgDn to scroll this Help.\n",
       app->turbo ? "Run uses terminal input; Ctrl-C stops the program.\n"

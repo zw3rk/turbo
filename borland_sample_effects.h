@@ -106,7 +106,7 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
                           TimuiBorlandSpan title, bool replace,
                           TimuiBorlandSpan initial, bool read_only) {
   TimuiBorlandTextOptions options;
-  TimuiRect rect = sample_window_area_(app);
+  TimuiRect rect = app->run_supported ? app->desktop : sample_window_area_(app);
   TimuiBorlandTextBuffer *path = NULL;
   uint64_t id = sample_id_(app);
   size_t reused = app->modal && replace ? 1u : 0u;
@@ -126,14 +126,21 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
   bool card = action->request.command_id == SAMPLE_SAVE_AS ||
               action->request.command_id == SAMPLE_OPEN ||
               action->request.command_id == SAMPLE_ABOUT ||
-              action->request.command_id == SAMPLE_ASK_ED;
-  int target_w = action->request.command_id == SAMPLE_ABOUT ? 56
-                 : read_only                                ? 72
-                                                            : 60;
-  int target_h = action->request.command_id == SAMPLE_ABOUT ? 10
-                 : read_only                                ? 18
-                 : card                                     ? 7
-                                                            : 5;
+              action->request.command_id == SAMPLE_ASK_ED ||
+              action->request.command_id == SAMPLE_CONFIGURE_ED;
+  int target_w = action->request.command_id == SAMPLE_ABOUT          ? 56
+                 : action->request.command_id == SAMPLE_CONFIGURE_ED ? 64
+                 : read_only                                         ? 72
+                                                                     : 60;
+  int target_h = action->request.command_id == SAMPLE_ABOUT          ? 10
+                 : action->request.command_id == SAMPLE_CONFIGURE_ED ? 10
+                 : read_only                                         ? 18
+                 : card                                              ? 7
+                                                                     : 5;
+  if (rect.w <= target_w && rect.w > 8) {
+    rect.x += 2;
+    rect.w -= 4;
+  }
   if (rect.w > target_w) {
     rect.x += (rect.w - target_w) / 2;
     rect.w = target_w;
@@ -374,6 +381,7 @@ static int sample_close_(SampleApp *app, SampleModel *model,
     app->help_visible = false;
     app->about_visible = false;
     app->ed_prompt_visible = false;
+    app->ed_config_visible = false;
     app->path_id = 0;
     timui_borland_text_snapshot_release(&app->save_as.snapshot);
     memset(&app->save_as, 0, sizeof app->save_as);
@@ -619,16 +627,17 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
   if (app->ed_job.state == TURBO_C_JOB_IDLE ||
       app->ed_job.state == TURBO_C_JOB_DONE) {
     TurboCJobOptions opt = {60000, 100, TURBO_C_OUTPUT_BYTES};
-    TurboCResult res = turbo_c_ed_job_start(
-        &app->ed_job, getenv("TIMUI_ED_BIN"), getenv("TIMUI_ED_MODEL"), prompt,
-        opt, timui_now_ms());
+    TurboCResult res = turbo_c_ed_http_start(
+        &app->ed_job, app->ed_provider, app->ed_endpoint, app->ed_model,
+        app->ed_key_env, prompt, opt, timui_now_ms());
     if (res != TURBO_C_OK) {
       static const char err_msg[] =
-          "opencode CLI not found or failed to spawn. Set TIMUI_ED_BIN / "
-          "TIMUI_ED_MODEL.";
+          "Failed to start Ed query. Check configuration or opencode.";
       memcpy(app->ed_text, err_msg, sizeof(err_msg));
       app->ed_len = sizeof(err_msg) - 1u;
-      sample_message_(app, "Ed: failed to start opencode", false);
+      sample_log_message_(app, "Ed: failed to start query");
+      if (app->run_supported)
+        app->dock_bottom = true;
     }
   }
 }
@@ -682,6 +691,88 @@ static int sample_ask_ed_submit_(SampleApp *app, SampleModel *model,
   (void)timui_borland_text_destroy(&app->path_document);
   app->modal = false;
   app->ed_prompt_visible = false;
+  app->path_id = 0;
+  return 1;
+}
+
+static int
+sample_configure_ed_open_(SampleApp *app, SampleModel *model,
+                          const TimuiBorlandWorkbenchAction *action) {
+  char initial[1024];
+  int n = snprintf(initial, sizeof initial,
+                   "provider=%s\nendpoint=%s\nmodel=%s\nkey_env=%s\n",
+                   app->ed_provider[0] ? app->ed_provider : "opencode",
+                   app->ed_endpoint[0]
+                       ? app->ed_endpoint
+                       : "https://api.openai.com/v1/chat/completions",
+                   app->ed_model[0] ? app->ed_model : "opencode/beam-free",
+                   app->ed_key_env[0] ? app->ed_key_env : "OPENAI_API_KEY");
+  if (n < 0 || (size_t)n >= sizeof initial)
+    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  if (!sample_dialog_(
+          app, model, action,
+          SAMPLE_SPAN("Configure Ed (provider=opencode|openai|anthropic)"),
+          false, (TimuiBorlandSpan){initial, (size_t)n}, false))
+    return 0;
+  app->ed_config_visible = true;
+  return 1;
+}
+
+static int
+sample_configure_ed_submit_(SampleApp *app, SampleModel *model,
+                            const TimuiBorlandWorkbenchAction *action) {
+  TimuiBorlandTextSnapshot path;
+  if (!app->modal || !app->path_document ||
+      timui_borland_text_snapshot(app->path_document, &path) !=
+          TIMUI_BORLAND_OK)
+    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  sample_remove_modal_(app, model);
+  if (sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK)
+    return 0;
+  size_t pos = 0;
+  while (pos < path.length) {
+    size_t end = pos;
+    while (end < path.length && path.bytes.ptr[end] != '\n' &&
+           path.bytes.ptr[end] != '\r')
+      ++end;
+    const char *line = path.bytes.ptr + pos;
+    size_t len = end - pos;
+    if (len >= 9 && !strncmp(line, "provider=", 9)) {
+      size_t vlen = len - 9;
+      if (vlen >= sizeof(app->ed_provider))
+        vlen = sizeof(app->ed_provider) - 1;
+      memcpy(app->ed_provider, line + 9, vlen);
+      app->ed_provider[vlen] = '\0';
+    } else if (len >= 9 && !strncmp(line, "endpoint=", 9)) {
+      size_t vlen = len - 9;
+      if (vlen >= sizeof(app->ed_endpoint))
+        vlen = sizeof(app->ed_endpoint) - 1;
+      memcpy(app->ed_endpoint, line + 9, vlen);
+      app->ed_endpoint[vlen] = '\0';
+    } else if (len >= 6 && !strncmp(line, "model=", 6)) {
+      size_t vlen = len - 6;
+      if (vlen >= sizeof(app->ed_model))
+        vlen = sizeof(app->ed_model) - 1;
+      memcpy(app->ed_model, line + 6, vlen);
+      app->ed_model[vlen] = '\0';
+    } else if (len >= 8 && !strncmp(line, "key_env=", 8)) {
+      size_t vlen = len - 8;
+      if (vlen >= sizeof(app->ed_key_env))
+        vlen = sizeof(app->ed_key_env) - 1;
+      memcpy(app->ed_key_env, line + 8, vlen);
+      app->ed_key_env[vlen] = '\0';
+    }
+    while (end < path.length &&
+           (path.bytes.ptr[end] == '\n' || path.bytes.ptr[end] == '\r'))
+      ++end;
+    pos = end;
+  }
+  if (app->run_supported)
+    sample_ed_config_save_(app);
+  sample_log_message_(app, "Ed configured");
+  (void)timui_borland_text_destroy(&app->path_document);
+  app->modal = false;
+  app->ed_config_visible = false;
   app->path_id = 0;
   return 1;
 }
@@ -755,6 +846,8 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
         ok = sample_about_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_ASK_ED)
         ok = sample_ask_ed_open_(app, &model, &action);
+      else if (action.request.command_id == SAMPLE_CONFIGURE_ED)
+        ok = sample_configure_ed_open_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_OPEN_ACCEPT)
         ok = app->about_visible ? sample_close_(app, &model, &action)
              : app->search.request
@@ -763,6 +856,8 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
                  ? sample_save_as_submit_(app, &model, &action)
              : app->ed_prompt_visible
                  ? sample_ask_ed_submit_(app, &model, &action)
+             : app->ed_config_visible
+                 ? sample_configure_ed_submit_(app, &model, &action)
                  : sample_accept_path_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_REOPEN)
         ok = sample_reopen_(app, &model, &action);

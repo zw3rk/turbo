@@ -27,7 +27,8 @@ enum {
   SAMPLE_DOCK_RIGHT,
   SAMPLE_DOCK_BOTTOM,
   SAMPLE_ABOUT,
-  SAMPLE_ASK_ED
+  SAMPLE_ASK_ED,
+  SAMPLE_CONFIGURE_ED
 };
 typedef struct {
   uint64_t id, generation, save_serial;
@@ -138,8 +139,41 @@ typedef struct {
   SampleConfirmation quit_confirmation[SAMPLE_FILES];
   size_t quit_count;
   char status[256], error[256];
+  char messages_text[4096];
+  size_t messages_len;
+  bool ed_config_visible;
+  char ed_provider[32];
+  char ed_endpoint[256];
+  char ed_model[128];
+  char ed_key_env[64];
   SampleDemo demo;
 } SampleApp;
+
+static void sample_log_message_(SampleApp *app, const char *msg) {
+  if (!app || !msg || !msg[0])
+    return;
+  size_t mlen = strlen(msg);
+  if (mlen + 2 > sizeof(app->messages_text))
+    mlen = sizeof(app->messages_text) - 2;
+  while (app->messages_len + mlen + 1 >= sizeof(app->messages_text)) {
+    char *nl = memchr(app->messages_text, '\n', app->messages_len);
+    if (nl) {
+      size_t drop = (size_t)(nl - app->messages_text) + 1u;
+      memmove(app->messages_text, app->messages_text + drop,
+              app->messages_len - drop);
+      app->messages_len -= drop;
+      app->messages_text[app->messages_len] = '\0';
+    } else {
+      app->messages_len = 0;
+      app->messages_text[0] = '\0';
+      break;
+    }
+  }
+  memcpy(app->messages_text + app->messages_len, msg, mlen);
+  app->messages_len += mlen;
+  app->messages_text[app->messages_len++] = '\n';
+  app->messages_text[app->messages_len] = '\0';
+}
 
 /* This process-wide flag is the only mutable static state: POSIX signal
  * delivery cannot carry the confined main-owned application pointer. All
@@ -397,6 +431,53 @@ static int sample_refresh_files_(SampleApp *app) {
   return timui_borland_workbench_editor_configure(app->workbench, &config) ==
          TIMUI_BORLAND_OK;
 }
+static void sample_ed_config_save_(SampleApp *app) {
+  const char *home = getenv("HOME");
+  if (!home || !home[0])
+    return;
+  char dir[512], file[512];
+  (void)snprintf(dir, sizeof dir, "%s/.config", home);
+  (void)mkdir(dir, 0755);
+  (void)snprintf(dir, sizeof dir, "%s/.config/timui", home);
+  (void)mkdir(dir, 0755);
+  (void)snprintf(file, sizeof file, "%s/.config/timui/ed.conf", home);
+  FILE *fp = fopen(file, "w");
+  if (!fp)
+    return;
+  fprintf(fp, "provider=%s\nendpoint=%s\nmodel=%s\nkey_env=%s\n",
+          app->ed_provider, app->ed_endpoint, app->ed_model, app->ed_key_env);
+  fclose(fp);
+}
+
+static void sample_ed_config_load_(SampleApp *app) {
+  const char *home = getenv("HOME");
+  if (!home || !home[0])
+    return;
+  char file[512];
+  (void)snprintf(file, sizeof file, "%s/.config/timui/ed.conf", home);
+  FILE *fp = fopen(file, "r");
+  if (!fp)
+    return;
+  char buf[512];
+  while (fgets(buf, sizeof buf, fp)) {
+    char *nl = strchr(buf, '\n');
+    if (nl)
+      *nl = '\0';
+    char *cr = strchr(buf, '\r');
+    if (cr)
+      *cr = '\0';
+    if (!strncmp(buf, "provider=", 9))
+      (void)snprintf(app->ed_provider, sizeof app->ed_provider, "%s", buf + 9);
+    else if (!strncmp(buf, "endpoint=", 9))
+      (void)snprintf(app->ed_endpoint, sizeof app->ed_endpoint, "%s", buf + 9);
+    else if (!strncmp(buf, "model=", 6))
+      (void)snprintf(app->ed_model, sizeof app->ed_model, "%s", buf + 6);
+    else if (!strncmp(buf, "key_env=", 8))
+      (void)snprintf(app->ed_key_env, sizeof app->ed_key_env, "%s", buf + 8);
+  }
+  fclose(fp);
+}
+
 #include "borland_sample_menus.h"
 /* `bounds` is the desktop. The first windows start in it, or, when `docked`,
  * in the canvas that the docks leave. The frame wants the canvas; code that
@@ -408,6 +489,23 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
       TIMUI_BORLAND_WORKBENCH_OPTIONS_INIT(1, 1);
   TimuiBorlandWorkbenchEditorConfig config;
   TimuiBorlandFileEntry entries[SAMPLE_FILES];
+  if (!app->ed_provider[0]) {
+    const char *p = getenv("TIMUI_ED_PROVIDER");
+    (void)snprintf(app->ed_provider, sizeof app->ed_provider, "%s",
+                   p && p[0] ? p : "opencode");
+    const char *ep = getenv("TIMUI_ED_ENDPOINT");
+    (void)snprintf(app->ed_endpoint, sizeof app->ed_endpoint, "%s",
+                   ep && ep[0] ? ep
+                               : "https://api.openai.com/v1/chat/completions");
+    const char *m = getenv("TIMUI_ED_MODEL");
+    (void)snprintf(app->ed_model, sizeof app->ed_model, "%s",
+                   m && m[0] ? m : "opencode/beam-free");
+    const char *k = getenv("TIMUI_ED_KEY_ENV");
+    (void)snprintf(app->ed_key_env, sizeof app->ed_key_env, "%s",
+                   k && k[0] ? k : "OPENAI_API_KEY");
+    if (app->run_supported)
+      sample_ed_config_load_(app);
+  }
   static const TimuiBorlandWorkbenchCommand commands[] = {
       {{SAMPLE_OPEN, SAMPLE_SPAN("Open file"),
         SAMPLE_SPAN("Open a path in a new window"), SAMPLE_SPAN("F3"), 'O'},
@@ -505,8 +603,15 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
        TIMUI_BORLAND_EDITOR_NONE,
        true},
       {{SAMPLE_ASK_ED, SAMPLE_SPAN("Ask Ed..."),
-        SAMPLE_SPAN("Ask OpenCode Ed (deepseek-v4.1-flash)"),
-        SAMPLE_SPAN("Alt-A"), 'K'},
+        SAMPLE_SPAN("Ask OpenCode Ed (beam-free)"), SAMPLE_SPAN("Alt-A"), 'K'},
+       TIMUI_BORLAND_SEMANTIC_APPLICATION,
+       TIMUI_BORLAND_EDITOR_NONE,
+       true},
+      {{SAMPLE_CONFIGURE_ED,
+        SAMPLE_SPAN("Configure Ed..."),
+        SAMPLE_SPAN("Configure Ed AI provider, endpoint, and model"),
+        {NULL, 0},
+        'C'},
        TIMUI_BORLAND_SEMANTIC_APPLICATION,
        TIMUI_BORLAND_EDITOR_NONE,
        true}};
@@ -642,18 +747,24 @@ static int sample_job_poll_(SampleApp *app) {
       if (app->compile_outcome == TURBO_C_JOB_EXITED && !app->compile_exit)
         app->run_phase = SAMPLE_RUN_READY;
       else {
-        if (app->compile_outcome == TURBO_C_JOB_CANCELLED)
+        if (app->compile_outcome == TURBO_C_JOB_CANCELLED) {
           sample_message_(app, "Run build cancelled", false);
-        else if (app->compile_outcome == TURBO_C_JOB_TIMED_OUT)
+          sample_log_message_(app, "Run build cancelled");
+        } else if (app->compile_outcome == TURBO_C_JOB_TIMED_OUT) {
           sample_message_(app, "Run build timed out", true);
-        else if (app->compile_outcome == TURBO_C_JOB_IO_FAILED)
+          sample_log_message_(app, "Run build timed out");
+        } else if (app->compile_outcome == TURBO_C_JOB_IO_FAILED) {
           sample_message_(app, "Run build I/O failure", true);
-        else {
+          sample_log_message_(app, "Run build I/O failure");
+        } else {
           char message[128];
           (void)snprintf(message, sizeof message, "Run build failed: %d",
                          app->compile_exit);
           sample_message_(app, message, true);
+          sample_log_message_(app, message);
         }
+        if (app->run_supported)
+          app->dock_bottom = true;
         sample_run_artifact_remove_(app);
         app->run_phase = SAMPLE_RUN_IDLE;
       }
@@ -682,18 +793,44 @@ static int sample_ed_poll_(SampleApp *app) {
       timui_request_redraw(app->ui);
   }
   if (app->ed_job.state == TURBO_C_JOB_DONE) {
-    if (app->ed_job.outcome == TURBO_C_JOB_TIMED_OUT)
-      sample_message_(app, "Ed: request timed out", true);
-    else if (app->ed_job.outcome == TURBO_C_JOB_CANCELLED)
-      sample_message_(app, "Ed: request cancelled", false);
-    else if (app->ed_job.outcome == TURBO_C_JOB_IO_FAILED)
-      sample_message_(app, "Ed: I/O failure", true);
-    else if (app->ed_job.outcome == TURBO_C_JOB_EXITED &&
-             app->ed_job.exit_code != 0) {
+    if (app->ed_job.outcome == TURBO_C_JOB_TIMED_OUT) {
+      sample_log_message_(app, "Ed: request timed out");
+      if (!app->ed_text[0]) {
+        static const char msg[] = "Ed: request timed out";
+        memcpy(app->ed_text, msg, sizeof(msg));
+        app->ed_len = sizeof(msg) - 1u;
+      }
+      if (app->run_supported)
+        app->dock_bottom = true;
+    } else if (app->ed_job.outcome == TURBO_C_JOB_CANCELLED) {
+      sample_log_message_(app, "Ed: request cancelled");
+    } else if (app->ed_job.outcome == TURBO_C_JOB_IO_FAILED) {
+      sample_log_message_(app, "Ed: I/O failure");
+      if (!app->ed_text[0]) {
+        static const char msg[] = "Ed: I/O failure";
+        memcpy(app->ed_text, msg, sizeof(msg));
+        app->ed_len = sizeof(msg) - 1u;
+      }
+      if (app->run_supported)
+        app->dock_bottom = true;
+    } else if (app->ed_job.outcome == TURBO_C_JOB_EXITED &&
+               app->ed_job.exit_code != 0) {
       char msg[128];
       (void)snprintf(msg, sizeof msg, "Ed: exited with code %d",
                      app->ed_job.exit_code);
-      sample_message_(app, msg, true);
+      sample_log_message_(app, msg);
+      if (!app->ed_text[0]) {
+        size_t mlen = strlen(msg);
+        memcpy(app->ed_text, msg, mlen + 1u);
+        app->ed_len = mlen;
+      }
+      if (app->run_supported)
+        app->dock_bottom = true;
+    }
+    if (app->ed_len == 0) {
+      static const char no_resp[] = "(No response received)";
+      memcpy(app->ed_text, no_resp, sizeof(no_resp));
+      app->ed_len = sizeof(no_resp) - 1u;
     }
     if (turbo_c_job_release(&app->ed_job) != TURBO_C_OK)
       return 0;
@@ -772,8 +909,9 @@ static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root) {
   if (root.h > 0) {
     /* Keep the facade's last-row position/dirty/refusal status visible.
      * Tiny terminals collapse to one application row. */
-    TimuiRect status =
-        TIMUI_RECT(root.x, root.y + root.h - (root.h >= 4 ? 2 : 1), root.w, 1);
+    TimuiRect status = TIMUI_RECT(
+        root.x, root.y + root.h - (app->run_supported || root.h < 4 ? 1 : 2),
+        root.w, 1);
     int help_ok = 1;
     timui_draw_fill(buffer, status, status_style.style);
     timui_push_clip(frame, status);
@@ -1062,8 +1200,8 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
   app->retry = false;
   app->desktop = root;
   if (app->desktop.h >= 4) {
-    ++app->desktop.y; /* Stock menu above windows; two status rows below. */
-    app->desktop.h -= 3;
+    ++app->desktop.y; /* Stock menu above windows; status row(s) below. */
+    app->desktop.h -= app->run_supported ? 2 : 3;
   } else if (app->desktop.h > 0)
     --app->desktop.h;
   if (!app->workbench && !sample_create_in_(app, app->desktop, true))
@@ -1266,6 +1404,8 @@ static void sample_cleanup_(SampleApp *app) {
     }
   }
   sample_run_cleanup_(app);
+  if (app->run_supported)
+    (void)write(STDOUT_FILENO, "\x1b[?1039l\x1b[?1036l", 16);
   if (app->ui) {
     TimuiOutputStatus status;
     TimuiResult closed = timui_close_result(app->ui, timui_now_ms() + 1000);
@@ -1317,7 +1457,7 @@ static int borland_sample_run(int argc, char **argv, bool turbo) {
            "  --compile-timeout-ms N  --cancel-compile (Turbo demo only)\n"
            "  Turbo: CC (default cc) and CFLAGS are literal argv, without "
            "shell evaluation.\n"
-           "  Ed: TIMUI_ED_MODEL (default opencode/deepseek-v4.1-flash), Alt-A "
+           "  Ed: TIMUI_ED_MODEL (default opencode/beam-free), Alt-A "
            "Ask Ed...\n",
            turbo ? "turbo_c" : "borland_editor");
     return 0;

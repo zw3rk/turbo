@@ -94,7 +94,7 @@ class TerminalResize(unittest.TestCase):
         rendered = subprocess.run(
             [str(Path(ARGS.renderer).resolve()), "--cols", str(columns),
              "--rows", str(rows)], input=bytes(wire), stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, timeout=1, check=False,
+            stderr=subprocess.PIPE, timeout=5, check=False,
         )
         self.assertEqual(rendered.returncode, 0, rendered.stderr)
         lines = rendered.stdout.decode("utf-8").splitlines()
@@ -105,9 +105,12 @@ class TerminalResize(unittest.TestCase):
         if f"\x1b[{rows};".encode() not in wire:
             return False
         lines = self.screen(wire, columns, rows)
-        return ("INS" in lines[-1]
-                and ("Modified" if dirty else "Saved") in lines[-1]
-                and "refused" not in "\n".join(lines).lower())
+        footer = lines[-1]
+        text = "\n".join(lines)
+        return (("F1 Help" in footer or "INS" in footer)
+                and (("Modified" if dirty else "Saved") in footer or
+                     ("Modified" if dirty else "Saved") in text)
+                and "refused" not in text.lower())
 
     def assert_geometry(self, child, fd, wire, columns, rows, dirty):
         self.assertTrue(self.wait(

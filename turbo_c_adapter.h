@@ -340,8 +340,7 @@ static inline TurboCResult turbo_c_ed_job_start(TurboCJob *job, const char *bin,
   TurboCJob value = TURBO_C_JOB_INIT;
   extern char **environ;
   const char *resolved_bin = bin && bin[0] ? bin : "opencode";
-  const char *resolved_model =
-      model && model[0] ? model : "opencode/deepseek-v4.1-flash";
+  const char *resolved_model = model && model[0] ? model : "opencode/beam-free";
   if (!job || !prompt || !prompt[0] || !options.timeout_ms ||
       !options.kill_grace_ms || !options.output_limit ||
       options.output_limit > TURBO_C_OUTPUT_BYTES ||
@@ -432,6 +431,169 @@ failed:
   value.outcome = TURBO_C_JOB_IO_FAILED;
   *job = value;
   return TURBO_C_SPAWN_FAILED;
+}
+static inline TurboCResult
+turbo_c_ed_http_start(TurboCJob *job, const char *provider,
+                      const char *endpoint, const char *model,
+                      const char *api_key_env, const char *prompt,
+                      TurboCJobOptions options, uint64_t now_ms) {
+  const char *bin = getenv("TIMUI_ED_BIN");
+  if (bin && bin[0])
+    return turbo_c_ed_job_start(job, bin, model, prompt, options, now_ms);
+
+  const char *resolved_prov = provider && provider[0] ? provider : "opencode";
+  if (!strcmp(resolved_prov, "openai") || !strcmp(resolved_prov, "anthropic")) {
+    char script[2048];
+    const char *resolved_ep =
+        endpoint && endpoint[0] ? endpoint
+        : !strcmp(resolved_prov, "anthropic")
+            ? "https://api.anthropic.com/v1/messages"
+            : "https://api.openai.com/v1/chat/completions";
+    const char *resolved_mod = model && model[0] ? model
+                               : !strcmp(resolved_prov, "anthropic")
+                                   ? "claude-3-5-sonnet-20241022"
+                                   : "gpt-4o";
+    const char *resolved_key = api_key_env && api_key_env[0] ? api_key_env
+                               : !strcmp(resolved_prov, "anthropic")
+                                   ? "ANTHROPIC_API_KEY"
+                                   : "OPENAI_API_KEY";
+
+    if (!strcmp(resolved_prov, "anthropic")) {
+      (void)snprintf(
+          script, sizeof script,
+          "K=\"$(eval \"echo \\${%s:-}\")\"\n"
+          "B=$(python3 -c 'import sys, json; print(json.dumps({\"model\": "
+          "sys.argv[1], \"max_tokens\": 4096, \"messages\": [{\"role\": "
+          "\"user\", \"content\": sys.argv[2]}]}))' \"%s\" \"$1\" "
+          "2>/dev/null)\n"
+          "curl -sS --max-time 45 -H \"Content-Type: application/json\" -H "
+          "\"x-api-key: $K\" -H \"anthropic-version: 2023-06-01\" \"%s\" -d "
+          "\"$B\" | "
+          "python3 -c 'import sys, json; d=json.load(sys.stdin); "
+          "print(d[\"content\"][0][\"text\"]) if \"content\" in d and "
+          "isinstance(d[\"content\"], list) and len(d[\"content\"]) > 0 else "
+          "print(d.get(\"error\", {}).get(\"message\", str(d)))' 2>/dev/null",
+          resolved_key, resolved_mod, resolved_ep);
+    } else {
+      (void)snprintf(
+          script, sizeof script,
+          "K=\"$(eval \"echo \\${%s:-}\")\"\n"
+          "B=$(python3 -c 'import sys, json; print(json.dumps({\"model\": "
+          "sys.argv[1], \"messages\": [{\"role\": \"user\", \"content\": "
+          "sys.argv[2]}]}))' \"%s\" \"$1\" 2>/dev/null)\n"
+          "curl -sS --max-time 45 -H \"Content-Type: application/json\" -H "
+          "\"Authorization: Bearer $K\" \"%s\" -d \"$B\" | "
+          "python3 -c 'import sys, json; d=json.load(sys.stdin); "
+          "print(d[\"choices\"][0][\"message\"][\"content\"]) if \"choices\" "
+          "in d else print(d.get(\"error\", {}).get(\"message\", str(d)))' "
+          "2>/dev/null",
+          resolved_key, resolved_mod, resolved_ep);
+    }
+
+    char *argv[6];
+    int fds[2] = {-1, -1}, error = 0, actions_ready = 0, attr_ready = 0;
+    posix_spawn_file_actions_t actions;
+    posix_spawnattr_t attr;
+    sigset_t empty, defaults;
+    TurboCJob value = TURBO_C_JOB_INIT;
+    extern char **environ;
+
+    if (!job || !prompt || !prompt[0] || !options.timeout_ms ||
+        !options.kill_grace_ms || !options.output_limit ||
+        options.output_limit > TURBO_C_OUTPUT_BYTES ||
+        now_ms > UINT64_MAX - options.timeout_ms)
+      return TURBO_C_INVALID_ARGUMENT;
+    if (job->state != TURBO_C_JOB_IDLE && job->state != TURBO_C_JOB_DONE)
+      return TURBO_C_BUSY;
+
+    argv[0] = (char *)"sh";
+    argv[1] = (char *)"-c";
+    argv[2] = script;
+    argv[3] = (char *)"sh";
+    argv[4] = (char *)prompt;
+    argv[5] = NULL;
+
+    value.options = options;
+    value.deadline_ms = now_ms + options.timeout_ms;
+    value.last_now_ms = now_ms;
+    if (pipe(fds) < 0 || turbo_c_pipe_fd_(&fds[0], 1) < 0 ||
+        turbo_c_pipe_fd_(&fds[1], 0) < 0) {
+      error = errno;
+      goto failed;
+    }
+    error = posix_spawn_file_actions_init(&actions);
+    if (error)
+      goto failed;
+    actions_ready = 1;
+    error = posix_spawnattr_init(&attr);
+    if (error)
+      goto failed;
+    attr_ready = 1;
+    if (sigemptyset(&empty) || sigemptyset(&defaults) ||
+        sigaddset(&defaults, SIGTERM) || sigaddset(&defaults, SIGINT) ||
+        sigaddset(&defaults, SIGPIPE)) {
+      error = errno;
+      goto failed;
+    }
+    error = posix_spawnattr_setpgroup(&attr, 0);
+    if (error)
+      goto failed;
+    error = posix_spawnattr_setsigmask(&attr, &empty);
+    if (error)
+      goto failed;
+    error = posix_spawnattr_setsigdefault(&attr, &defaults);
+    if (error)
+      goto failed;
+    error = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP |
+                                                POSIX_SPAWN_SETSIGMASK |
+                                                POSIX_SPAWN_SETSIGDEF);
+    if (error)
+      goto failed;
+    error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO,
+                                             "/dev/null", O_RDONLY, 0);
+    if (error)
+      goto failed;
+    error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
+    if (error)
+      goto failed;
+    error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO);
+    if (error)
+      goto failed;
+    error = posix_spawn_file_actions_addclose(&actions, fds[0]);
+    if (error)
+      goto failed;
+    error = posix_spawn_file_actions_addclose(&actions, fds[1]);
+    if (error)
+      goto failed;
+    error = posix_spawnp(&value.pid, argv[0], &actions, &attr, argv, environ);
+    if (error)
+      goto failed;
+    (void)posix_spawn_file_actions_destroy(&actions);
+    (void)posix_spawnattr_destroy(&attr);
+    (void)close(fds[1]);
+    value.pipe_fd = fds[0];
+    value.state = TURBO_C_JOB_RUNNING;
+    *job = value;
+    return TURBO_C_OK;
+  failed:
+    if (actions_ready)
+      (void)posix_spawn_file_actions_destroy(&actions);
+    if (attr_ready)
+      (void)posix_spawnattr_destroy(&attr);
+    if (fds[0] >= 0)
+      (void)close(fds[0]);
+    if (fds[1] >= 0)
+      (void)close(fds[1]);
+    value.error_number = error;
+    value.pid = 0;
+    value.state = TURBO_C_JOB_DONE;
+    value.outcome = TURBO_C_JOB_IO_FAILED;
+    *job = value;
+    return TURBO_C_SPAWN_FAILED;
+  }
+
+  const char *resolved_mod = model && model[0] ? model : "opencode/beam-free";
+  return turbo_c_ed_job_start(job, bin, resolved_mod, prompt, options, now_ms);
 }
 static inline uint64_t turbo_c_add_ms_(uint64_t now, uint64_t delta) {
   return now > UINT64_MAX - delta ? UINT64_MAX : now + delta;

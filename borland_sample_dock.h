@@ -91,10 +91,14 @@ static int sample_dock_toggle_(SampleApp *app, SampleModel *model,
     app->dock_right = !app->dock_right;
     if (!app->dock_right)
       app->ed_input_focused = false;
-    else if (app->run_supported)
+    else if (app->run_supported) {
       app->ed_used = true;
+      app->ed_input_focused = true;
+    }
   } else
     app->dock_bottom = !app->dock_bottom;
+  if (app->run_supported && app->ui)
+    timui_full_redraw(app->ui);
   new_spec = sample_dock_spec_(app, app->desktop);
   if (old_ok &&
       timui_borland_dock_layout(&new_spec, &new_layout) == TIMUI_BORLAND_OK &&
@@ -263,6 +267,56 @@ static TimuiRect sample_ed_input_rect_(const SampleApp *app, TimuiRect pane,
   return (TimuiRect){pane.x + 1, pane.y + pane.h - box_h, pane.w - 2, box_h};
 }
 
+static void sample_dock_draw_tail_(TimuiCellBuffer *cells, TimuiRect pane,
+                                   int *row_y, const char *text,
+                                   size_t text_len, size_t max_lines,
+                                   TimuiStyle style) {
+  size_t scan, newlines = 0, start_pos = 0;
+  if (!text || !text_len || !max_lines || *row_y >= pane.y + pane.h)
+    return;
+  if (text_len > 0 && text[text_len - 1] == '\n')
+    --text_len;
+  scan = text_len;
+  while (scan > 0) {
+    if (text[scan - 1] == '\n') {
+      ++newlines;
+      if (newlines == max_lines) {
+        start_pos = scan;
+        break;
+      }
+    }
+    --scan;
+  }
+  while (start_pos < text_len && *row_y < pane.y + pane.h) {
+    size_t line_end = start_pos;
+    size_t line_len, clip;
+    while (line_end < text_len && text[line_end] != '\n')
+      ++line_end;
+    line_len = line_end - start_pos;
+    if (line_len > 0 && text[start_pos + line_len - 1] == '\r')
+      --line_len;
+    clip = sample_dock_utf8_prefix_(text + start_pos, line_len,
+                                    (size_t)(pane.w - 1));
+    if (clip > 0)
+      timui_draw_text(cells, pane.x + 1, *row_y,
+                      (TimuiStr){text + start_pos, clip}, style);
+    ++(*row_y);
+    start_pos = line_end + 1;
+  }
+}
+
+static size_t sample_dock_count_lines_(const char *text, size_t len) {
+  size_t i, count = 1;
+  if (!text || !len)
+    return 0;
+  if (text[len - 1] == '\n')
+    --len;
+  for (i = 0; i < len; ++i)
+    if (text[i] == '\n')
+      ++count;
+  return count;
+}
+
 /* Paint before timui_borland_workbench_draw: the workbench paints the menu
  * dropdowns last, so a dropdown that overlaps a dock wins. Placeholders have
  * no hit target and take no focus. */
@@ -299,9 +353,16 @@ static int sample_dock_paint_(SampleApp *app, TimuiFrame *frame) {
       int history_bottom = box.h > 0 ? box.y : pane.y + pane.h;
       int history_top = pane.y + 1;
       if (pane.w > 6) {
-        const char *status_str = app->ed_job.state == TURBO_C_JOB_RUNNING
-                                     ? " [thinking...]"
-                                     : " [deepseek-v4.1-flash]";
+        char status_buf[160];
+        const char *status_str;
+        if (app->ed_job.state == TURBO_C_JOB_RUNNING)
+          status_str = " [thinking...]";
+        else {
+          (void)snprintf(status_buf, sizeof status_buf, " [%s]",
+                         app->ed_model[0] ? app->ed_model
+                                          : "opencode/beam-free");
+          status_str = status_buf;
+        }
         size_t slen = strlen(status_str);
         size_t sclip =
             sample_dock_utf8_prefix_(status_str, slen, (size_t)(pane.w - 3));
@@ -504,53 +565,44 @@ static int sample_dock_paint_(SampleApp *app, TimuiFrame *frame) {
     sample_dock_glyphs_(cells, line, &glyphs->horizontal, rule.style);
     timui_draw_text(cells, line.x + 1, line.y, (TimuiStr){"Message", 7},
                     rule.style);
-    if (l->bottom.pane.h > 0 && (app->job.state != TURBO_C_JOB_IDLE ||
-                                 app->compile_finished || app->tool_len > 0)) {
-      char header[sizeof app->tool_title];
-      if (sample_tool_title_(app, header, sizeof header) &&
-          l->bottom.pane.w > 1) {
-        size_t hlen = strlen(header);
-        size_t clip = sample_dock_utf8_prefix_(header, hlen,
-                                               (size_t)(l->bottom.pane.w - 1));
-        if (clip > 0)
-          timui_draw_text(cells, l->bottom.pane.x + 1, l->bottom.pane.y,
-                          (TimuiStr){header, clip}, surface.style);
-      }
-      if (l->bottom.pane.h > 1 && app->tool_len > 0 && l->bottom.pane.w > 1) {
-        size_t max_lines = (size_t)(l->bottom.pane.h - 1);
-        size_t text_len = app->tool_len;
-        size_t scan, newlines = 0, start_pos = 0;
-        int row_y = l->bottom.pane.y + 1;
-        if (text_len > 0 && app->tool_text[text_len - 1] == '\n')
-          --text_len;
-        scan = text_len;
-        while (scan > 0) {
-          if (app->tool_text[scan - 1] == '\n') {
-            ++newlines;
-            if (newlines == max_lines) {
-              start_pos = scan;
-              break;
-            }
-          }
-          --scan;
-        }
-        while (start_pos < text_len &&
-               row_y < l->bottom.pane.y + l->bottom.pane.h) {
-          size_t line_end = start_pos;
-          size_t line_len, clip;
-          while (line_end < text_len && app->tool_text[line_end] != '\n')
-            ++line_end;
-          line_len = line_end - start_pos;
-          if (line_len > 0 && app->tool_text[start_pos + line_len - 1] == '\r')
-            --line_len;
-          clip = sample_dock_utf8_prefix_(app->tool_text + start_pos, line_len,
-                                          (size_t)(l->bottom.pane.w - 1));
+    if (l->bottom.pane.h > 0) {
+      bool has_compiler = (app->job.state != TURBO_C_JOB_IDLE ||
+                           app->compile_finished || app->tool_len > 0);
+      int row_y = l->bottom.pane.y;
+      if (has_compiler) {
+        char header[sizeof app->tool_title];
+        if (sample_tool_title_(app, header, sizeof header) &&
+            l->bottom.pane.w > 1) {
+          size_t hlen = strlen(header);
+          size_t clip = sample_dock_utf8_prefix_(
+              header, hlen, (size_t)(l->bottom.pane.w - 1));
           if (clip > 0)
             timui_draw_text(cells, l->bottom.pane.x + 1, row_y,
-                            (TimuiStr){app->tool_text + start_pos, clip},
-                            surface.style);
-          ++row_y;
-          start_pos = line_end + 1;
+                            (TimuiStr){header, clip}, surface.style);
+        }
+        ++row_y;
+      }
+      if (row_y < l->bottom.pane.y + l->bottom.pane.h && l->bottom.pane.w > 1 &&
+          (app->tool_len > 0 || app->messages_len > 0)) {
+        size_t max_lines =
+            (size_t)(l->bottom.pane.y + l->bottom.pane.h - row_y);
+        size_t msg_lines =
+            sample_dock_count_lines_(app->messages_text, app->messages_len);
+        if (app->tool_len > 0) {
+          size_t tool_budget =
+              msg_lines >= max_lines ? 0 : max_lines - msg_lines;
+          if (tool_budget > 0)
+            sample_dock_draw_tail_(cells, l->bottom.pane, &row_y,
+                                   app->tool_text, app->tool_len, tool_budget,
+                                   surface.style);
+        }
+        if (app->messages_len > 0 &&
+            row_y < l->bottom.pane.y + l->bottom.pane.h) {
+          size_t msg_budget =
+              (size_t)(l->bottom.pane.y + l->bottom.pane.h - row_y);
+          sample_dock_draw_tail_(cells, l->bottom.pane, &row_y,
+                                 app->messages_text, app->messages_len,
+                                 msg_budget, surface.style);
         }
       }
     }

@@ -516,11 +516,11 @@ class Samples(unittest.TestCase):
                     self.assertTrue(wait(lambda: b"bout" in wire))
                     wire.clear()
                     os.write(fd, b"a")
-                    self.assertTrue(wait(lambda: b"zw3rk" in wire and b"Apache License 2.0" in wire))
+                    self.assertTrue(wait(lambda: b"zw3rk" in wire and b"Apache License 2.0" in wire and b"  OK  " in wire))
                     self.assertNotIn(b"Borland", bytes(wire))
                     wire.clear()
                     os.write(fd, b"\x1b")
-                    self.assertTrue(wait(lambda: len(wire) > 0))
+                    self.assertTrue(wait(lambda: b"test.c" in wire))
                     # Open System Menu (Alt-Space) -> Configure Ed... and verify 3-field form
                     wire.clear()
                     os.write(fd, b"\x1b ")

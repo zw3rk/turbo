@@ -1232,17 +1232,38 @@ static void sample_paint_chrome_extras_(SampleApp *app,
                         (TimuiStr){hint, sizeof(hint) - 1u}, hs);
       }
     }
-    /* 4. Clickable Apache-2.0 OSC 8 hyperlink on the About card. */
+    /* 4. Static About card interior & clickable Apache-2.0 OSC 8 hyperlink. */
     if (app->about_visible && mw->rect.h >= 11 && mw->rect.w >= 40) {
+      static const char turbo_hdr[] = "Turbo C IDE";
+      static const char editor_hdr[] = "Text Editor";
+      static const char ver_txt[] = "Version 0.4.0 (2026)";
+      static const char cpy_txt[] = "Copyright (c) 2026 zw3rk pte. ltd.";
       static const char lic_uri[] =
           "https://www.apache.org/licenses/LICENSE-2.0";
       static const char lic_lbl[] = "License: ";
       static const char lic_txt[] = "APL2 (Apache License 2.0)";
+      const char *hdr = app->turbo ? turbo_hdr : editor_hdr;
+      size_t hdr_len =
+          app->turbo ? sizeof(turbo_hdr) - 1u : sizeof(editor_hdr) - 1u;
+      TimuiStyle hdr_st = {0x000000u, 0xaaaaaau, TIMUI_ATTR_BOLD};
       TimuiStyle lbl_st = {0x000000u, 0xaaaaaau, 0};
       TimuiStyle lnk_st = {0x0000aau, 0xaaaaaau, TIMUI_ATTR_UNDERLINE};
+      int cx = mw->rect.x;
+      int cw = mw->rect.w;
       int ly = mw->rect.y + 5;
-      int lx = mw->rect.x + 3 + 6;
+      int lx = cx + (cw - (int)(sizeof(lic_lbl) + sizeof(lic_txt) - 2u)) / 2;
       uint32_t link_id = timui_hyperlink_set(buffer, lic_uri);
+      timui_draw_fill(
+          buffer, (TimuiRect){cx + 2, mw->rect.y + 2, cw - 4, mw->rect.h - 6},
+          lbl_st);
+      timui_draw_text(buffer, cx + (cw - (int)hdr_len) / 2, mw->rect.y + 2,
+                      (TimuiStr){hdr, hdr_len}, hdr_st);
+      timui_draw_text(buffer, cx + (cw - (int)(sizeof(ver_txt) - 1u)) / 2,
+                      mw->rect.y + 3, (TimuiStr){ver_txt, sizeof(ver_txt) - 1u},
+                      lbl_st);
+      timui_draw_text(buffer, cx + (cw - (int)(sizeof(cpy_txt) - 1u)) / 2,
+                      mw->rect.y + 4, (TimuiStr){cpy_txt, sizeof(cpy_txt) - 1u},
+                      lbl_st);
       timui_draw_text(buffer, lx, ly, (TimuiStr){lic_lbl, sizeof(lic_lbl) - 1u},
                       lbl_st);
       if (link_id)
@@ -1891,10 +1912,10 @@ static void sample_ed_config_handle_(SampleApp *app, TimuiFrame *frame) {
     }
   }
 }
-static void sample_outline_handle_(SampleApp *app, TimuiFrame *frame) {
+static void sample_about_handle_(SampleApp *app, TimuiFrame *frame) {
   const TimuiRoutedEvent *events = NULL;
   size_t count = 0, i;
-  if (!app->outline_visible || app->outline_count == 0 ||
+  if (!app->about_visible ||
       timui_frame_events(frame, &events, &count) != TIMUI_OK || !events ||
       !count)
     return;
@@ -1903,21 +1924,72 @@ static void sample_outline_handle_(SampleApp *app, TimuiFrame *frame) {
     if (events[i].claimed)
       continue;
     ev = events[i].event;
-    if (ev.kind == TIMUI_EVENT_KEY && ev.as.key.action != TIMUI_KEY_RELEASE) {
-      if (ev.as.key.key == TIMUI_KEY_DOWN) {
+    if (ev.kind == TIMUI_EVENT_MOUSE) {
+      if (ev.as.mouse.wheel_y != 0)
         (void)timui_frame_event_claim(frame, events[i].token);
-        if (app->outline_selected + 1u < app->outline_count)
-          ++app->outline_selected;
-        else
-          app->outline_selected = 0;
-        timui_request_redraw(app->ui);
-      } else if (ev.as.key.key == TIMUI_KEY_UP) {
+    } else if (ev.kind == TIMUI_EVENT_TEXT) {
+      (void)timui_frame_event_claim(frame, events[i].token);
+    } else if (ev.kind == TIMUI_EVENT_KEY &&
+               ev.as.key.action != TIMUI_KEY_RELEASE) {
+      if (ev.as.key.key == TIMUI_KEY_ENTER ||
+          ev.as.key.key == TIMUI_KEY_ESCAPE || ev.as.key.codepoint == '\r' ||
+          ev.as.key.codepoint == '\n' ||
+          (ev.as.key.key == TIMUI_KEY_F3 && (ev.as.key.mods & TIMUI_MOD_ALT)))
+        continue;
+      (void)timui_frame_event_claim(frame, events[i].token);
+    }
+  }
+}
+static void sample_outline_handle_(SampleApp *app, TimuiFrame *frame) {
+  const TimuiRoutedEvent *events = NULL;
+  size_t count = 0, i;
+  if (!app->outline_visible ||
+      timui_frame_events(frame, &events, &count) != TIMUI_OK || !events ||
+      !count)
+    return;
+  for (i = 0; i < count; ++i) {
+    TimuiEvent ev;
+    if (events[i].claimed)
+      continue;
+    ev = events[i].event;
+    if (ev.kind == TIMUI_EVENT_MOUSE) {
+      if (ev.as.mouse.wheel_y != 0) {
         (void)timui_frame_event_claim(frame, events[i].token);
-        if (app->outline_selected > 0)
-          --app->outline_selected;
-        else
-          app->outline_selected = app->outline_count - 1u;
-        timui_request_redraw(app->ui);
+        if (app->outline_count > 0) {
+          if (ev.as.mouse.wheel_y < 0)
+            app->outline_selected =
+                (app->outline_selected + 1u) % app->outline_count;
+          else if (ev.as.mouse.wheel_y > 0)
+            app->outline_selected = app->outline_selected > 0
+                                        ? app->outline_selected - 1u
+                                        : app->outline_count - 1u;
+          timui_request_redraw(app->ui);
+        }
+      }
+    } else if (ev.kind == TIMUI_EVENT_TEXT) {
+      (void)timui_frame_event_claim(frame, events[i].token);
+    } else if (ev.kind == TIMUI_EVENT_KEY &&
+               ev.as.key.action != TIMUI_KEY_RELEASE) {
+      if (ev.as.key.key == TIMUI_KEY_ENTER ||
+          ev.as.key.key == TIMUI_KEY_ESCAPE || ev.as.key.codepoint == '\r' ||
+          ev.as.key.codepoint == '\n' ||
+          (ev.as.key.key == TIMUI_KEY_F3 && (ev.as.key.mods & TIMUI_MOD_ALT)))
+        continue;
+      (void)timui_frame_event_claim(frame, events[i].token);
+      if (app->outline_count > 0) {
+        if (ev.as.key.key == TIMUI_KEY_DOWN) {
+          if (app->outline_selected + 1u < app->outline_count)
+            ++app->outline_selected;
+          else
+            app->outline_selected = 0;
+          timui_request_redraw(app->ui);
+        } else if (ev.as.key.key == TIMUI_KEY_UP) {
+          if (app->outline_selected > 0)
+            --app->outline_selected;
+          else
+            app->outline_selected = app->outline_count - 1u;
+          timui_request_redraw(app->ui);
+        }
       }
     }
   }
@@ -2081,6 +2153,8 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
       if (!app->modal) {
         sample_ed_input_handle_(app, frame);
         sample_complete_handle_(app, frame);
+      } else if (app->about_visible) {
+        sample_about_handle_(app, frame);
       } else if (app->ed_config_visible) {
         sample_ed_config_handle_(app, frame);
       } else if (app->outline_visible) {
@@ -2118,7 +2192,8 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
                    TIMUI_BORLAND_OK ||
                !sample_paint_(app, frame, root)))
       ok = 0;
-    if (app->ed_input_focused && app->dock_right && !app->modal)
+    if ((app->ed_input_focused && app->dock_right && !app->modal) ||
+        (app->modal && (app->ed_config_visible || app->outline_visible)))
       (void)timui_frame_cursor(frame, 0u, 0u, 0, 0, false);
   }
   ended = timui_end_result(frame);

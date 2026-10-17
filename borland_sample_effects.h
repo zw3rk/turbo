@@ -842,7 +842,7 @@ sample_configure_ed_open_(SampleApp *app, SampleModel *model,
   app->ed_cfg_len[2] = strlen(app->ed_cfg_buf[2]);
   app->ed_config_field = 0;
   if (!sample_dialog_(app, model, action, SAMPLE_SPAN("Configure Ed"), false,
-                      (TimuiBorlandSpan){"", 0}, true))
+                      (TimuiBorlandSpan){"", 0}, false))
     return 0;
   app->ed_config_visible = true;
   return 1;
@@ -1076,7 +1076,7 @@ static int sample_outline_open_(SampleApp *app, SampleModel *model,
   }
   if (!sample_dialog_(app, model, action,
                       SAMPLE_SPAN("Symbol Outline (AST): Up/Down/Enter"), false,
-                      (TimuiBorlandSpan){body, at}, true))
+                      (TimuiBorlandSpan){body, at}, false))
     return 0;
   app->outline_visible = true;
   return 1;

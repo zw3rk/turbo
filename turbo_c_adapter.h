@@ -694,13 +694,6 @@ static inline TurboCResult turbo_c_lsp_query_start_lang(
   return turbo_c_spawn_argv_(job, argv, options, now_ms);
 }
 
-static inline TurboCResult turbo_c_lsp_query_start(
-    TurboCJob *job, const char *mode, const char *source_path, size_t line0,
-    size_t utf16_col0, TurboCJobOptions options, uint64_t now_ms) {
-  return turbo_c_lsp_query_start_lang(job, "clangd", "c", mode, source_path,
-                                      line0, utf16_col0, options, now_ms);
-}
-
 static inline uint64_t turbo_c_add_ms_(uint64_t now, uint64_t delta) {
   return now > UINT64_MAX - delta ? UINT64_MAX : now + delta;
 }

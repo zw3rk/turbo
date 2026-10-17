@@ -80,17 +80,9 @@ sample_haskell_outline_parse_(const TimuiBorlandTextSnapshot *snap,
         size_t id_start = d;
         while (d < len && sample_haskell_is_ident_char_(line[d]))
           ++d;
-        SampleSymbol *sym = &out[count++];
-        size_t nlen = (d - id_start) < sizeof(sym->name) - 1
-                          ? (d - id_start)
-                          : sizeof(sym->name) - 1;
-        memcpy(sym->name, line + id_start, nlen);
-        sym->name[nlen] = '\0';
-        sample_intel_copy_trimmed_(sym->signature, sizeof(sym->signature), line,
-                                   len);
-        sym->line = line_idx;
-        sym->byte_offset = lstart + id_start;
-        sym->kind = SAMPLE_SYM_STRUCT;
+        sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
+                            line, len, line_idx, lstart + id_start,
+                            SAMPLE_SYM_STRUCT);
         continue;
       }
     }
@@ -105,17 +97,9 @@ sample_haskell_outline_parse_(const TimuiBorlandTextSnapshot *snap,
         size_t id_start = d;
         while (d < len && sample_haskell_is_ident_char_(line[d]))
           ++d;
-        SampleSymbol *sym = &out[count++];
-        size_t nlen = (d - id_start) < sizeof(sym->name) - 1
-                          ? (d - id_start)
-                          : sizeof(sym->name) - 1;
-        memcpy(sym->name, line + id_start, nlen);
-        sym->name[nlen] = '\0';
-        sample_intel_copy_trimmed_(sym->signature, sizeof(sym->signature), line,
-                                   len);
-        sym->line = line_idx;
-        sym->byte_offset = lstart + id_start;
-        sym->kind = SAMPLE_SYM_STRUCT;
+        sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
+                            line, len, line_idx, lstart + id_start,
+                            SAMPLE_SYM_STRUCT);
         continue;
       }
     }
@@ -130,17 +114,9 @@ sample_haskell_outline_parse_(const TimuiBorlandTextSnapshot *snap,
         size_t id_start = d;
         while (d < len && sample_haskell_is_ident_char_(line[d]))
           ++d;
-        SampleSymbol *sym = &out[count++];
-        size_t nlen = (d - id_start) < sizeof(sym->name) - 1
-                          ? (d - id_start)
-                          : sizeof(sym->name) - 1;
-        memcpy(sym->name, line + id_start, nlen);
-        sym->name[nlen] = '\0';
-        sample_intel_copy_trimmed_(sym->signature, sizeof(sym->signature), line,
-                                   len);
-        sym->line = line_idx;
-        sym->byte_offset = lstart + id_start;
-        sym->kind = SAMPLE_SYM_TYPEDEF;
+        sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
+                            line, len, line_idx, lstart + id_start,
+                            SAMPLE_SYM_TYPEDEF);
         continue;
       }
     }
@@ -165,17 +141,9 @@ sample_haskell_outline_parse_(const TimuiBorlandTextSnapshot *snap,
         size_t id_start = d;
         while (d < len && sample_haskell_is_ident_char_(line[d]))
           ++d;
-        SampleSymbol *sym = &out[count++];
-        size_t nlen = (d - id_start) < sizeof(sym->name) - 1
-                          ? (d - id_start)
-                          : sizeof(sym->name) - 1;
-        memcpy(sym->name, line + id_start, nlen);
-        sym->name[nlen] = '\0';
-        sample_intel_copy_trimmed_(sym->signature, sizeof(sym->signature), line,
-                                   len);
-        sym->line = line_idx;
-        sym->byte_offset = lstart + id_start;
-        sym->kind = SAMPLE_SYM_STRUCT;
+        sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
+                            line, len, line_idx, lstart + id_start,
+                            SAMPLE_SYM_STRUCT);
         continue;
       }
     }
@@ -210,13 +178,8 @@ sample_haskell_outline_parse_(const TimuiBorlandTextSnapshot *snap,
       if (is_binding) {
         if (count > 0 && !strcmp(out[count - 1].name, name))
           continue;
-        SampleSymbol *sym = &out[count++];
-        memcpy(sym->name, name, nlen + 1);
-        sample_intel_copy_trimmed_(sym->signature, sizeof(sym->signature), line,
-                                   len);
-        sym->line = line_idx;
-        sym->byte_offset = lstart;
-        sym->kind = SAMPLE_SYM_FUNCTION;
+        sample_symbol_push_(out, &count, cap, name, nlen, line, len, line_idx,
+                            lstart, SAMPLE_SYM_FUNCTION);
       }
     }
   }
@@ -461,30 +424,40 @@ static size_t sample_syntax_scheme_lex_(const TimuiBorlandTextSnapshot *s,
   return count;
 }
 
-static TimuiBorlandResult sample_syntax_scheme_(
-    const TimuiBorlandContext *ctx, const TimuiBorlandTextSnapshot *snap,
-    TimuiBorlandScratch *scratch, const TimuiBorlandDecoration **out_spans,
-    size_t *out_count) {
-  (void)ctx;
-  if (!snap || !scratch || !out_spans || !out_count)
+static inline TimuiBorlandResult sample_syntax_two_pass_(
+    const TimuiBorlandTextSnapshot *snap, TimuiBorlandScratch *scratch,
+    const TimuiBorlandDecoration **out_spans, size_t *out_count,
+    size_t (*lex_fn)(const TimuiBorlandTextSnapshot *,
+                     TimuiBorlandDecoration *)) {
+  size_t count;
+  TimuiBorlandDecoration *spans = NULL;
+  if (!snap || !scratch || !out_spans || !out_count || !lex_fn)
     return TIMUI_BORLAND_INVALID_ARGUMENT;
   if (snap->length == 0 || !snap->bytes.ptr) {
     *out_spans = NULL;
     *out_count = 0;
     return TIMUI_BORLAND_OK;
   }
-  size_t count = sample_syntax_scheme_lex_(snap, NULL);
-  TimuiBorlandDecoration *spans = NULL;
+  count = lex_fn(snap, NULL);
   if (count > 0) {
     spans = (TimuiBorlandDecoration *)timui_borland_scratch_alloc(
         scratch, count * sizeof(*spans), sizeof(uint64_t));
     if (!spans)
       return TIMUI_BORLAND_LIMIT;
-    sample_syntax_scheme_lex_(snap, spans);
+    (void)lex_fn(snap, spans);
   }
   *out_spans = spans;
   *out_count = count;
   return TIMUI_BORLAND_OK;
+}
+
+static TimuiBorlandResult sample_syntax_scheme_(
+    const TimuiBorlandContext *ctx, const TimuiBorlandTextSnapshot *snap,
+    TimuiBorlandScratch *scratch, const TimuiBorlandDecoration **out_spans,
+    size_t *out_count) {
+  (void)ctx;
+  return sample_syntax_two_pass_(snap, scratch, out_spans, out_count,
+                                 sample_syntax_scheme_lex_);
 }
 
 static size_t sample_scheme_outline_parse_(const TimuiBorlandTextSnapshot *snap,
@@ -553,17 +526,9 @@ static size_t sample_scheme_outline_parse_(const TimuiBorlandTextSnapshot *snap,
         while (d < len && (sample_scheme_is_ident_char_(line[d]) ||
                            (unsigned char)line[d] >= 128))
           ++d;
-        SampleSymbol *sym = &out[count++];
-        size_t nlen = (d - id_start) < sizeof(sym->name) - 1
-                          ? (d - id_start)
-                          : sizeof(sym->name) - 1;
-        memcpy(sym->name, line + id_start, nlen);
-        sym->name[nlen] = '\0';
-        sample_intel_copy_trimmed_(sym->signature, sizeof(sym->signature),
-                                   line + p, len - p);
-        sym->line = line_idx;
-        sym->byte_offset = lstart + id_start;
-        sym->kind = SAMPLE_SYM_MACRO;
+        sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
+                            line + p, len - p, line_idx, lstart + id_start,
+                            SAMPLE_SYM_MACRO);
         continue;
       }
     }
@@ -585,17 +550,9 @@ static size_t sample_scheme_outline_parse_(const TimuiBorlandTextSnapshot *snap,
         while (d < len && (sample_scheme_is_ident_char_(line[d]) ||
                            (unsigned char)line[d] >= 128))
           ++d;
-        SampleSymbol *sym = &out[count++];
-        size_t nlen = (d - id_start) < sizeof(sym->name) - 1
-                          ? (d - id_start)
-                          : sizeof(sym->name) - 1;
-        memcpy(sym->name, line + id_start, nlen);
-        sym->name[nlen] = '\0';
-        sample_intel_copy_trimmed_(sym->signature, sizeof(sym->signature),
-                                   line + p, len - p);
-        sym->line = line_idx;
-        sym->byte_offset = lstart + id_start;
-        sym->kind = SAMPLE_SYM_STRUCT;
+        sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
+                            line + p, len - p, line_idx, lstart + id_start,
+                            SAMPLE_SYM_STRUCT);
         continue;
       }
     }
@@ -617,17 +574,9 @@ static size_t sample_scheme_outline_parse_(const TimuiBorlandTextSnapshot *snap,
         while (d < len && (sample_scheme_is_ident_char_(line[d]) ||
                            (unsigned char)line[d] >= 128))
           ++d;
-        SampleSymbol *sym = &out[count++];
-        size_t nlen = (d - id_start) < sizeof(sym->name) - 1
-                          ? (d - id_start)
-                          : sizeof(sym->name) - 1;
-        memcpy(sym->name, line + id_start, nlen);
-        sym->name[nlen] = '\0';
-        sample_intel_copy_trimmed_(sym->signature, sizeof(sym->signature),
-                                   line + p, len - p);
-        sym->line = line_idx;
-        sym->byte_offset = lstart + id_start;
-        sym->kind = SAMPLE_SYM_FUNCTION;
+        sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
+                            line + p, len - p, line_idx, lstart + id_start,
+                            SAMPLE_SYM_FUNCTION);
         continue;
       }
     }
@@ -649,17 +598,9 @@ static size_t sample_scheme_outline_parse_(const TimuiBorlandTextSnapshot *snap,
             paren_depth--;
           ++d;
         }
-        SampleSymbol *sym = &out[count++];
-        size_t nlen = (d - id_start) < sizeof(sym->name) - 1
-                          ? (d - id_start)
-                          : sizeof(sym->name) - 1;
-        memcpy(sym->name, line + id_start, nlen);
-        sym->name[nlen] = '\0';
-        sample_intel_copy_trimmed_(sym->signature, sizeof(sym->signature),
-                                   line + p, len - p);
-        sym->line = line_idx;
-        sym->byte_offset = lstart + id_start;
-        sym->kind = SAMPLE_SYM_HEADER;
+        sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
+                            line + p, len - p, line_idx, lstart + id_start,
+                            SAMPLE_SYM_HEADER);
         continue;
       }
     }
@@ -867,25 +808,8 @@ static TimuiBorlandResult sample_syntax_prolog_(
     TimuiBorlandScratch *scratch, const TimuiBorlandDecoration **out_spans,
     size_t *out_count) {
   (void)ctx;
-  if (!snap || !scratch || !out_spans || !out_count)
-    return TIMUI_BORLAND_INVALID_ARGUMENT;
-  if (snap->length == 0 || !snap->bytes.ptr) {
-    *out_spans = NULL;
-    *out_count = 0;
-    return TIMUI_BORLAND_OK;
-  }
-  size_t count = sample_syntax_prolog_lex_(snap, NULL);
-  TimuiBorlandDecoration *spans = NULL;
-  if (count > 0) {
-    spans = (TimuiBorlandDecoration *)timui_borland_scratch_alloc(
-        scratch, count * sizeof(*spans), sizeof(uint64_t));
-    if (!spans)
-      return TIMUI_BORLAND_LIMIT;
-    sample_syntax_prolog_lex_(snap, spans);
-  }
-  *out_spans = spans;
-  *out_count = count;
-  return TIMUI_BORLAND_OK;
+  return sample_syntax_two_pass_(snap, scratch, out_spans, out_count,
+                                 sample_syntax_prolog_lex_);
 }
 
 static size_t sample_prolog_outline_parse_(const TimuiBorlandTextSnapshot *snap,
@@ -955,17 +879,9 @@ static size_t sample_prolog_outline_parse_(const TimuiBorlandTextSnapshot *snap,
               ++d;
           }
           if (d > id_start) {
-            SampleSymbol *sym = &out[count++];
-            size_t nlen = (d - id_start) < sizeof(sym->name) - 1
-                              ? (d - id_start)
-                              : sizeof(sym->name) - 1;
-            memcpy(sym->name, line + id_start, nlen);
-            sym->name[nlen] = '\0';
-            sample_intel_copy_trimmed_(sym->signature, sizeof(sym->signature),
-                                       line, len);
-            sym->line = line_idx;
-            sym->byte_offset = lstart + id_start;
-            sym->kind = SAMPLE_SYM_HEADER;
+            sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
+                                line, len, line_idx, lstart + id_start,
+                                SAMPLE_SYM_HEADER);
             continue;
           }
         }
@@ -993,13 +909,8 @@ static size_t sample_prolog_outline_parse_(const TimuiBorlandTextSnapshot *snap,
         /* Deduplicate consecutive clauses of same predicate name */
         if (count > 0 && !strcmp(out[count - 1].name, name))
           continue;
-        SampleSymbol *sym = &out[count++];
-        memcpy(sym->name, name, nlen + 1);
-        sample_intel_copy_trimmed_(sym->signature, sizeof(sym->signature), line,
-                                   len);
-        sym->line = line_idx;
-        sym->byte_offset = lstart;
-        sym->kind = SAMPLE_SYM_FUNCTION;
+        sample_symbol_push_(out, &count, cap, name, nlen, line, len, line_idx,
+                            lstart, SAMPLE_SYM_FUNCTION);
         continue;
       }
     }

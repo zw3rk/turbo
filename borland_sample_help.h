@@ -140,4 +140,92 @@ static int sample_about_(SampleApp *app, SampleModel *model,
   app->about_visible = app->modal && app->path_document != NULL;
   return 1;
 }
+
+static void sample_paint_help_and_about_(const SampleApp *app,
+                                         TimuiCellBuffer *buffer,
+                                         const TimuiBorlandWindowState *mw) {
+  /* 3. Classic Borland Turbo Vision Cyan Help Window styling in interactive
+   * mode. */
+  if (app->help_visible && app->run_supported) {
+    TimuiRect hr = mw->rect;
+    int x, y;
+    uint32_t cyan_bg = 0x00aaaau;
+    for (y = hr.y; y < hr.y + hr.h && y < buffer->h; ++y) {
+      if (y < 0)
+        continue;
+      for (x = hr.x; x < hr.x + hr.w && x < buffer->w; ++x) {
+        TimuiCell *c = timui_cells_get(buffer, x, y);
+        if (!c)
+          continue;
+        bool on_border = (x == hr.x || x == hr.x + hr.w - 1 || y == hr.y ||
+                          y == hr.y + hr.h - 1);
+        c->bg = cyan_bg;
+        if (on_border) {
+          c->fg = 0xffffffu;
+        } else {
+          int rel_x = x - (hr.x + 1);
+          TimuiCell *line_start = timui_cells_get(buffer, hr.x + 3, y);
+          bool is_header = line_start && line_start->codepoint == '-';
+          if (is_header) {
+            c->fg = 0xffffffu;
+            c->attrs |= TIMUI_ATTR_BOLD;
+          } else if ((rel_x >= 2 && rel_x < 14) ||
+                     (rel_x >= 35 && rel_x < 47)) {
+            c->fg = 0xffff55u;
+            c->attrs |= TIMUI_ATTR_BOLD;
+          } else {
+            c->fg = 0x000000u;
+          }
+        }
+      }
+    }
+    if (hr.w > 36 && hr.y + hr.h - 1 < buffer->h) {
+      static const char hint[] = " Esc/F1 Close  PgUp/PgDn Scroll ";
+      TimuiStyle hs = {0xffff55u, cyan_bg, TIMUI_ATTR_BOLD};
+      timui_draw_text(buffer, hr.x + 3, hr.y + hr.h - 1,
+                      (TimuiStr){hint, sizeof(hint) - 1u}, hs);
+    }
+  }
+  /* 4. Static About card interior & clickable Apache-2.0 OSC 8 hyperlink. */
+  if (app->about_visible && mw->rect.h >= 11 && mw->rect.w >= 40) {
+    static const char turbo_hdr[] = "Turbo C IDE";
+    static const char editor_hdr[] = "Text Editor";
+    static const char ver_txt[] = "Version 0.4.0 (2026)";
+    static const char cpy_txt[] = "Copyright (c) 2026 zw3rk pte. ltd.";
+    static const char lic_uri[] = "https://www.apache.org/licenses/LICENSE-2.0";
+    static const char lic_lbl[] = "License: ";
+    static const char lic_txt[] = "APL2 (Apache License 2.0)";
+    const char *hdr = app->turbo ? turbo_hdr : editor_hdr;
+    size_t hdr_len =
+        app->turbo ? sizeof(turbo_hdr) - 1u : sizeof(editor_hdr) - 1u;
+    TimuiStyle hdr_st = {0x000000u, 0xaaaaaau, TIMUI_ATTR_BOLD};
+    TimuiStyle lbl_st = {0x000000u, 0xaaaaaau, 0};
+    TimuiStyle lnk_st = {0x0000aau, 0xaaaaaau, TIMUI_ATTR_UNDERLINE};
+    int cx = mw->rect.x;
+    int cw = mw->rect.w;
+    int ly = mw->rect.y + 5;
+    int lx = cx + (cw - (int)(sizeof(lic_lbl) + sizeof(lic_txt) - 2u)) / 2;
+    uint32_t link_id = timui_hyperlink_set(buffer, lic_uri);
+    timui_draw_fill(buffer,
+                    (TimuiRect){cx + 2, mw->rect.y + 2, cw - 4, mw->rect.h - 6},
+                    lbl_st);
+    timui_draw_text(buffer, cx + (cw - (int)hdr_len) / 2, mw->rect.y + 2,
+                    (TimuiStr){hdr, hdr_len}, hdr_st);
+    timui_draw_text(buffer, cx + (cw - (int)(sizeof(ver_txt) - 1u)) / 2,
+                    mw->rect.y + 3, (TimuiStr){ver_txt, sizeof(ver_txt) - 1u},
+                    lbl_st);
+    timui_draw_text(buffer, cx + (cw - (int)(sizeof(cpy_txt) - 1u)) / 2,
+                    mw->rect.y + 4, (TimuiStr){cpy_txt, sizeof(cpy_txt) - 1u},
+                    lbl_st);
+    timui_draw_text(buffer, lx, ly, (TimuiStr){lic_lbl, sizeof(lic_lbl) - 1u},
+                    lbl_st);
+    if (link_id)
+      timui_draw_text_linked(buffer, lx + (int)(sizeof(lic_lbl) - 1u), ly,
+                             (TimuiStr){lic_txt, sizeof(lic_txt) - 1u}, lnk_st,
+                             link_id);
+    else
+      timui_draw_text(buffer, lx + (int)(sizeof(lic_lbl) - 1u), ly,
+                      (TimuiStr){lic_txt, sizeof(lic_txt) - 1u}, lnk_st);
+  }
+}
 #endif

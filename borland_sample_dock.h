@@ -74,17 +74,33 @@ static bool sample_dock_command_(uint64_t command) {
   return command == SAMPLE_DOCK_LEFT || command == SAMPLE_DOCK_RIGHT ||
          command == SAMPLE_DOCK_BOTTOM;
 }
+static void sample_dock_refit_(const SampleApp *app, SampleModel *model,
+                               TimuiBorlandDockSpec old_spec) {
+  TimuiBorlandDockSpec new_spec = sample_dock_spec_(app, app->desktop);
+  TimuiBorlandDockLayout old_layout, new_layout;
+  size_t i;
+  if (timui_borland_dock_layout(&old_spec, &old_layout) != TIMUI_BORLAND_OK ||
+      timui_borland_dock_layout(&new_spec, &new_layout) != TIMUI_BORLAND_OK ||
+      (old_layout.center.x == new_layout.center.x &&
+       old_layout.center.y == new_layout.center.y &&
+       old_layout.center.w == new_layout.center.w &&
+       old_layout.center.h == new_layout.center.h))
+    return;
+  for (i = 0; i < model->value.workspace.window_count; ++i) {
+    TimuiBorlandWindowState *w = &model->windows[i];
+    if (w->scope_id == 1 && w->rect.x == old_layout.center.x &&
+        w->rect.y == old_layout.center.y && w->rect.w == old_layout.center.w &&
+        w->rect.h == old_layout.center.h)
+      w->rect = w->restore_rect = new_layout.center;
+  }
+}
 /* A toggle flips one intent flag and nothing else. The layout of the next
  * frame refits the windows. Toggles are disabled under a modal prompt by
  * sample_enabled_, so this runs with no prompt open. */
 static int sample_dock_toggle_(SampleApp *app, SampleModel *model,
                                const TimuiBorlandWorkbenchAction *action) {
   uint64_t command = action->request.command_id;
-  TimuiBorlandDockSpec old_spec = sample_dock_spec_(app, app->desktop),
-                       new_spec;
-  TimuiBorlandDockLayout old_layout, new_layout;
-  bool old_ok =
-      timui_borland_dock_layout(&old_spec, &old_layout) == TIMUI_BORLAND_OK;
+  TimuiBorlandDockSpec old_spec = sample_dock_spec_(app, app->desktop);
   if (command == SAMPLE_DOCK_LEFT)
     app->dock_left = !app->dock_left;
   else if (command == SAMPLE_DOCK_RIGHT) {
@@ -99,25 +115,54 @@ static int sample_dock_toggle_(SampleApp *app, SampleModel *model,
     app->dock_bottom = !app->dock_bottom;
   if (app->run_supported && app->ui)
     timui_full_redraw(app->ui);
-  new_spec = sample_dock_spec_(app, app->desktop);
-  if (old_ok &&
-      timui_borland_dock_layout(&new_spec, &new_layout) == TIMUI_BORLAND_OK &&
-      (old_layout.center.x != new_layout.center.x ||
-       old_layout.center.y != new_layout.center.y ||
-       old_layout.center.w != new_layout.center.w ||
-       old_layout.center.h != new_layout.center.h)) {
-    size_t i;
-    for (i = 0; i < model->value.workspace.window_count; ++i) {
-      TimuiBorlandWindowState *w = &model->windows[i];
-      if (w->scope_id == 1 && w->rect.x == old_layout.center.x &&
-          w->rect.y == old_layout.center.y &&
-          w->rect.w == old_layout.center.w &&
-          w->rect.h == old_layout.center.h) {
-        w->rect = w->restore_rect = new_layout.center;
-      }
-    }
-  }
+  sample_dock_refit_(app, model, old_spec);
   return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
+}
+static void sample_draw_box_(TimuiCellBuffer *cells, TimuiRect box,
+                             const TimuiBorlandBorderGlyphs *bglyphs,
+                             TimuiStyle border_style,
+                             const TimuiStyle *fill_style, TimuiStr title) {
+  int x, y;
+  if (!cells || !bglyphs || box.w < 2 || box.h < 2)
+    return;
+  if (fill_style && box.w > 2 && box.h > 2)
+    timui_draw_fill(cells,
+                    (TimuiRect){box.x + 1, box.y + 1, box.w - 2, box.h - 2},
+                    *fill_style);
+  timui_draw_text(cells, box.x, box.y,
+                  (TimuiStr){bglyphs->top_left.bytes, bglyphs->top_left.len},
+                  border_style);
+  timui_draw_text(cells, box.x + box.w - 1, box.y,
+                  (TimuiStr){bglyphs->top_right.bytes, bglyphs->top_right.len},
+                  border_style);
+  timui_draw_text(
+      cells, box.x, box.y + box.h - 1,
+      (TimuiStr){bglyphs->bottom_left.bytes, bglyphs->bottom_left.len},
+      border_style);
+  timui_draw_text(
+      cells, box.x + box.w - 1, box.y + box.h - 1,
+      (TimuiStr){bglyphs->bottom_right.bytes, bglyphs->bottom_right.len},
+      border_style);
+  for (x = box.x + 1; x < box.x + box.w - 1; ++x) {
+    timui_draw_text(
+        cells, x, box.y,
+        (TimuiStr){bglyphs->horizontal.bytes, bglyphs->horizontal.len},
+        border_style);
+    timui_draw_text(
+        cells, x, box.y + box.h - 1,
+        (TimuiStr){bglyphs->horizontal.bytes, bglyphs->horizontal.len},
+        border_style);
+  }
+  for (y = box.y + 1; y < box.y + box.h - 1; ++y) {
+    timui_draw_text(cells, box.x, y,
+                    (TimuiStr){bglyphs->vertical.bytes, bglyphs->vertical.len},
+                    border_style);
+    timui_draw_text(cells, box.x + box.w - 1, y,
+                    (TimuiStr){bglyphs->vertical.bytes, bglyphs->vertical.len},
+                    border_style);
+  }
+  if (title.ptr && title.len && box.w > (int)title.len + 2)
+    timui_draw_text(cells, box.x + 2, box.y, title, border_style);
 }
 static void sample_dock_glyphs_(TimuiCellBuffer *cells, TimuiRect r,
                                 const TimuiBorlandGlyph *glyph,
@@ -141,19 +186,13 @@ static size_t sample_dock_utf8_prefix_(const char *s, size_t len,
 }
 static inline size_t sample_ed_clean_(const char *src, size_t len, char *dst,
                                       size_t cap) {
-  char *stripped;
-  size_t i = 0, j = 0, result;
+  size_t i = 0, j = 0;
   if (!src || !len || !dst || !cap) {
     if (dst && cap)
       dst[0] = 0;
     return 0;
   }
-  stripped = (char *)malloc(len + 1u);
-  if (!stripped) {
-    dst[0] = 0;
-    return 0;
-  }
-  while (i < len) {
+  while (i < len && j + 1 < cap) {
     if ((unsigned char)src[i] == 033 && i + 1 < len) {
       if (src[i + 1] == '[') {
         i += 2;
@@ -181,11 +220,11 @@ static inline size_t sample_ed_clean_(const char *src, size_t len, char *dst,
         continue;
       }
     }
-    stripped[j++] = src[i++];
+    dst[j++] = src[i++];
   }
-  stripped[j] = 0;
+  dst[j] = 0;
   {
-    const char *body = stripped;
+    const char *body = dst;
     size_t body_len = j;
     while (body_len > 0 && (*body == '\n' || *body == '\r' || *body == ' ')) {
       ++body;
@@ -203,10 +242,10 @@ static inline size_t sample_ed_clean_(const char *src, size_t len, char *dst,
         }
       }
     }
-    result = borland_sample_printable(body, body_len, dst, cap);
+    if (body != dst)
+      memmove(dst, body, body_len);
+    return borland_sample_printable(dst, body_len, dst, cap);
   }
-  free(stripped);
-  return result;
 }
 static size_t sample_ed_wrap_lines_(const char *text, size_t len,
                                     size_t max_cols, size_t *starts,
@@ -414,9 +453,9 @@ static int sample_dock_paint_(SampleApp *app, TimuiFrame *frame) {
         } else if (app->ed_len > 0) {
           size_t max_rows = (size_t)(history_bottom - history_top);
           size_t max_cols = (size_t)(pane.w - 2);
-          size_t starts[1024], lens[1024];
+          size_t starts[256], lens[256];
           size_t total = sample_ed_wrap_lines_(app->ed_text, app->ed_len,
-                                               max_cols, starts, lens, 1024);
+                                               max_cols, starts, lens, 256);
           size_t visible = total > max_rows ? max_rows : total;
           size_t skip = total > max_rows ? total - max_rows : 0;
           size_t r;
@@ -439,7 +478,6 @@ static int sample_dock_paint_(SampleApp *app, TimuiFrame *frame) {
         size_t inner_w = (size_t)(box.w - 2);
         size_t in_starts[64], in_lens[64];
         size_t in_lines;
-        int bx, by;
 
         if (app->ed_input_focused) {
           if (timui_borland_part_style(
@@ -462,51 +500,9 @@ static int sample_dock_paint_(SampleApp *app, TimuiFrame *frame) {
           bglyphs = &app->style.appearance.border_inactive;
         }
 
-        timui_draw_text(
-            cells, box.x, box.y,
-            (TimuiStr){bglyphs->top_left.bytes, bglyphs->top_left.len},
-            box_border.style);
-        timui_draw_text(
-            cells, box.x + box.w - 1, box.y,
-            (TimuiStr){bglyphs->top_right.bytes, bglyphs->top_right.len},
-            box_border.style);
-        timui_draw_text(
-            cells, box.x, box.y + box.h - 1,
-            (TimuiStr){bglyphs->bottom_left.bytes, bglyphs->bottom_left.len},
-            box_border.style);
-        timui_draw_text(
-            cells, box.x + box.w - 1, box.y + box.h - 1,
-            (TimuiStr){bglyphs->bottom_right.bytes, bglyphs->bottom_right.len},
-            box_border.style);
-        for (bx = box.x + 1; bx < box.x + box.w - 1; ++bx) {
-          timui_draw_text(
-              cells, bx, box.y,
-              (TimuiStr){bglyphs->horizontal.bytes, bglyphs->horizontal.len},
-              box_border.style);
-          timui_draw_text(
-              cells, bx, box.y + box.h - 1,
-              (TimuiStr){bglyphs->horizontal.bytes, bglyphs->horizontal.len},
-              box_border.style);
-        }
-        for (by = box.y + 1; by < box.y + box.h - 1; ++by) {
-          timui_draw_text(
-              cells, box.x, by,
-              (TimuiStr){bglyphs->vertical.bytes, bglyphs->vertical.len},
-              box_border.style);
-          timui_draw_text(
-              cells, box.x + box.w - 1, by,
-              (TimuiStr){bglyphs->vertical.bytes, bglyphs->vertical.len},
-              box_border.style);
-        }
-        if (box.w > 10) {
-          timui_draw_text(cells, box.x + 2, box.y, (TimuiStr){" Ask Ed ", 8},
-                          box_border.style);
-        }
-
-        timui_draw_fill(
-            cells,
-            (TimuiRect){box.x + 1, box.y + 1, box.w - 2, (int)input_rows},
-            box_text.style);
+        sample_draw_box_(cells, box, bglyphs, box_border.style, &box_text.style,
+                         box.w > 10 ? (TimuiStr){" Ask Ed ", 8}
+                                    : (TimuiStr){NULL, 0});
 
         in_lines = sample_ed_wrap_lines_(app->ed_input, app->ed_input_len,
                                          inner_w, in_starts, in_lens, 64);
@@ -629,5 +625,419 @@ static int sample_dock_paint_(SampleApp *app, TimuiFrame *frame) {
     }
   }
   return 1;
+}
+
+static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
+                                   const char *raw_query, size_t raw_len);
+
+static void sample_ed_config_save_(SampleApp *app) {
+  const char *home = getenv("HOME");
+  if (!home || !home[0])
+    return;
+  char dir[512], file[512];
+  (void)snprintf(dir, sizeof dir, "%s/.config", home);
+  (void)mkdir(dir, 0755);
+  (void)snprintf(dir, sizeof dir, "%s/.config/timui", home);
+  (void)mkdir(dir, 0755);
+  (void)snprintf(file, sizeof file, "%s/.config/timui/ed.conf", home);
+  FILE *fp = fopen(file, "w");
+  if (!fp)
+    return;
+  fprintf(fp, "provider=%s\nendpoint=%s\nmodel=%s\nkey_env=%s\n",
+          app->ed_provider, app->ed_endpoint, app->ed_model, app->ed_key_env);
+  fclose(fp);
+}
+
+static void sample_ed_config_load_(SampleApp *app) {
+  const char *home = getenv("HOME");
+  if (!home || !home[0])
+    return;
+  char file[512];
+  (void)snprintf(file, sizeof file, "%s/.config/timui/ed.conf", home);
+  FILE *fp = fopen(file, "r");
+  if (!fp)
+    return;
+  char buf[512];
+  while (fgets(buf, sizeof buf, fp)) {
+    char *nl = strchr(buf, '\n');
+    if (nl)
+      *nl = '\0';
+    char *cr = strchr(buf, '\r');
+    if (cr)
+      *cr = '\0';
+    if (!strncmp(buf, "provider=", 9))
+      (void)snprintf(app->ed_provider, sizeof app->ed_provider, "%s", buf + 9);
+    else if (!strncmp(buf, "endpoint=", 9))
+      (void)snprintf(app->ed_endpoint, sizeof app->ed_endpoint, "%s", buf + 9);
+    else if (!strncmp(buf, "model=", 6))
+      (void)snprintf(app->ed_model, sizeof app->ed_model, "%s", buf + 6);
+    else if (!strncmp(buf, "key_env=", 8))
+      (void)snprintf(app->ed_key_env, sizeof app->ed_key_env, "%s", buf + 8);
+  }
+  fclose(fp);
+}
+
+static int sample_ed_poll_(SampleApp *app) {
+  size_t old = app->ed_len;
+  if (app->ed_job.state == TURBO_C_JOB_IDLE)
+    return 1;
+  TurboCResult poll_res = turbo_c_job_poll(&app->ed_job, timui_now_ms());
+  if (poll_res == TURBO_C_IO_ERROR)
+    sample_log_message_(app, "Ed poll: I/O failure");
+  if (app->ed_job.output_len > 0) {
+    app->ed_len = sample_ed_clean_(app->ed_job.output, app->ed_job.output_len,
+                                   app->ed_text, sizeof app->ed_text);
+    if (old != app->ed_len)
+      timui_request_redraw(app->ui);
+  }
+  if (app->ed_job.state == TURBO_C_JOB_DONE) {
+    if (app->ed_job.outcome == TURBO_C_JOB_TIMED_OUT) {
+      sample_log_message_(app, "Ed: request timed out");
+      if (!app->ed_text[0]) {
+        static const char msg[] = "Ed: request timed out";
+        memcpy(app->ed_text, msg, sizeof(msg));
+        app->ed_len = sizeof(msg) - 1u;
+      }
+      if (app->run_supported)
+        app->dock_bottom = true;
+    } else if (app->ed_job.outcome == TURBO_C_JOB_CANCELLED) {
+      sample_log_message_(app, "Ed: request cancelled");
+    } else if (app->ed_job.outcome == TURBO_C_JOB_IO_FAILED) {
+      sample_log_message_(app, "Ed: I/O failure");
+      if (!app->ed_text[0]) {
+        static const char msg[] = "Ed: I/O failure";
+        memcpy(app->ed_text, msg, sizeof(msg));
+        app->ed_len = sizeof(msg) - 1u;
+      }
+      if (app->run_supported)
+        app->dock_bottom = true;
+    } else if (app->ed_job.outcome == TURBO_C_JOB_EXITED &&
+               app->ed_job.exit_code != 0) {
+      char msg[128];
+      (void)snprintf(msg, sizeof msg, "Ed: exited with code %d",
+                     app->ed_job.exit_code);
+      sample_log_message_(app, msg);
+      if (!app->ed_text[0]) {
+        size_t mlen = strlen(msg);
+        memcpy(app->ed_text, msg, mlen + 1u);
+        app->ed_len = mlen;
+      }
+      if (app->run_supported)
+        app->dock_bottom = true;
+    }
+    if (app->ed_len == 0) {
+      static const char no_resp[] = "(No response received)";
+      memcpy(app->ed_text, no_resp, sizeof(no_resp));
+      app->ed_len = sizeof(no_resp) - 1u;
+    }
+    if (turbo_c_job_release(&app->ed_job) != TURBO_C_OK)
+      return 0;
+    timui_request_redraw(app->ui);
+  }
+  return 1;
+}
+
+static bool sample_ed_is_macos_option_hotkey_(uint32_t cp) {
+  switch (cp) {
+  case 0x2248u: /* ≈ (Alt-X) */
+  case 0x00BAu: /* º (Alt-0) */
+  case 0x00B5u: /* µ (Alt-M) */
+  case 0x0192u: /* ƒ (Alt-F) */
+  case 0x2211u: /* ∑ (Alt-W) */
+  case 0x00B4u: /* ´ (Alt-E) */
+  case 0x00DFu: /* ß (Alt-S) */
+  case 0x00E7u: /* ç (Alt-C) */
+  case 0x00C7u:
+  case 0x02D9u: /* ˙ (Alt-H) */
+  case 0x02DCu: /* ˜ (Alt-N) */
+  case 0x222Bu: /* ∫ (Alt-B) */
+  case 0x2202u: /* ∂ (Alt-D) */
+  case 0x00AEu: /* ® (Alt-R) */
+  case 0x2020u: /* † (Alt-T) */
+  case 0x221Au: /* √ (Alt-V) */
+    return true;
+  default:
+    return false;
+  }
+}
+
+static void sample_ed_input_handle_(SampleApp *app, TimuiFrame *frame) {
+  const TimuiRoutedEvent *events = NULL;
+  size_t count = 0, i;
+  TimuiRect pane, box;
+  if (timui_frame_events(frame, &events, &count) != TIMUI_OK || !events ||
+      !count)
+    return;
+  pane = app->dock_layout.right.pane;
+  box = sample_ed_input_rect_(app, pane, NULL);
+  for (i = 0; i < count; ++i) {
+    TimuiEvent ev;
+    if (events[i].claimed)
+      continue;
+    ev = events[i].event;
+    if (ev.kind == TIMUI_EVENT_MOUSE) {
+      if (ev.as.mouse.pressed && !ev.as.mouse.motion) {
+        if (box.w > 0 && ev.as.mouse.x >= box.x &&
+            ev.as.mouse.x < box.x + box.w && ev.as.mouse.y >= box.y &&
+            ev.as.mouse.y < box.y + box.h) {
+          (void)timui_frame_event_claim(frame, events[i].token);
+          app->ed_used = true;
+          app->ed_input_focused = true;
+          timui_request_redraw(app->ui);
+        } else if (app->ed_input_focused) {
+          app->ed_input_focused = false;
+          timui_request_redraw(app->ui);
+        }
+      }
+    } else if (app->ed_input_focused && app->dock_right) {
+      bool is_alt_a = false;
+      bool is_other_hotkey = false;
+
+      if (ev.kind == TIMUI_EVENT_KEY) {
+        if (ev.as.key.mods & TIMUI_MOD_ALT) {
+          if (ev.as.key.codepoint == 'a' || ev.as.key.codepoint == 'A' ||
+              ev.as.key.codepoint == 0x00E5u || ev.as.key.codepoint == 0x00C5u)
+            is_alt_a = true;
+          else
+            is_other_hotkey = true;
+        } else if (ev.as.key.codepoint == 0x00E5u ||
+                   ev.as.key.codepoint == 0x00C5u) {
+          is_alt_a = true;
+        } else if (ev.as.key.key >= TIMUI_KEY_F1 &&
+                   ev.as.key.key <= TIMUI_KEY_F12) {
+          is_other_hotkey = true;
+        } else if (sample_ed_is_macos_option_hotkey_(ev.as.key.codepoint)) {
+          is_other_hotkey = true;
+        }
+      } else if (ev.kind == TIMUI_EVENT_TEXT) {
+        if (ev.as.text.codepoint == 0x00E5u || ev.as.text.codepoint == 0x00C5u)
+          is_alt_a = true;
+        else if (sample_ed_is_macos_option_hotkey_(ev.as.text.codepoint))
+          is_other_hotkey = true;
+      }
+
+      if (is_alt_a) {
+        (void)timui_frame_event_claim(frame, events[i].token);
+        app->ed_input_focused = true;
+        continue;
+      }
+      if (is_other_hotkey) {
+        app->ed_input_focused = false;
+        timui_request_redraw(app->ui);
+        continue;
+      }
+
+      if (ev.kind == TIMUI_EVENT_KEY && ev.as.key.action != TIMUI_KEY_RELEASE) {
+        if (ev.as.key.key == TIMUI_KEY_ESCAPE) {
+          (void)timui_frame_event_claim(frame, events[i].token);
+          app->ed_input_focused = false;
+          timui_request_redraw(app->ui);
+        } else if (ev.as.key.key == TIMUI_KEY_ENTER ||
+                   ev.as.key.codepoint == '\r' || ev.as.key.codepoint == '\n') {
+          (void)timui_frame_event_claim(frame, events[i].token);
+          if (app->ed_input_len > 0) {
+            SampleModel model;
+            if (sample_model_(app, &model))
+              sample_ed_start_query_(app, &model, app->ed_input,
+                                     app->ed_input_len);
+            app->ed_input_len = 0;
+            app->ed_input[0] = '\0';
+            timui_request_redraw(app->ui);
+          }
+        } else if (ev.as.key.key == TIMUI_KEY_BACKSPACE ||
+                   ev.as.key.codepoint == 0x08 || ev.as.key.codepoint == 0x7f) {
+          (void)timui_frame_event_claim(frame, events[i].token);
+          if (app->ed_input_len > 0) {
+            app->ed_input_len = timui_grapheme_prev(
+                app->ed_input, app->ed_input_len, app->ed_input_len);
+            app->ed_input[app->ed_input_len] = '\0';
+            timui_request_redraw(app->ui);
+          }
+        }
+      } else if (ev.kind == TIMUI_EVENT_TEXT) {
+        char utf8[4];
+        int n = timui_utf8_encode(ev.as.text.codepoint, utf8);
+        if (n > 0 && ev.as.text.codepoint >= 0x20 &&
+            ev.as.text.codepoint != 0x7f) {
+          if (app->ed_input_len + (size_t)n < sizeof(app->ed_input)) {
+            memcpy(app->ed_input + app->ed_input_len, utf8, (size_t)n);
+            app->ed_input_len += (size_t)n;
+            app->ed_input[app->ed_input_len] = '\0';
+            (void)timui_frame_event_claim(frame, events[i].token);
+            timui_request_redraw(app->ui);
+          }
+        }
+      }
+    }
+  }
+}
+
+static void sample_ed_config_handle_(SampleApp *app, TimuiFrame *frame) {
+  const TimuiRoutedEvent *events = NULL;
+  size_t count = 0, i;
+  SampleModel model;
+  TimuiRect card_rect = {0, 0, 0, 0};
+  if (!app->ed_config_visible ||
+      timui_frame_events(frame, &events, &count) != TIMUI_OK || !events ||
+      !count)
+    return;
+  if (app->workbench && sample_model_(app, &model) &&
+      model.value.workspace.window_count > 0)
+    card_rect = model.windows[model.value.workspace.window_count - 1u].rect;
+  for (i = 0; i < count; ++i) {
+    TimuiEvent ev;
+    int fld = app->ed_config_field;
+    if (fld < 0 || fld > 2)
+      fld = 0;
+    if (events[i].claimed)
+      continue;
+    ev = events[i].event;
+    if (ev.kind == TIMUI_EVENT_MOUSE) {
+      if (ev.as.mouse.pressed && !ev.as.mouse.motion && card_rect.w >= 36 &&
+          card_rect.h >= 11) {
+        int f_idx;
+        int vx = card_rect.x + 3;
+        int vw = card_rect.w - 6;
+        for (f_idx = 0; f_idx < 3; ++f_idx) {
+          int fy = card_rect.y + 2 + f_idx * 2;
+          if (ev.as.mouse.y == fy && ev.as.mouse.x >= vx &&
+              ev.as.mouse.x < vx + vw) {
+            (void)timui_frame_event_claim(frame, events[i].token);
+            app->ed_config_field = f_idx;
+            timui_request_redraw(app->ui);
+            break;
+          }
+        }
+      }
+    } else if (ev.kind == TIMUI_EVENT_KEY &&
+               ev.as.key.action != TIMUI_KEY_RELEASE) {
+      if (ev.as.key.key == TIMUI_KEY_ENTER ||
+          ev.as.key.key == TIMUI_KEY_ESCAPE ||
+          (ev.as.key.key == TIMUI_KEY_F3 && (ev.as.key.mods & TIMUI_MOD_ALT))) {
+        continue;
+      }
+      if (ev.as.key.key == TIMUI_KEY_TAB || ev.as.key.codepoint == '\t') {
+        (void)timui_frame_event_claim(frame, events[i].token);
+        if (ev.as.key.mods & TIMUI_MOD_SHIFT)
+          app->ed_config_field = (fld + 2) % 3;
+        else
+          app->ed_config_field = (fld + 1) % 3;
+        timui_request_redraw(app->ui);
+      } else if (ev.as.key.key == TIMUI_KEY_DOWN) {
+        (void)timui_frame_event_claim(frame, events[i].token);
+        app->ed_config_field = (fld + 1) % 3;
+        timui_request_redraw(app->ui);
+      } else if (ev.as.key.key == TIMUI_KEY_UP) {
+        (void)timui_frame_event_claim(frame, events[i].token);
+        app->ed_config_field = (fld + 2) % 3;
+        timui_request_redraw(app->ui);
+      } else if (ev.as.key.key == TIMUI_KEY_BACKSPACE ||
+                 ev.as.key.codepoint == 0x08 || ev.as.key.codepoint == 0x7f) {
+        (void)timui_frame_event_claim(frame, events[i].token);
+        if (app->ed_cfg_len[fld] > 0) {
+          app->ed_cfg_len[fld] = timui_grapheme_prev(
+              app->ed_cfg_buf[fld], app->ed_cfg_len[fld], app->ed_cfg_len[fld]);
+          app->ed_cfg_buf[fld][app->ed_cfg_len[fld]] = '\0';
+          timui_request_redraw(app->ui);
+        }
+      } else if ((ev.as.key.mods & TIMUI_MOD_CTRL) &&
+                 (ev.as.key.codepoint == 'u' || ev.as.key.codepoint == 'U')) {
+        (void)timui_frame_event_claim(frame, events[i].token);
+        app->ed_cfg_len[fld] = 0;
+        app->ed_cfg_buf[fld][0] = '\0';
+        timui_request_redraw(app->ui);
+      } else if (ev.as.key.mods & TIMUI_MOD_ALT) {
+        if (ev.as.key.codepoint == 'e' || ev.as.key.codepoint == 'E') {
+          (void)timui_frame_event_claim(frame, events[i].token);
+          app->ed_config_field = 0;
+          timui_request_redraw(app->ui);
+        } else if (ev.as.key.codepoint == 'a' || ev.as.key.codepoint == 'A') {
+          (void)timui_frame_event_claim(frame, events[i].token);
+          app->ed_config_field = 1;
+          timui_request_redraw(app->ui);
+        } else if (ev.as.key.codepoint == 'm' || ev.as.key.codepoint == 'M') {
+          (void)timui_frame_event_claim(frame, events[i].token);
+          app->ed_config_field = 2;
+          timui_request_redraw(app->ui);
+        }
+      }
+    } else if (ev.kind == TIMUI_EVENT_TEXT) {
+      char utf8[4];
+      int n = timui_utf8_encode(ev.as.text.codepoint, utf8);
+      (void)timui_frame_event_claim(frame, events[i].token);
+      if (n > 0 && ev.as.text.codepoint >= 0x20 &&
+          ev.as.text.codepoint != 0x7f) {
+        if (app->ed_cfg_len[fld] + (size_t)n < sizeof(app->ed_cfg_buf[fld])) {
+          memcpy(app->ed_cfg_buf[fld] + app->ed_cfg_len[fld], utf8, (size_t)n);
+          app->ed_cfg_len[fld] += (size_t)n;
+          app->ed_cfg_buf[fld][app->ed_cfg_len[fld]] = '\0';
+          timui_request_redraw(app->ui);
+        }
+      }
+    }
+  }
+}
+
+static void sample_paint_ed_config_(SampleApp *app, TimuiCellBuffer *buffer,
+                                    const TimuiBorlandWindowState *mw) {
+  /* 5. Multi-field Configure Ed form card (only field values are editable).
+   */
+  if (app->ed_config_visible && mw->rect.h >= 11 && mw->rect.w >= 36) {
+    static const char *const labels[3] = {
+        "Endpoint:", "API Key :", "Model ID:"};
+    static const char hint[] =
+        "Tab/Up/Down: switch field   Enter: save   cli:<cmd> for CLI";
+    TimuiStyle surface_st = {0x000000u, 0xaaaaaau, 0};
+    TimuiStyle key_st = {0xffff55u, 0xaaaaaau, TIMUI_ATTR_BOLD};
+    TimuiStyle hint_st = {0x000000u, 0xaaaaaau, 0};
+    int f_idx;
+    int lx = mw->rect.x + 3;
+    int vx = mw->rect.x + 14;
+    int vw = mw->rect.w - 17;
+    if (vw < 8)
+      vw = 8;
+    timui_draw_fill(buffer,
+                    (TimuiRect){mw->rect.x + 2, mw->rect.y + 2, mw->rect.w - 4,
+                                mw->rect.h - 6},
+                    surface_st);
+    for (f_idx = 0; f_idx < 3; ++f_idx) {
+      int fy = mw->rect.y + 2 + f_idx * 2;
+      bool active = (app->ed_config_field == f_idx);
+      TimuiStyle val_st = {0xffffffu, active ? 0x00aaaau : 0x0000aau,
+                           active ? TIMUI_ATTR_BOLD : 0};
+      const char *val = app->ed_cfg_buf[f_idx];
+      size_t vlen = app->ed_cfg_len[f_idx];
+      size_t skip = 0;
+      if (vlen >= (size_t)vw)
+        skip = vlen - (size_t)vw + 1u;
+      timui_draw_text(buffer, lx, fy, (TimuiStr){labels[f_idx], 9}, surface_st);
+      timui_draw_text(buffer, lx, fy, (TimuiStr){labels[f_idx], 1}, key_st);
+      timui_draw_fill(buffer, (TimuiRect){vx, fy, vw, 1}, val_st);
+      if (vlen > skip)
+        timui_draw_text(buffer, vx, fy, (TimuiStr){val + skip, vlen - skip},
+                        val_st);
+      if (active) {
+        int cx = vx + (int)(vlen - skip);
+        if (cx >= vx + vw)
+          cx = vx + vw - 1;
+        app->ed_cfg_caret_x = cx;
+        app->ed_cfg_caret_y = fy;
+        {
+          TimuiCell *cc = timui_cells_get(buffer, cx, fy);
+          if (cc) {
+            cc->fg = 0x000000u;
+            cc->bg = 0xffff55u;
+          }
+        }
+      }
+    }
+    if (mw->rect.w > 20) {
+      size_t hlen = sizeof(hint) - 1u;
+      if ((int)hlen > mw->rect.w - 6)
+        hlen = (size_t)(mw->rect.w - 6);
+      timui_draw_text(buffer, lx, mw->rect.y + 7, (TimuiStr){hint, hlen},
+                      hint_st);
+    }
+  }
 }
 #endif

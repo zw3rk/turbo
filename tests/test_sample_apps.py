@@ -677,6 +677,7 @@ class Samples(unittest.TestCase):
 
     def test_public_facade_only(self):
         for name in ("borland_editor.c", "turbo_c.c", "borland_sample.h",
+                     "borland_sample_dock.h", "borland_sample_help.h",
                      "borland_sample_effects.h", "borland_sample_search.h",
                      "borland_sample_demo.h", "borland_sample_intelligence.h",
                      "borland_sample_languages.h"):

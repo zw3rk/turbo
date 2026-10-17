@@ -502,14 +502,12 @@ static int aux_spawners_(void) {
     CHECK(chmod(fake_lsp_path, 0700) == 0);
   }
 
-  CHECK(turbo_c_lsp_query_start(&job, "", "source.c", 0, 0, options,
-                                clock_()) == TURBO_C_INVALID_ARGUMENT);
-  CHECK(turbo_c_lsp_query_start(&job, "hover", "source.c", 0, 0, options,
-                                UINT64_MAX - options.timeout_ms) ==
-        TURBO_C_INVALID_ARGUMENT);
   CHECK(turbo_c_lsp_query_start_lang(&job, NULL, NULL, "", "source.c", 0, 0,
                                      options,
                                      clock_()) == TURBO_C_INVALID_ARGUMENT);
+  CHECK(turbo_c_lsp_query_start_lang(
+            &job, "clangd", "c", "hover", "source.c", 0, 0, options,
+            UINT64_MAX - options.timeout_ms) == TURBO_C_INVALID_ARGUMENT);
 
   CHECK(turbo_c_lsp_query_start_lang(&job, fake_lsp_path, "scheme", "hover",
                                      source_path, 7, 14, options,

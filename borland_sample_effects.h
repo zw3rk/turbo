@@ -126,7 +126,6 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
   bool card = action->request.command_id == SAMPLE_SAVE_AS ||
               action->request.command_id == SAMPLE_OPEN ||
               action->request.command_id == SAMPLE_ABOUT ||
-              action->request.command_id == SAMPLE_ASK_ED ||
               action->request.command_id == SAMPLE_CONFIGURE_ED ||
               action->request.command_id == SAMPLE_OUTLINE ||
               action->request.kind == TIMUI_BORLAND_WORKBENCH_SEARCH || replace;
@@ -216,30 +215,43 @@ static int sample_open_dialog_(SampleApp *app, SampleModel *model,
                         SAMPLE_SPAN("Open file: Enter accepts / Esc cancels"),
                         false, (TimuiBorlandSpan){NULL, 0}, false);
 }
-static int sample_accept_path_(SampleApp *app, SampleModel *model,
-                               const TimuiBorlandWorkbenchAction *action) {
-  TimuiBorlandTextSnapshot path;
+static int sample_open_path_(SampleApp *app, SampleModel *model,
+                             const TimuiBorlandWorkbenchAction *action,
+                             TimuiBorlandSpan path, bool from_modal) {
   SampleFile candidate, *existing = NULL;
   size_t i;
-  if (!app->modal || !app->path_document ||
-      sample_source_views_(app, model) >= SAMPLE_VIEWS ||
-      timui_borland_text_snapshot(app->path_document, &path) !=
-          TIMUI_BORLAND_OK ||
-      !path.length || path.length > TURBO_C_PATH_BYTES)
-    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  for (i = 0; i < path.length; ++i)
-    if ((unsigned char)path.bytes.ptr[i] < 0x20u ||
-        (unsigned char)path.bytes.ptr[i] == 0x7fu)
+  if (from_modal) {
+    if (!app->modal || !app->path_document)
       return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  } else {
+    if (app->modal)
+      return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  }
+  if (!path.ptr || !path.len || path.len > TURBO_C_PATH_BYTES ||
+      sample_source_views_(app, model) >= SAMPLE_VIEWS)
+    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  if (from_modal) {
+    for (i = 0; i < path.len; ++i)
+      if ((unsigned char)path.ptr[i] < 0x20u ||
+          (unsigned char)path.ptr[i] == 0x7fu)
+        return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  } else {
+    if (memchr(path.ptr, 0, path.len))
+      return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  }
   memset(&candidate, 0, sizeof candidate);
-  memcpy(candidate.path, path.bytes.ptr, path.length);
-  candidate.path[path.length] = 0;
+  memcpy(candidate.path, path.ptr, path.len);
+  candidate.path[path.len] = 0;
+  if (!from_modal && !turbo_c_path_valid_(candidate.path))
+    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   for (i = 0; i < app->file_count; ++i)
     if (!strcmp(app->files[i].path, candidate.path))
       existing = &app->files[i];
   if (existing)
     candidate = *existing;
   else {
+    if (!from_modal && app->file_count >= SAMPLE_FILES)
+      return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
     candidate.id = sample_id_(app);
     candidate.generation = 1;
     if (!candidate.id ||
@@ -247,10 +259,13 @@ static int sample_accept_path_(SampleApp *app, SampleModel *model,
       return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
     sample_title_(candidate.path, candidate.title, sizeof candidate.title);
   }
-  sample_remove_modal_(app, model);
+  if (from_modal)
+    sample_remove_modal_(app, model);
   if (!existing)
     model->documents[model->value.document_count++] =
         (TimuiBorlandWorkbenchDocument){candidate.id, 1, candidate.text};
+  if (!from_modal)
+    model->value.sidebar.focused = false;
   if (!sample_add_view_(
           app, model, candidate.text,
           (TimuiBorlandSpan){candidate.title, strlen(candidate.title)}, 1,
@@ -262,59 +277,34 @@ static int sample_accept_path_(SampleApp *app, SampleModel *model,
   }
   if (!existing)
     app->files[app->file_count++] = candidate;
-  (void)timui_borland_text_destroy(&app->path_document);
-  app->modal = false;
-  app->path_id = 0;
-  sample_message_(app, "Opened file", false);
+  if (from_modal) {
+    (void)timui_borland_text_destroy(&app->path_document);
+    app->modal = false;
+    app->path_id = 0;
+  }
+  sample_message_(app, from_modal ? "Opened file" : "Opened sidebar file",
+                  false);
   return sample_refresh_files_(app);
 }
+
+static int sample_accept_path_(SampleApp *app, SampleModel *model,
+                               const TimuiBorlandWorkbenchAction *action) {
+  TimuiBorlandTextSnapshot path;
+  if (!app->modal || !app->path_document ||
+      timui_borland_text_snapshot(app->path_document, &path) !=
+          TIMUI_BORLAND_OK ||
+      !path.length)
+    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  return sample_open_path_(app, model, action,
+                           (TimuiBorlandSpan){path.bytes.ptr, path.length},
+                           true);
+}
+
 /* Owned sidebar requests reach filesystem policy only after model acceptance.
  * Reuse an opened buffer; creating another view preserves its bytes/history. */
 static int sample_open_list_(SampleApp *app, SampleModel *model,
                              const TimuiBorlandWorkbenchAction *action) {
-  SampleFile candidate, *existing = NULL;
-  TimuiBorlandSpan path = action->request.bytes;
-  size_t i;
-  if (app->modal || !path.ptr || !path.len || path.len > TURBO_C_PATH_BYTES ||
-      memchr(path.ptr, 0, path.len) ||
-      sample_source_views_(app, model) >= SAMPLE_VIEWS)
-    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  memset(&candidate, 0, sizeof candidate);
-  memcpy(candidate.path, path.ptr, path.len);
-  candidate.path[path.len] = 0;
-  if (!turbo_c_path_valid_(candidate.path))
-    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  for (i = 0; i < app->file_count; ++i)
-    if (!strcmp(app->files[i].path, candidate.path))
-      existing = &app->files[i];
-  if (existing)
-    candidate = *existing;
-  else {
-    if (app->file_count >= SAMPLE_FILES)
-      return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-    candidate.id = sample_id_(app);
-    candidate.generation = 1;
-    if (!candidate.id ||
-        !sample_load_(app, candidate.path, candidate.id, 1, &candidate.text))
-      return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-    sample_title_(candidate.path, candidate.title, sizeof candidate.title);
-    model->documents[model->value.document_count++] =
-        (TimuiBorlandWorkbenchDocument){candidate.id, 1, candidate.text};
-  }
-  model->value.sidebar.focused = false;
-  if (!sample_add_view_(
-          app, model, candidate.text,
-          (TimuiBorlandSpan){candidate.title, strlen(candidate.title)}, 1,
-          sample_canvas_(app)) ||
-      sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK) {
-    if (!existing)
-      (void)timui_borland_text_destroy(&candidate.text);
-    return 0;
-  }
-  if (!existing)
-    app->files[app->file_count++] = candidate;
-  sample_message_(app, "Opened sidebar file", false);
-  return sample_refresh_files_(app);
+  return sample_open_path_(app, model, action, action->request.bytes, false);
 }
 static int sample_reopen_(SampleApp *app, SampleModel *model,
                           const TimuiBorlandWorkbenchAction *action) {
@@ -381,14 +371,7 @@ static int sample_close_(SampleApp *app, SampleModel *model,
     if (sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK)
       return 0;
     (void)timui_borland_text_destroy(&app->path_document);
-    app->modal = false;
-    app->help_visible = false;
-    app->about_visible = false;
-    app->ed_prompt_visible = false;
-    app->ed_config_visible = false;
-    app->outline_visible = false;
-    app->complete_visible = false;
-    app->path_id = 0;
+    sample_reset_modal_flags_(app);
     timui_borland_text_snapshot_release(&app->save_as.snapshot);
     memset(&app->save_as, 0, sizeof app->save_as);
     if (!app->error[0])
@@ -610,62 +593,6 @@ static int sample_save_(SampleApp *app,
 #include "borland_sample_search.h"
 #include "borland_sample_intelligence.h"
 
-static TimuiBorlandWorkbenchEditorView *
-sample_active_editor_view_(SampleApp *app, SampleModel *model,
-                           SampleFile **out_file,
-                           TimuiBorlandWindowState **out_win) {
-  size_t i, j;
-  uint64_t target_win;
-  if (out_file)
-    *out_file = NULL;
-  if (out_win)
-    *out_win = NULL;
-  if (!model || !model->value.workspace.window_count)
-    return NULL;
-  target_win = app->restore_window ? app->restore_window
-                                   : model->value.workspace.active_window;
-  for (i = 0; i < model->value.workspace.window_count; ++i) {
-    if (model->windows[i].id == target_win &&
-        model->windows[i].scope_id == 1u) {
-      uint64_t view_id = model->windows[i].view_id;
-      for (j = 0; j < model->value.view_count; ++j) {
-        if (model->views[j].state.view_id == view_id) {
-          SampleFile *f =
-              sample_file_(app, model->views[j].state.document_id,
-                           model->views[j].state.document_generation);
-          if (f) {
-            if (out_file)
-              *out_file = f;
-            if (out_win)
-              *out_win = &model->windows[i];
-            return &model->views[j];
-          }
-        }
-      }
-    }
-  }
-  for (i = model->value.workspace.window_count; i > 0; --i) {
-    if (model->windows[i - 1u].scope_id == 1u) {
-      uint64_t view_id = model->windows[i - 1u].view_id;
-      for (j = 0; j < model->value.view_count; ++j) {
-        if (model->views[j].state.view_id == view_id) {
-          SampleFile *f =
-              sample_file_(app, model->views[j].state.document_id,
-                           model->views[j].state.document_generation);
-          if (f) {
-            if (out_file)
-              *out_file = f;
-            if (out_win)
-              *out_win = &model->windows[i - 1u];
-            return &model->views[j];
-          }
-        }
-      }
-    }
-  }
-  return NULL;
-}
-
 static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
                                    const char *raw_query, size_t raw_len) {
   char prompt[4096];
@@ -684,26 +611,10 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
                                  sizeof app->ed_query);
 
   if (model) {
-    uint64_t target_win = app->restore_window
-                              ? app->restore_window
-                              : model->value.workspace.active_window;
-    for (i = 0; i < model->value.workspace.window_count; ++i) {
-      if (model->windows[i].id == target_win) {
-        uint64_t view_id = model->windows[i].view_id;
-        size_t j;
-        for (j = 0; j < model->value.view_count; ++j) {
-          if (model->views[j].state.view_id == view_id) {
-            SampleFile *f =
-                sample_file_(app, model->views[j].state.document_id,
-                             model->views[j].state.document_generation);
-            if (f)
-              active_file = f;
-            break;
-          }
-        }
-        break;
-      }
-    }
+    SampleFile *f = NULL;
+    (void)sample_active_editor_view_(app, (SampleModel *)model, &f, NULL);
+    if (f)
+      active_file = f;
   }
 
   outline_buf[0] = '\0';
@@ -777,55 +688,15 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
 
 static int sample_ask_ed_open_(SampleApp *app, SampleModel *model,
                                const TimuiBorlandWorkbenchAction *action) {
-  TimuiBorlandDockSpec old_spec = sample_dock_spec_(app, app->desktop),
-                       new_spec;
-  TimuiBorlandDockLayout old_layout, new_layout;
-  bool old_ok =
-      timui_borland_dock_layout(&old_spec, &old_layout) == TIMUI_BORLAND_OK;
+  TimuiBorlandDockSpec old_spec = sample_dock_spec_(app, app->desktop);
   if (!app->dock_right) {
     app->dock_right = true;
-    new_spec = sample_dock_spec_(app, app->desktop);
-    if (old_ok &&
-        timui_borland_dock_layout(&new_spec, &new_layout) == TIMUI_BORLAND_OK &&
-        (old_layout.center.x != new_layout.center.x ||
-         old_layout.center.y != new_layout.center.y ||
-         old_layout.center.w != new_layout.center.w ||
-         old_layout.center.h != new_layout.center.h)) {
-      size_t k;
-      for (k = 0; k < model->value.workspace.window_count; ++k) {
-        TimuiBorlandWindowState *w = &model->windows[k];
-        if (w->scope_id == 1 && w->rect.x == old_layout.center.x &&
-            w->rect.y == old_layout.center.y &&
-            w->rect.w == old_layout.center.w &&
-            w->rect.h == old_layout.center.h) {
-          w->rect = w->restore_rect = new_layout.center;
-        }
-      }
-    }
+    sample_dock_refit_(app, model, old_spec);
   }
   app->ed_used = true;
   app->ed_input_focused = true;
   model->value.sidebar.focused = false;
   return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
-}
-
-static int sample_ask_ed_submit_(SampleApp *app, SampleModel *model,
-                                 const TimuiBorlandWorkbenchAction *action) {
-  TimuiBorlandTextSnapshot path;
-  if (!app->modal || !app->path_document ||
-      timui_borland_text_snapshot(app->path_document, &path) !=
-          TIMUI_BORLAND_OK ||
-      !path.length)
-    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  sample_remove_modal_(app, model);
-  if (sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK)
-    return 0;
-  sample_ed_start_query_(app, model, path.bytes.ptr, path.length);
-  (void)timui_borland_text_destroy(&app->path_document);
-  app->modal = false;
-  app->ed_prompt_visible = false;
-  app->path_id = 0;
-  return 1;
 }
 
 static int
@@ -1278,8 +1149,6 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
                  ? sample_search_submit_(app, &model, &action, true)
              : app->save_as.snapshot
                  ? sample_save_as_submit_(app, &model, &action)
-             : app->ed_prompt_visible
-                 ? sample_ask_ed_submit_(app, &model, &action)
              : app->ed_config_visible
                  ? sample_configure_ed_submit_(app, &model, &action)
                  : sample_accept_path_(app, &model, &action);

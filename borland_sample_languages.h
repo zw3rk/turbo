@@ -942,6 +942,22 @@ sample_language_by_name_(const char *name) {
   return NULL;
 }
 
+static inline const SampleWorkbenchProfile *
+sample_workbench_profile_for_lang_(const SampleWorkbenchProfile *base,
+                                   const SampleLanguageProfile *lang) {
+  if (!base || !base->has_toolchain || !lang)
+    return base;
+  if (lang == &sample_language_haskell_)
+    return &sample_profile_haskell_;
+  if (lang == &sample_language_scheme_)
+    return &sample_profile_scheme_;
+  if (lang == &sample_language_prolog_)
+    return &sample_profile_prolog_;
+  if (lang == &sample_language_c11_)
+    return &sample_profile_turbo_c_;
+  return base;
+}
+
 static inline const SampleLanguageProfile *
 sample_workbench_language_for_path_(const SampleWorkbenchProfile *profile,
                                     const SampleLanguageProfile *override_lang,

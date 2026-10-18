@@ -3,48 +3,10 @@
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 #ifndef TIMUI_BORLAND_SAMPLE_EFFECTS_H
 #define TIMUI_BORLAND_SAMPLE_EFFECTS_H
-static void sample_remove_view_(SampleModel *model, uint64_t view) {
-  size_t i;
-  for (i = 0; i < model->value.view_count; ++i)
-    if (model->views[i].state.view_id == view) {
-      memmove(model->views + i, model->views + i + 1u,
-              (model->value.view_count - i - 1u) * sizeof *model->views);
-      --model->value.view_count;
-      break;
-    }
-  for (i = 0; i < model->value.workspace.window_count; ++i)
-    if (model->windows[i].view_id == view) {
-      memmove(model->windows + i, model->windows + i + 1u,
-              (model->value.workspace.window_count - i - 1u) *
-                  sizeof *model->windows);
-      --model->value.workspace.window_count;
-      break;
-    }
-}
-static void sample_remove_document_(SampleModel *model, uint64_t id) {
-  size_t i;
-  for (i = 0; i < model->value.document_count; ++i)
-    if (model->documents[i].id == id) {
-      memmove(model->documents + i, model->documents + i + 1u,
-              (model->value.document_count - i - 1u) *
-                  sizeof *model->documents);
-      --model->value.document_count;
-      break;
-    }
-}
 static int sample_remove_modal_(SampleApp *app, SampleModel *model) {
-  size_t i;
-  for (i = model->value.view_count; i > 0; --i)
-    if (model->views[i - 1u].state.document_id == app->path_id)
-      sample_remove_view_(model, model->views[i - 1u].state.view_id);
-  sample_remove_document_(model, app->path_id);
+  sample_remove_document_and_views_(model, app->path_id, app->restore_window);
   model->value.scope_count = 1;
   model->value.workspace.modal_scope = 0;
-  sample_active_(model, app->restore_window);
-  if (!model->value.workspace.active_window &&
-      model->value.workspace.window_count)
-    sample_active_(model,
-                   model->windows[model->value.workspace.window_count - 1u].id);
   return 1;
 }
 static int sample_confirm_(SampleApp *app, SampleFile *file, int kind) {
@@ -129,17 +91,23 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
               action->request.command_id == SAMPLE_CONFIGURE_ED ||
               action->request.command_id == SAMPLE_OUTLINE ||
               action->request.kind == TIMUI_BORLAND_WORKBENCH_SEARCH || replace;
-  int target_w = action->request.command_id == SAMPLE_ABOUT          ? 56
-                 : action->request.command_id == SAMPLE_CONFIGURE_ED ? 66
-                 : action->request.command_id == SAMPLE_OUTLINE      ? 64
-                 : read_only                                         ? 72
-                                                                     : 60;
-  int target_h = action->request.command_id == SAMPLE_ABOUT          ? 11
-                 : action->request.command_id == SAMPLE_CONFIGURE_ED ? 12
-                 : action->request.command_id == SAMPLE_OUTLINE      ? 14
-                 : read_only                                         ? 18
-                 : card                                              ? 7
-                                                                     : 5;
+  int target_w, target_h;
+  if (action->request.command_id == SAMPLE_ABOUT) {
+    target_w = 56;
+    target_h = 11;
+  } else if (action->request.command_id == SAMPLE_CONFIGURE_ED) {
+    target_w = 66;
+    target_h = 12;
+  } else if (action->request.command_id == SAMPLE_OUTLINE) {
+    target_w = 64;
+    target_h = 14;
+  } else if (read_only) {
+    target_w = 72;
+    target_h = 18;
+  } else {
+    target_w = 60;
+    target_h = card ? 7 : 5;
+  }
   if (rect.w <= target_w && rect.w > 8) {
     rect.x += 2;
     rect.w -= 4;
@@ -245,9 +213,7 @@ static int sample_open_path_(SampleApp *app, SampleModel *model,
   candidate.path[path.len] = 0;
   if (!from_modal && !turbo_c_path_valid_(candidate.path))
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  for (i = 0; i < app->file_count; ++i)
-    if (!strcmp(app->files[i].path, candidate.path))
-      existing = &app->files[i];
+  existing = sample_file_by_path_(app, candidate.path);
   if (existing)
     candidate = *existing;
   else {
@@ -561,16 +527,14 @@ static int sample_save_(SampleApp *app,
     TurboCJobOptions options = {app->args.compile_timeout_ms, 80,
                                 TURBO_C_OUTPUT_BYTES};
     if (sample_model_(app, &model)) {
-      size_t i;
-      for (i = 0; i < model.value.view_count; ++i) {
-        if (model.views[i].state.document_id == file->id) {
-          TimuiBorlandEditorPosition pos;
-          if (timui_borland_editor_position(
-                  &app->context, &source, &model.views[i].state,
-                  &model.views[i].options, &pos) == TIMUI_BORLAND_OK)
-            stop_line = pos.physical_row + 1u;
-          break;
-        }
+      TimuiBorlandWorkbenchEditorView *v =
+          sample_view_by_document_(&model, file->id);
+      if (v) {
+        TimuiBorlandEditorPosition pos;
+        if (timui_borland_editor_position(&app->context, &source, &v->state,
+                                          &v->options,
+                                          &pos) == TIMUI_BORLAND_OK)
+          stop_line = pos.physical_row + 1u;
       }
     }
     if (action->request.command_id == SAMPLE_DBG_RUN_CURSOR) {
@@ -580,13 +544,15 @@ static int sample_save_(SampleApp *app,
         stop_line = app->dbg.breakpoints[0];
       ++app->dbg.steps;
     }
-    if (app->dbg.job.state != TURBO_C_JOB_IDLE)
-      (void)turbo_c_job_cancel(&app->dbg.job, timui_now_ms());
-    if (app->dbg.job.state == TURBO_C_JOB_DONE)
-      (void)turbo_c_job_release(&app->dbg.job);
-    if (turbo_c_debug_step_start(&app->dbg.job, file->path, stop_line,
-                                 app->dbg.steps, step_into, options,
-                                 timui_now_ms()) == TURBO_C_OK) {
+    turbo_c_job_reset(&app->dbg.job, timui_now_ms());
+    const char *cc = NULL;
+    if (lang->compiler_env && strcmp(lang->compiler_env, "CC") != 0) {
+      const char *env_cc = getenv(lang->compiler_env);
+      cc = env_cc ? env_cc : lang->compiler_bin;
+    }
+    if (turbo_c_debug_step_start_lang(
+            &app->dbg.job, cc, lang->debugger_bin, file->path, stop_line,
+            app->dbg.steps, step_into, options, timui_now_ms()) == TURBO_C_OK) {
       app->dbg.active_line = stop_line > 0 ? stop_line + app->dbg.steps : 1u;
       if (app->run_supported || app->tty_session)
         app->dock_bottom = true;
@@ -671,13 +637,7 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
                    doc_ptr, app->ed.query);
   }
 
-  if (app->ed.job.state == TURBO_C_JOB_RUNNING ||
-      app->ed.job.state == TURBO_C_JOB_STOPPING) {
-    (void)turbo_c_job_cancel(&app->ed.job, timui_now_ms());
-  }
-  if (app->ed.job.state == TURBO_C_JOB_DONE) {
-    (void)turbo_c_job_release(&app->ed.job);
-  }
+  turbo_c_job_reset(&app->ed.job, timui_now_ms());
 
   app->ed.used = true;
   app->ed.len = 0;
@@ -849,8 +809,7 @@ static bool sample_intel_lsp_fallback_(SampleApp *app,
       !sample_lsp_utf16_pos_(snap, cursor, &line0, &utf16_col0))
     return false;
   TurboCJobOptions opt = {5000, 80, TURBO_C_OUTPUT_BYTES};
-  if (app->lsp_job.state == TURBO_C_JOB_DONE)
-    (void)turbo_c_job_release(&app->lsp_job);
+  turbo_c_job_reset(&app->lsp_job, timui_now_ms());
   if (app->lsp_job.state == TURBO_C_JOB_IDLE &&
       turbo_c_lsp_query_start_lang(
           &app->lsp_job, lang->lsp_server_bin, lang->lsp_language_id, mode,
@@ -1146,18 +1105,20 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
         ok = sample_outline_open_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_DBG_BREAKPOINT)
         ok = sample_dbg_breakpoint_toggle_(app, &model, &action);
-      else if (action.request.command_id == SAMPLE_OPEN_ACCEPT)
-        ok = app->about_visible ? sample_close_(app, &model, &action)
-             : app->outline.visible
-                 ? sample_outline_submit_(app, &model, &action)
-             : app->search.request
-                 ? sample_search_submit_(app, &model, &action, true)
-             : app->save_as.snapshot
-                 ? sample_save_as_submit_(app, &model, &action)
-             : app->ed.config_visible
-                 ? sample_configure_ed_submit_(app, &model, &action)
-                 : sample_accept_path_(app, &model, &action);
-      else if (action.request.command_id == SAMPLE_REOPEN)
+      else if (action.request.command_id == SAMPLE_OPEN_ACCEPT) {
+        if (app->about_visible)
+          ok = sample_close_(app, &model, &action);
+        else if (app->outline.visible)
+          ok = sample_outline_submit_(app, &model, &action);
+        else if (app->search.request)
+          ok = sample_search_submit_(app, &model, &action, true);
+        else if (app->save_as.snapshot)
+          ok = sample_save_as_submit_(app, &model, &action);
+        else if (app->ed.config_visible)
+          ok = sample_configure_ed_submit_(app, &model, &action);
+        else
+          ok = sample_accept_path_(app, &model, &action);
+      } else if (action.request.command_id == SAMPLE_REOPEN)
         ok = sample_reopen_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_MODAL_CANCEL)
         ok = app->search.request

@@ -103,6 +103,17 @@ static inline void turbo_c_run_child_error_(int fd, int error) {
   }
   _exit(127);
 }
+static inline void turbo_c_run_close_fds_(int *fds, size_t count) {
+  size_t i;
+  if (!fds)
+    return;
+  for (i = 0; i < count; ++i) {
+    if (fds[i] >= 0) {
+      (void)close(fds[i]);
+      fds[i] = -1;
+    }
+  }
+}
 /* The child cannot exec/read the terminal until the parent owns its group and
  * assigns foreground access. Exact execv has no PATH or shell fallback. */
 static inline TurboCResult
@@ -218,16 +229,10 @@ turbo_c_run_start(TurboCRun *run, const char *executable, uint64_t now_ms) {
 failed:
   if (masked)
     (void)sigprocmask(SIG_SETMASK, &previous, NULL);
-  if (gate[0] >= 0)
-    (void)close(gate[0]);
-  if (gate[1] >= 0)
-    (void)close(gate[1]);
-  if (errors[0] >= 0)
-    (void)close(errors[0]);
-  if (errors[1] >= 0)
-    (void)close(errors[1]);
+  turbo_c_run_close_fds_(gate, 2);
+  turbo_c_run_close_fds_(errors, 2);
   (void)turbo_c_run_restore_(&value);
-  (void)close(value.terminal_fd);
+  turbo_c_run_close_fds_(&value.terminal_fd, 1);
   errno = error;
   return TURBO_C_IO_ERROR;
 }

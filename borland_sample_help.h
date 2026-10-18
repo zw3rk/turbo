@@ -47,7 +47,7 @@ static int sample_help_(SampleApp *app, SampleModel *model,
   n = snprintf(
       text + at, sizeof text - at,
       "\nF4 Go to Cursor / F7 Trace Into / F8 Step Over:\n"
-      "reserved; this sample has no debugger.\n"
+      "debugger requires an interactive TTY session.\n"
       "%s"
       "%sF11/F12 Undo/Redo are sample extensions.\n"
       "Reopen: File menu. Cancel compiler: Compile menu.\n"
@@ -59,7 +59,7 @@ static int sample_help_(SampleApp *app, SampleModel *model,
           ? "Run uses terminal input; Ctrl-C stops the program.\n"
             "Enter returns from its user screen to the IDE.\n"
           : "Ctrl-F9 Run: unavailable in the editor.\n",
-      prof->has_toolchain ? "Alt-F9 also invokes Make (single-file CC build).\n"
+      prof->has_toolchain ? "Alt-F9 also invokes Make (single-file build).\n"
                           : "");
   if (n < 0 || (size_t)n >= sizeof text - at)
     return 0;
@@ -122,13 +122,17 @@ static int sample_help_(SampleApp *app, SampleModel *model,
   app->help_visible = app->modal && app->path_document != NULL;
   return 1;
 }
+static const char *sample_about_headline_(const SampleApp *app) {
+  const SampleWorkbenchProfile *prof = sample_app_profile_(app);
+  if (prof && prof->about_headline && prof->about_headline[0])
+    return prof->about_headline;
+  return (prof && prof->has_toolchain) ? "Turbo C IDE" : "Text Editor";
+}
+
 static int sample_about_(SampleApp *app, SampleModel *model,
                          const TimuiBorlandWorkbenchAction *action) {
   const SampleWorkbenchProfile *prof = sample_app_profile_(app);
-  const char *hdr =
-      (prof && prof->about_headline && prof->about_headline[0])
-          ? prof->about_headline
-          : (prof && prof->has_toolchain ? "Turbo C IDE" : "Text Editor");
+  const char *hdr = sample_about_headline_(app);
   char body[256];
   (void)snprintf(body, sizeof body,
                  "                 %s\n"
@@ -197,11 +201,7 @@ static void sample_paint_help_and_about_(const SampleApp *app,
   }
   /* Static About card interior & clickable Apache-2.0 OSC 8 hyperlink. */
   if (app->about_visible && mw->rect.h >= 11 && mw->rect.w >= 40) {
-    const SampleWorkbenchProfile *prof = sample_app_profile_(app);
-    const char *hdr =
-        (prof && prof->about_headline && prof->about_headline[0])
-            ? prof->about_headline
-            : (prof && prof->has_toolchain ? "Turbo C IDE" : "Text Editor");
+    const char *hdr = sample_about_headline_(app);
     size_t hdr_len = strlen(hdr);
     static const char ver_txt[] = "Version 0.4.0 (2026)";
     static const char cpy_txt[] = "Copyright (c) 2026 zw3rk pte. ltd.";

@@ -1,72 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
  * Modern IDE extensions: Structural AST/Outline, LSP (completions/hover/
- * definitions), and Debugger/DAP (lldb breakpoints, stepping, locals). */
+ * definitions), and Debugger (breakpoints, stepping, frame inspect). */
 #ifndef TIMUI_BORLAND_SAMPLE_INTELLIGENCE_H
 #define TIMUI_BORLAND_SAMPLE_INTELLIGENCE_H
-
-#ifndef SAMPLE_INTELLIGENCE_TYPES_DEFINED
-#define SAMPLE_INTELLIGENCE_TYPES_DEFINED
-
-typedef enum {
-  SAMPLE_SYM_FUNCTION = 0,
-  SAMPLE_SYM_STRUCT,
-  SAMPLE_SYM_ENUM,
-  SAMPLE_SYM_TYPEDEF,
-  SAMPLE_SYM_MACRO,
-  SAMPLE_SYM_HEADER
-} SampleSymbolKind;
-
-typedef struct {
-  char name[64];
-  char signature[128];
-  size_t line;
-  size_t byte_offset;
-  SampleSymbolKind kind;
-} SampleSymbol;
-
-typedef struct {
-  const char *name;
-  const char *signature;
-} SampleStdDoc;
-
-typedef struct SampleLanguageProfile {
-  const char *name;
-  const char *lsp_language_id;
-  const char *lsp_server_bin;
-  const char *compiler_env;
-  const char *compiler_bin;
-  const char *cflags_env;
-  const char *debugger_bin;
-  const char *const *extensions;
-  bool (*is_ident_start)(char c);
-  bool (*is_ident_char)(char c);
-  TimuiBorlandResult (*tokenize)(const TimuiBorlandContext *ctx,
-                                 const TimuiBorlandTextSnapshot *snap,
-                                 TimuiBorlandScratch *scratch,
-                                 const TimuiBorlandDecoration **out_spans,
-                                 size_t *out_count);
-  size_t (*parse_outline)(const TimuiBorlandTextSnapshot *snap,
-                          SampleSymbol *out, size_t cap);
-  const SampleStdDoc *builtin_docs;
-  size_t builtin_doc_count;
-  const char *const *keywords;
-  size_t keyword_count;
-} SampleLanguageProfile;
-
-typedef struct SampleWorkbenchProfile {
-  const char *prog_name;
-  const char *title;
-  const char *about_title;
-  const char *about_headline;
-  const char *default_filename;
-  const SampleLanguageProfile *const *languages;
-  size_t language_count;
-  const SampleLanguageProfile *default_language;
-  bool has_toolchain;
-} SampleWorkbenchProfile;
-
-#endif
 
 static bool sample_intel_is_ident_start_(char c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
@@ -485,24 +422,18 @@ static size_t sample_complete_collect_lang_(
   SampleSymbol syms[64];
   size_t sym_count;
   size_t (*parse_outline)(const TimuiBorlandTextSnapshot *, SampleSymbol *,
-                          size_t) = (lang && lang->parse_outline)
-                                        ? lang->parse_outline
-                                        : sample_outline_parse_;
+                          size_t) =
+      (lang && lang->parse_outline) ? lang->parse_outline : NULL;
   bool (*is_id_start)(char) = (lang && lang->is_ident_start)
                                   ? lang->is_ident_start
                                   : sample_intel_is_ident_start_;
   bool (*is_id_char)(char) = (lang && lang->is_ident_char)
                                  ? lang->is_ident_char
                                  : sample_intel_is_ident_char_;
-  const SampleStdDoc *builtin_docs =
-      lang ? lang->builtin_docs : sample_std_docs_;
-  size_t builtin_doc_count =
-      lang ? lang->builtin_doc_count
-           : (sizeof(sample_std_docs_) / sizeof(sample_std_docs_[0]));
-  const char *const *keywords = lang ? lang->keywords : sample_c11_keywords_;
-  size_t keyword_count =
-      lang ? lang->keyword_count
-           : (sizeof(sample_c11_keywords_) / sizeof(sample_c11_keywords_[0]));
+  const SampleStdDoc *builtin_docs = lang ? lang->builtin_docs : NULL;
+  size_t builtin_doc_count = lang ? lang->builtin_doc_count : 0;
+  const char *const *keywords = lang ? lang->keywords : NULL;
+  size_t keyword_count = lang ? lang->keyword_count : 0;
 
   if (!items || !max_items)
     return 0;
@@ -840,6 +771,16 @@ static void sample_syntax_(SampleApp *app,
   }
 }
 
+static inline bool sample_list_step_(size_t *selected, size_t count, int dir) {
+  if (!selected || !count)
+    return false;
+  if (dir > 0)
+    *selected = (*selected + 1u) % count;
+  else if (dir < 0)
+    *selected = *selected > 0 ? *selected - 1u : count - 1u;
+  return dir != 0;
+}
+
 static void sample_card_modal_handle_(SampleApp *app, TimuiFrame *frame,
                                       size_t item_count, size_t *selected) {
   const TimuiRoutedEvent *events = NULL;
@@ -855,13 +796,9 @@ static void sample_card_modal_handle_(SampleApp *app, TimuiFrame *frame,
     if (ev.kind == TIMUI_EVENT_MOUSE) {
       if (ev.as.mouse.wheel_y != 0) {
         (void)timui_frame_event_claim(frame, events[i].token);
-        if (item_count > 0 && selected) {
-          if (ev.as.mouse.wheel_y < 0)
-            *selected = (*selected + 1u) % item_count;
-          else if (ev.as.mouse.wheel_y > 0)
-            *selected = *selected > 0 ? *selected - 1u : item_count - 1u;
+        if (sample_list_step_(selected, item_count,
+                              ev.as.mouse.wheel_y < 0 ? 1 : -1))
           timui_request_redraw(app->ui);
-        }
       }
     } else if (ev.kind == TIMUI_EVENT_TEXT) {
       (void)timui_frame_event_claim(frame, events[i].token);
@@ -873,20 +810,12 @@ static void sample_card_modal_handle_(SampleApp *app, TimuiFrame *frame,
           (ev.as.key.key == TIMUI_KEY_F3 && (ev.as.key.mods & TIMUI_MOD_ALT)))
         break;
       (void)timui_frame_event_claim(frame, events[i].token);
-      if (item_count > 0 && selected) {
-        if (ev.as.key.key == TIMUI_KEY_DOWN) {
-          if (*selected + 1u < item_count)
-            ++*selected;
-          else
-            *selected = 0;
+      if (ev.as.key.key == TIMUI_KEY_DOWN) {
+        if (sample_list_step_(selected, item_count, 1))
           timui_request_redraw(app->ui);
-        } else if (ev.as.key.key == TIMUI_KEY_UP) {
-          if (*selected > 0)
-            --*selected;
-          else
-            *selected = item_count - 1u;
+      } else if (ev.as.key.key == TIMUI_KEY_UP) {
+        if (sample_list_step_(selected, item_count, -1))
           timui_request_redraw(app->ui);
-        }
       }
     }
   }
@@ -939,18 +868,12 @@ static void sample_complete_handle_(SampleApp *app, TimuiFrame *frame) {
     if (ev.kind == TIMUI_EVENT_KEY && ev.as.key.action != TIMUI_KEY_RELEASE) {
       if (ev.as.key.key == TIMUI_KEY_DOWN) {
         (void)timui_frame_event_claim(frame, events[i].token);
-        if (app->complete.selected + 1u < app->complete.count)
-          ++app->complete.selected;
-        else
-          app->complete.selected = 0;
-        timui_request_redraw(app->ui);
+        if (sample_list_step_(&app->complete.selected, app->complete.count, 1))
+          timui_request_redraw(app->ui);
       } else if (ev.as.key.key == TIMUI_KEY_UP) {
         (void)timui_frame_event_claim(frame, events[i].token);
-        if (app->complete.selected > 0)
-          --app->complete.selected;
-        else
-          app->complete.selected = app->complete.count - 1u;
-        timui_request_redraw(app->ui);
+        if (sample_list_step_(&app->complete.selected, app->complete.count, -1))
+          timui_request_redraw(app->ui);
       } else if (ev.as.key.key == TIMUI_KEY_ESCAPE) {
         (void)timui_frame_event_claim(frame, events[i].token);
         app->complete.visible = false;

@@ -8,7 +8,7 @@
 static bool
 sample_save_as_origin_(SampleModel *model,
                        const TimuiBorlandWorkbenchActionDraft *origin) {
-  size_t i, j;
+  size_t i;
   for (i = 0; i < model->value.view_count; ++i) {
     const TimuiBorlandWorkbenchEditorView *view = &model->views[i];
     if (view->state.view_id != origin->view_id ||
@@ -18,14 +18,11 @@ sample_save_as_origin_(SampleModel *model,
       continue;
     if (!view->options.writable || view->options.read_only)
       return false;
-    for (j = 0; j < model->value.workspace.window_count; ++j) {
-      const TimuiBorlandWindowState *window = &model->windows[j];
-      if (window->id == origin->window_id &&
-          window->generation == origin->window_generation &&
-          window->view_id == origin->view_id &&
-          window->view_generation == origin->view_generation)
-        return true;
-    }
+    const TimuiBorlandWindowState *window =
+        sample_window_by_view_(model, origin->view_id);
+    return window && window->id == origin->window_id &&
+           window->generation == origin->window_generation &&
+           window->view_generation == origin->view_generation;
   }
   return false;
 }
@@ -161,9 +158,9 @@ static int sample_save_as_submit_(SampleApp *app, SampleModel *model,
   memcpy(path, prompt.bytes.ptr, prompt.length);
   path[prompt.length] = 0;
   message = "Save As refused: path belongs to another opened buffer";
-  for (i = 0; i < app->file_count; ++i)
-    if (&app->files[i] != file && !strcmp(app->files[i].path, path))
-      goto refused;
+  SampleFile *existing_file = sample_file_by_path_(app, path);
+  if (existing_file && existing_file != file)
+    goto refused;
   message = "Save As refused: save identity or serial limit";
   if (file->save_serial == UINT64_MAX ||
       timui_borland_text_save_begin(file->text, save->snapshot,

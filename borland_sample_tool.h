@@ -78,14 +78,14 @@ static int sample_tool_sync_(SampleApp *app) {
       timui_borland_text_snapshot(app->tool_document, &old_source) !=
           TIMUI_BORLAND_OK)
     return 0;
-  for (view = 0; view < model.value.view_count; ++view)
-    if (model.views[view].state.document_id == app->tool_id)
-      break;
+  TimuiBorlandWorkbenchEditorView *tool_view =
+      sample_view_by_document_(&model, app->tool_id);
   for (document = 0; document < model.value.document_count; ++document)
     if (model.documents[document].id == app->tool_id)
       break;
-  if (view == model.value.view_count || document == model.value.document_count)
+  if (!tool_view || document == model.value.document_count)
     return 0;
+  view = (size_t)(tool_view - model.views);
   changed = old_source.length != app->tool_len ||
             memcmp(old_source.bytes.ptr, app->tool_text, app->tool_len) != 0;
   title_len = strlen(title);
@@ -143,35 +143,30 @@ static int sample_tool_open_(SampleApp *app) {
   size_t view;
   if (app->tool_visible) {
     if (sample_model_(app, &model)) {
-      size_t tool_view = SIZE_MAX, tool_win = SIZE_MAX, w;
+      TimuiBorlandWorkbenchEditorView *tv =
+          sample_view_by_document_(&model, app->tool_id);
       uint64_t active = model.value.workspace.active_window;
       for (view = 0; view < model.value.view_count; ++view) {
         if (model.views[view].state.view_id == model.value.workspace.focus &&
-            model.views[view].state.document_id != app->tool_id) {
+            model.views[view].state.document_id != app->tool_id)
           app->tool_restore_window = model.value.workspace.active_window;
-        }
-        if (model.views[view].state.document_id == app->tool_id)
-          tool_view = view;
       }
-      if (app->run_supported && tool_view != SIZE_MAX &&
-          model.value.workspace.window_count > 1u) {
-        uint64_t tool_view_id = model.views[tool_view].state.view_id;
-        for (w = 0; w < model.value.workspace.window_count; ++w) {
-          if (model.windows[w].view_id == tool_view_id) {
-            tool_win = w;
-            break;
+      if (app->run_supported && tv && model.value.workspace.window_count > 1u) {
+        TimuiBorlandWindowState *tw_ptr =
+            sample_window_by_view_(&model, tv->state.view_id);
+        if (tw_ptr) {
+          size_t tool_win = (size_t)(tw_ptr - model.windows);
+          if (tool_win < model.value.workspace.window_count - 1u) {
+            size_t w;
+            TimuiBorlandWindowState tw = *tw_ptr;
+            for (w = tool_win; w < model.value.workspace.window_count - 1u; ++w)
+              model.windows[w] = model.windows[w + 1u];
+            model.windows[model.value.workspace.window_count - 1u] = tw;
+            sample_active_(&model, active);
+            ++model.value.workspace.epoch;
+            (void)timui_borland_workbench_editor_replace(app->workbench,
+                                                         &model.value);
           }
-        }
-        if (tool_win != SIZE_MAX &&
-            tool_win < model.value.workspace.window_count - 1u) {
-          TimuiBorlandWindowState tw = model.windows[tool_win];
-          for (w = tool_win; w < model.value.workspace.window_count - 1u; ++w)
-            model.windows[w] = model.windows[w + 1u];
-          model.windows[model.value.workspace.window_count - 1u] = tw;
-          sample_active_(&model, active);
-          ++model.value.workspace.epoch;
-          (void)timui_borland_workbench_editor_replace(app->workbench,
-                                                       &model.value);
         }
       }
     }
@@ -222,15 +217,8 @@ static int sample_tool_close_(SampleApp *app, SampleModel *model,
       action->request.document_id != app->tool_id ||
       action->request.document_generation != 1)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  for (size_t i = model->value.view_count; i > 0; --i)
-    if (model->views[i - 1u].state.document_id == app->tool_id)
-      sample_remove_view_(model, model->views[i - 1u].state.view_id);
-  sample_remove_document_(model, app->tool_id);
-  sample_active_(model, app->tool_restore_window);
-  if (!model->value.workspace.active_window &&
-      model->value.workspace.window_count)
-    sample_active_(model,
-                   model->windows[model->value.workspace.window_count - 1u].id);
+  sample_remove_document_and_views_(model, app->tool_id,
+                                    app->tool_restore_window);
   if (sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK)
     return 0;
   /* Job PID/pipe/state and captured output remain owned by the application. */

@@ -36,11 +36,13 @@ static inline int borland_sample_number_(const char *text, uint64_t limit,
 static inline int borland_sample_lang_valid_(const char *lang) {
   if (!lang || !lang[0])
     return 0;
-  return !strcmp(lang, "c") || !strcmp(lang, "c11") ||
-         !strcmp(lang, "haskell") || !strcmp(lang, "hs") ||
+  return !strcmp(lang, "c") || !strcmp(lang, "c11") || !strcmp(lang, "C") ||
+         !strcmp(lang, "C11") || !strcmp(lang, "haskell") ||
+         !strcmp(lang, "hs") || !strcmp(lang, "Haskell") ||
          !strcmp(lang, "scheme") || !strcmp(lang, "chez") ||
          !strcmp(lang, "ss") || !strcmp(lang, "scm") ||
-         !strcmp(lang, "prolog") || !strcmp(lang, "pl");
+         !strcmp(lang, "Scheme") || !strcmp(lang, "prolog") ||
+         !strcmp(lang, "pl") || !strcmp(lang, "Prolog");
 }
 
 /* Argument/path borrows last through main. Invalid syntax never changes out.
@@ -119,8 +121,7 @@ static inline TurboCResult borland_sample_parse_args(int argc,
  * bytes/C1 controls as '?'. Newlines remain layout delimiters, tabs become
  * spaces. This result belongs in cell drawing, never raw terminal writes.
  * Capacity truncates before a codepoint/replacement and always NUL-terminates.
- * Source/output storage must not overlap.
- * The app validates its exact linked TimUI version before using this helper. */
+ * Source/output storage must not overlap. */
 static inline size_t borland_sample_printable(const char *bytes, size_t length,
                                               char *out, size_t capacity) {
   size_t i = 0, used = 0;

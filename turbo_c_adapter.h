@@ -20,6 +20,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -313,6 +314,27 @@ failed:
   return TURBO_C_SPAWN_FAILED;
 }
 
+static inline TurboCResult
+turbo_c_spawn_python_(TurboCJob *job, const char *script,
+                      char *const *extra_argv, size_t extra_argc,
+                      TurboCJobOptions options, uint64_t now_ms) {
+  char *argv[TURBO_C_ARGC_MAX + 12u];
+  size_t i;
+  if (!job)
+    return TURBO_C_INVALID_ARGUMENT;
+  if (job->state != TURBO_C_JOB_IDLE)
+    return TURBO_C_BUSY;
+  if (extra_argc > TURBO_C_ARGC_MAX + 8u)
+    return TURBO_C_LIMIT;
+  argv[0] = (char *)"python3";
+  argv[1] = (char *)"-c";
+  argv[2] = (char *)script;
+  for (i = 0; i < extra_argc; ++i)
+    argv[3u + i] = extra_argv[i];
+  argv[3u + extra_argc] = NULL;
+  return turbo_c_spawn_argv_(job, argv, options, now_ms);
+}
+
 /* Returns immediately after spawn; stdout/stderr share one captured stream.
  * No borrowed argument or filename is retained after this call. */
 static inline TurboCResult
@@ -381,7 +403,6 @@ static inline TurboCResult turbo_c_ed_job_start(TurboCJob *job, const char *bin,
       "  r = subprocess.run([bin_path, 'run', '--pure', '--dir', empty_dir, "
       "'--title', 'Ed', '-m', model, prompt], env=env)\n"
       "  sys.exit(r.returncode)\n";
-  char *argv[9];
   int custom_bin = bin && bin[0] != '\0';
   const char *resolved_bin = custom_bin ? bin : "opencode";
   const char *resolved_model =
@@ -389,6 +410,7 @@ static inline TurboCResult turbo_c_ed_job_start(TurboCJob *job, const char *bin,
   if (!prompt || !prompt[0])
     return TURBO_C_INVALID_ARGUMENT;
   if (custom_bin) {
+    char *argv[8];
     argv[0] = (char *)resolved_bin;
     argv[1] = (char *)"run";
     argv[2] = (char *)"--title";
@@ -397,16 +419,14 @@ static inline TurboCResult turbo_c_ed_job_start(TurboCJob *job, const char *bin,
     argv[5] = (char *)resolved_model;
     argv[6] = (char *)prompt;
     argv[7] = NULL;
+    return turbo_c_spawn_argv_(job, argv, options, now_ms);
   } else {
-    argv[0] = (char *)"python3";
-    argv[1] = (char *)"-c";
-    argv[2] = (char *)py_ed_cli;
-    argv[3] = (char *)resolved_bin;
-    argv[4] = (char *)resolved_model;
-    argv[5] = (char *)prompt;
-    argv[6] = NULL;
+    char *py_args[3];
+    py_args[0] = (char *)resolved_bin;
+    py_args[1] = (char *)resolved_model;
+    py_args[2] = (char *)prompt;
+    return turbo_c_spawn_python_(job, py_ed_cli, py_args, 3, options, now_ms);
   }
-  return turbo_c_spawn_argv_(job, argv, options, now_ms);
 }
 
 /* Performs HTTP LLM queries via Python's stdlib urllib.request with strictly
@@ -496,7 +516,6 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
 
   if (is_opencode_go || is_anthropic || is_http_ep ||
       !strcmp(resolved_prov, "openai")) {
-    char *argv[9];
     const char *mode_str = is_opencode_go ? "opencode-go"
                            : is_anthropic ? "anthropic"
                                           : "openai";
@@ -518,16 +537,13 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
                                : is_opencode_go ? "OPENCODE_API_KEY"
                                : is_anthropic   ? "ANTHROPIC_API_KEY"
                                                 : "OPENAI_API_KEY";
-    argv[0] = (char *)"python3";
-    argv[1] = (char *)"-c";
-    argv[2] = (char *)py_ed_http;
-    argv[3] = (char *)mode_str;
-    argv[4] = (char *)resolved_ep;
-    argv[5] = (char *)resolved_mod;
-    argv[6] = (char *)resolved_key;
-    argv[7] = (char *)prompt;
-    argv[8] = NULL;
-    return turbo_c_spawn_argv_(job, argv, options, now_ms);
+    char *py_args[5];
+    py_args[0] = (char *)mode_str;
+    py_args[1] = (char *)resolved_ep;
+    py_args[2] = (char *)resolved_mod;
+    py_args[3] = (char *)resolved_key;
+    py_args[4] = (char *)prompt;
+    return turbo_c_spawn_python_(job, py_ed_http, py_args, 5, options, now_ms);
   }
 
   return turbo_c_ed_job_start(
@@ -536,19 +552,21 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
 }
 
 /* Validates $CC with turbo_c_command_parse (rejecting shell metacharacters) and
- * runs compiler + lldb --batch inside a private TemporaryDirectory without a
- * shell. Never executes the compiled binary directly if lldb is unavailable. */
+ * runs compiler + debugger --batch inside a private TemporaryDirectory without
+ * a shell. Never executes the compiled binary directly if the debugger is
+ * unavailable. */
 static inline TurboCResult
-turbo_c_debug_step_start(TurboCJob *job, const char *source_path,
-                         size_t stop_line, int step_count, int step_into,
-                         TurboCJobOptions options, uint64_t now_ms) {
+turbo_c_debug_step_start_lang(TurboCJob *job, const char *cc,
+                              const char *debugger_bin, const char *source_path,
+                              size_t stop_line, int step_count, bool step_into,
+                              TurboCJobOptions options, uint64_t now_ms) {
   static const char py_dbg[] =
       "import os, sys, re, shutil, tempfile, subprocess\n"
-      "src, line, steps, step_cmd = sys.argv[1], sys.argv[2], int(sys.argv[3]),"
-      " sys.argv[4]\n"
-      "cc_argv = sys.argv[5:]\n"
-      "if not shutil.which('lldb'):\n"
-      "  print('Debugger error: lldb not found in PATH')\n"
+      "dbg_bin, src, line, steps, step_cmd = sys.argv[1], sys.argv[2], "
+      "sys.argv[3], int(sys.argv[4]), sys.argv[5]\n"
+      "cc_argv = sys.argv[6:]\n"
+      "if not shutil.which(dbg_bin):\n"
+      "  print(f'Debugger error: {dbg_bin} not found in PATH')\n"
       "  sys.exit(1)\n"
       "with tempfile.TemporaryDirectory(prefix='timui-dbg-') as tmp:\n"
       "  bin_path = os.path.join(tmp, 'a.out')\n"
@@ -557,7 +575,7 @@ turbo_c_debug_step_start(TurboCJob *job, const char *source_path,
       "  if c.returncode != 0:\n"
       "    sys.stdout.write(c.stdout)\n"
       "    sys.exit(c.returncode)\n"
-      "  cmd = ['lldb', '--batch', '-o', f'b {line}', '-o', 'r']\n"
+      "  cmd = [dbg_bin, '--batch', '-o', f'b {line}', '-o', 'r']\n"
       "  for _ in range(max(0, steps)):\n"
       "    cmd.extend(['-o', step_cmd])\n"
       "  cmd.extend(['-o', 'frame variable', '-o', 'bt 3', bin_path])\n"
@@ -568,18 +586,19 @@ turbo_c_debug_step_start(TurboCJob *job, const char *source_path,
       "  matched = [ln for ln in r.stdout.splitlines() if pat.search(ln)]\n"
       "  for ln in matched[:12]:\n"
       "    print(ln)\n";
+  const char *dbg = debugger_bin && debugger_bin[0] ? debugger_bin : "lldb";
   TurboCCommand command;
   TurboCResult r;
   char line_arg[32], steps_arg[32];
   char source_operand[TURBO_C_PATH_BYTES + 3u];
-  char *argv[TURBO_C_ARGC_MAX + 9u];
+  char *py_args[TURBO_C_ARGC_MAX + 6u];
   size_t i;
 
   if (!job || !turbo_c_path_valid_(source_path))
     return TURBO_C_INVALID_ARGUMENT;
   if (job->state != TURBO_C_JOB_IDLE)
     return TURBO_C_BUSY;
-  r = turbo_c_command_parse(NULL, "-g -O0", &command);
+  r = turbo_c_command_parse(cc, "-g -O0", &command);
   if (r != TURBO_C_OK)
     return r;
 
@@ -587,17 +606,24 @@ turbo_c_debug_step_start(TurboCJob *job, const char *source_path,
                  stop_line > 0 ? stop_line : 1u);
   (void)snprintf(steps_arg, sizeof steps_arg, "%d",
                  step_count > 0 ? step_count : 0);
-  argv[0] = (char *)"python3";
-  argv[1] = (char *)"-c";
-  argv[2] = (char *)py_dbg;
-  argv[3] = (char *)turbo_c_path_operand_(source_path, source_operand);
-  argv[4] = line_arg;
-  argv[5] = steps_arg;
-  argv[6] = (char *)(step_into ? "thread step-in" : "thread step-over");
+  py_args[0] = (char *)dbg;
+  py_args[1] = (char *)turbo_c_path_operand_(source_path, source_operand);
+  py_args[2] = line_arg;
+  py_args[3] = steps_arg;
+  py_args[4] = (char *)(step_into ? "thread step-in" : "thread step-over");
   for (i = 0; i < command.argc; ++i)
-    argv[7u + i] = command.bytes + command.offsets[i];
-  argv[7u + i] = NULL;
-  return turbo_c_spawn_argv_(job, argv, options, now_ms);
+    py_args[5u + i] = command.bytes + command.offsets[i];
+  return turbo_c_spawn_python_(job, py_dbg, py_args, 5u + command.argc, options,
+                               now_ms);
+}
+
+static inline TurboCResult
+turbo_c_debug_step_start(TurboCJob *job, const char *source_path,
+                         size_t stop_line, int step_count, int step_into,
+                         TurboCJobOptions options, uint64_t now_ms) {
+  return turbo_c_debug_step_start_lang(job, NULL, "lldb", source_path,
+                                       stop_line, step_count, step_into != 0,
+                                       options, now_ms);
 }
 
 /* Queries LSP server via JSON-RPC over stdio using 0-based line and 0-based
@@ -674,24 +700,20 @@ static inline TurboCResult turbo_c_lsp_query_start_lang(
   const char *bin = (lsp_bin && lsp_bin[0]) ? lsp_bin : "clangd";
   const char *lang = (lang_id && lang_id[0]) ? lang_id : "c";
   char line_arg[32], col_arg[32];
-  char *argv[10];
+  char *py_args[6];
 
   if (!mode || !mode[0] || !turbo_c_path_valid_(source_path))
     return TURBO_C_INVALID_ARGUMENT;
 
   (void)snprintf(line_arg, sizeof line_arg, "%zu", line0);
   (void)snprintf(col_arg, sizeof col_arg, "%zu", utf16_col0);
-  argv[0] = (char *)"python3";
-  argv[1] = (char *)"-c";
-  argv[2] = (char *)py_lsp;
-  argv[3] = (char *)bin;
-  argv[4] = (char *)lang;
-  argv[5] = (char *)mode;
-  argv[6] = (char *)source_path;
-  argv[7] = line_arg;
-  argv[8] = col_arg;
-  argv[9] = NULL;
-  return turbo_c_spawn_argv_(job, argv, options, now_ms);
+  py_args[0] = (char *)bin;
+  py_args[1] = (char *)lang;
+  py_args[2] = (char *)mode;
+  py_args[3] = (char *)source_path;
+  py_args[4] = line_arg;
+  py_args[5] = col_arg;
+  return turbo_c_spawn_python_(job, py_lsp, py_args, 6, options, now_ms);
 }
 
 static inline uint64_t turbo_c_add_ms_(uint64_t now, uint64_t delta) {
@@ -851,6 +873,15 @@ static inline TurboCResult turbo_c_job_release(TurboCJob *job) {
     (void)close(job->pipe_fd);
   *job = TURBO_C_JOB_INIT;
   return TURBO_C_OK;
+}
+
+static inline void turbo_c_job_reset(TurboCJob *job, uint64_t now_ms) {
+  if (!job)
+    return;
+  if (job->state != TURBO_C_JOB_IDLE)
+    (void)turbo_c_job_cancel(job, now_ms);
+  if (job->state == TURBO_C_JOB_DONE)
+    (void)turbo_c_job_release(job);
 }
 
 #ifndef TURBO_C_SAVE_WRITE

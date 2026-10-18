@@ -311,11 +311,32 @@ static SampleFile *sample_file_(SampleApp *app, uint64_t id,
   return NULL;
 }
 static TimuiBorlandWorkbenchEditorView *
+sample_editor_view_for_win_(SampleApp *app, SampleModel *model,
+                            TimuiBorlandWindowState *win,
+                            SampleFile **out_file) {
+  size_t j;
+  if (!win || win->scope_id != 1u)
+    return NULL;
+  for (j = 0; j < model->value.view_count; ++j) {
+    if (model->views[j].state.view_id == win->view_id) {
+      SampleFile *f = sample_file_(app, model->views[j].state.document_id,
+                                   model->views[j].state.document_generation);
+      if (f) {
+        if (out_file)
+          *out_file = f;
+        return &model->views[j];
+      }
+    }
+  }
+  return NULL;
+}
+static TimuiBorlandWorkbenchEditorView *
 sample_active_editor_view_(SampleApp *app, SampleModel *model,
                            SampleFile **out_file,
                            TimuiBorlandWindowState **out_win) {
-  size_t i, j;
+  size_t i;
   uint64_t target_win;
+  TimuiBorlandWorkbenchEditorView *view;
   if (out_file)
     *out_file = NULL;
   if (out_win)
@@ -325,44 +346,56 @@ sample_active_editor_view_(SampleApp *app, SampleModel *model,
   target_win = app->restore_window ? app->restore_window
                                    : model->value.workspace.active_window;
   for (i = 0; i < model->value.workspace.window_count; ++i) {
-    if (model->windows[i].id == target_win &&
-        model->windows[i].scope_id == 1u) {
-      uint64_t view_id = model->windows[i].view_id;
-      for (j = 0; j < model->value.view_count; ++j) {
-        if (model->views[j].state.view_id == view_id) {
-          SampleFile *f =
-              sample_file_(app, model->views[j].state.document_id,
-                           model->views[j].state.document_generation);
-          if (f) {
-            if (out_file)
-              *out_file = f;
-            if (out_win)
-              *out_win = &model->windows[i];
-            return &model->views[j];
-          }
-        }
+    if (model->windows[i].id == target_win) {
+      view =
+          sample_editor_view_for_win_(app, model, &model->windows[i], out_file);
+      if (view) {
+        if (out_win)
+          *out_win = &model->windows[i];
+        return view;
       }
     }
   }
   for (i = model->value.workspace.window_count; i > 0; --i) {
-    if (model->windows[i - 1u].scope_id == 1u) {
-      uint64_t view_id = model->windows[i - 1u].view_id;
-      for (j = 0; j < model->value.view_count; ++j) {
-        if (model->views[j].state.view_id == view_id) {
-          SampleFile *f =
-              sample_file_(app, model->views[j].state.document_id,
-                           model->views[j].state.document_generation);
-          if (f) {
-            if (out_file)
-              *out_file = f;
-            if (out_win)
-              *out_win = &model->windows[i - 1u];
-            return &model->views[j];
-          }
-        }
-      }
+    view = sample_editor_view_for_win_(app, model, &model->windows[i - 1u],
+                                       out_file);
+    if (view) {
+      if (out_win)
+        *out_win = &model->windows[i - 1u];
+      return view;
     }
   }
+  return NULL;
+}
+static SampleFile *sample_file_by_path_(SampleApp *app, const char *path) {
+  size_t i;
+  if (!app || !path)
+    return NULL;
+  for (i = 0; i < app->file_count; ++i)
+    if (!strcmp(app->files[i].path, path))
+      return &app->files[i];
+  return NULL;
+}
+
+static TimuiBorlandWorkbenchEditorView *
+sample_view_by_document_(SampleModel *model, uint64_t doc_id) {
+  size_t i;
+  if (!model || !doc_id)
+    return NULL;
+  for (i = 0; i < model->value.view_count; ++i)
+    if (model->views[i].state.document_id == doc_id)
+      return &model->views[i];
+  return NULL;
+}
+
+static TimuiBorlandWindowState *sample_window_by_view_(SampleModel *model,
+                                                       uint64_t view_id) {
+  size_t i;
+  if (!model || !view_id)
+    return NULL;
+  for (i = 0; i < model->value.workspace.window_count; ++i)
+    if (model->windows[i].view_id == view_id)
+      return &model->windows[i];
   return NULL;
 }
 static void sample_reset_modal_flags_(SampleApp *app) {
@@ -424,6 +457,50 @@ static void sample_active_(SampleModel *model, uint64_t window) {
           model->windows[i].focus_generation;
       break;
     }
+}
+static void sample_remove_view_(SampleModel *model, uint64_t view) {
+  size_t i;
+  for (i = 0; i < model->value.view_count; ++i)
+    if (model->views[i].state.view_id == view) {
+      memmove(model->views + i, model->views + i + 1u,
+              (model->value.view_count - i - 1u) * sizeof *model->views);
+      --model->value.view_count;
+      break;
+    }
+  for (i = 0; i < model->value.workspace.window_count; ++i)
+    if (model->windows[i].view_id == view) {
+      memmove(model->windows + i, model->windows + i + 1u,
+              (model->value.workspace.window_count - i - 1u) *
+                  sizeof *model->windows);
+      --model->value.workspace.window_count;
+      break;
+    }
+}
+static void sample_remove_document_(SampleModel *model, uint64_t id) {
+  size_t i;
+  for (i = 0; i < model->value.document_count; ++i)
+    if (model->documents[i].id == id) {
+      memmove(model->documents + i, model->documents + i + 1u,
+              (model->value.document_count - i - 1u) *
+                  sizeof *model->documents);
+      --model->value.document_count;
+      break;
+    }
+}
+static void sample_remove_document_and_views_(SampleModel *model,
+                                              uint64_t doc_id,
+                                              uint64_t restore_win) {
+  size_t i;
+  for (i = model->value.view_count; i > 0; --i)
+    if (model->views[i - 1u].state.document_id == doc_id)
+      sample_remove_view_(model, model->views[i - 1u].state.view_id);
+  sample_remove_document_(model, doc_id);
+  if (restore_win)
+    sample_active_(model, restore_win);
+  if (!model->value.workspace.active_window &&
+      model->value.workspace.window_count)
+    sample_active_(model,
+                   model->windows[model->value.workspace.window_count - 1u].id);
 }
 static TimuiBorlandResult sample_ack_(SampleApp *app, SampleModel *model,
                                       const TimuiBorlandWorkbenchAction *action,
@@ -701,18 +778,15 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
       SAMPLE_APP_CMD_(SAMPLE_DBG_BREAKPOINT, "Toggle Breakpoint",
                       SAMPLE_SPAN("Toggle debugger breakpoint on current line"),
                       SAMPLE_SPAN("Ctrl-F8"), 'B'),
-      SAMPLE_SAVE_CMD_(
-          SAMPLE_DBG_STEP_OVER, "Step Over",
-          SAMPLE_SPAN("Save, build and step over in LLDB debugger"),
-          SAMPLE_SPAN("F8"), 'S'),
-      SAMPLE_SAVE_CMD_(
-          SAMPLE_DBG_STEP_INTO, "Trace Into",
-          SAMPLE_SPAN("Save, build and trace into in LLDB debugger"),
-          SAMPLE_SPAN("F7"), 'T'),
-      SAMPLE_SAVE_CMD_(
-          SAMPLE_DBG_RUN_CURSOR, "Go to Cursor",
-          SAMPLE_SPAN("Save, build and run to cursor in LLDB debugger"),
-          SAMPLE_SPAN("F4"), 'U')};
+      SAMPLE_SAVE_CMD_(SAMPLE_DBG_STEP_OVER, "Step Over",
+                       SAMPLE_SPAN("Save, build and step over in debugger"),
+                       SAMPLE_SPAN("F8"), 'S'),
+      SAMPLE_SAVE_CMD_(SAMPLE_DBG_STEP_INTO, "Trace Into",
+                       SAMPLE_SPAN("Save, build and trace into in debugger"),
+                       SAMPLE_SPAN("F7"), 'T'),
+      SAMPLE_SAVE_CMD_(SAMPLE_DBG_RUN_CURSOR, "Go to Cursor",
+                       SAMPLE_SPAN("Save, build and run to cursor in debugger"),
+                       SAMPLE_SPAN("F4"), 'U')};
 #undef SAMPLE_APP_CMD_
 #undef SAMPLE_SAVE_CMD_
   static const TimuiBorlandBinding bindings[] = {
@@ -1444,11 +1518,12 @@ static int borland_sample_run_profile(int argc, char **argv,
   if (!app)
     return 1;
   app->args = args;
-  app->profile = profile;
-  app->turbo = profile->has_toolchain;
   lang_name = args.lang ? args.lang : getenv("TIMUI_LANG");
   if (lang_name && lang_name[0])
     app->lang_override = sample_language_by_name_(lang_name);
+  app->profile =
+      sample_workbench_profile_for_lang_(profile, app->lang_override);
+  app->turbo = app->profile->has_toolchain;
   app->job = TURBO_C_JOB_INIT;
   app->ed.job = TURBO_C_JOB_INIT;
   app->lsp_job = TURBO_C_JOB_INIT;

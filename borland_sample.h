@@ -270,21 +270,22 @@ static void sample_signal_(int signo) {
   (void)signo;
   sample_stop = 1;
 }
+static const int sample_signals_list_[5] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT,
+                                            SIGPIPE};
 static int sample_signals_(struct sigaction previous[5], size_t *installed) {
-  const int signals[5] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGPIPE};
   struct sigaction action;
   size_t i;
   memset(&action, 0, sizeof action);
   sigemptyset(&action.sa_mask);
   *installed = 0;
   for (i = 0; i < 5; ++i) {
-    if (sigaction(signals[i], NULL, &previous[i]) < 0)
+    if (sigaction(sample_signals_list_[i], NULL, &previous[i]) < 0)
       return 0;
     action.sa_handler =
-        signals[i] == SIGPIPE || previous[i].sa_handler == SIG_IGN
+        sample_signals_list_[i] == SIGPIPE || previous[i].sa_handler == SIG_IGN
             ? SIG_IGN
             : sample_signal_;
-    if (sigaction(signals[i], &action, NULL) < 0)
+    if (sigaction(sample_signals_list_[i], &action, NULL) < 0)
       return 0;
     ++*installed;
   }
@@ -292,10 +293,10 @@ static int sample_signals_(struct sigaction previous[5], size_t *installed) {
 }
 static void sample_signals_restore_(const struct sigaction previous[5],
                                     size_t installed) {
-  const int signals[5] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGPIPE};
   while (installed) {
     --installed;
-    (void)sigaction(signals[installed], &previous[installed], NULL);
+    (void)sigaction(sample_signals_list_[installed], &previous[installed],
+                    NULL);
   }
 }
 static uint64_t sample_id_(SampleApp *app) {
@@ -340,6 +341,17 @@ sample_editor_view_for_win_(SampleApp *app, SampleModel *model,
   }
   return NULL;
 }
+static TimuiBorlandWindowState *sample_window_by_id_(SampleModel *model,
+                                                     uint64_t win_id) {
+  size_t i;
+  if (!model || !win_id)
+    return NULL;
+  for (i = 0; i < model->value.workspace.window_count; ++i)
+    if (model->windows[i].id == win_id)
+      return &model->windows[i];
+  return NULL;
+}
+
 static TimuiBorlandWorkbenchEditorView *
 sample_active_editor_view_(SampleApp *app, SampleModel *model,
                            SampleFile **out_file,
@@ -355,15 +367,13 @@ sample_active_editor_view_(SampleApp *app, SampleModel *model,
     return NULL;
   target_win = app->restore_window ? app->restore_window
                                    : model->value.workspace.active_window;
-  for (i = 0; i < model->value.workspace.window_count; ++i) {
-    if (model->windows[i].id == target_win) {
-      view =
-          sample_editor_view_for_win_(app, model, &model->windows[i], out_file);
-      if (view) {
-        if (out_win)
-          *out_win = &model->windows[i];
-        return view;
-      }
+  TimuiBorlandWindowState *w = sample_window_by_id_(model, target_win);
+  if (w) {
+    view = sample_editor_view_for_win_(app, model, w, out_file);
+    if (view) {
+      if (out_win)
+        *out_win = w;
+      return view;
     }
   }
   for (i = model->value.workspace.window_count; i > 0; --i) {
@@ -619,6 +629,11 @@ static int sample_add_view_(SampleApp *app, SampleModel *model,
   return 1;
 }
 #define SAMPLE_SPAN(s) ((TimuiBorlandSpan){(s), sizeof(s) - 1u})
+static inline void sample_draw_glyph_(TimuiCellBuffer *cells, int x, int y,
+                                      TimuiBorlandGlyph g, TimuiStyle style) {
+  timui_draw_text(cells, x, y, (TimuiStr){g.bytes, g.len}, style);
+}
+
 static void sample_draw_box_(TimuiCellBuffer *cells, TimuiRect box,
                              const TimuiBorlandBorderGlyphs *bglyphs,
                              TimuiStyle border_style,
@@ -630,37 +645,22 @@ static void sample_draw_box_(TimuiCellBuffer *cells, TimuiRect box,
     timui_draw_fill(cells,
                     (TimuiRect){box.x + 1, box.y + 1, box.w - 2, box.h - 2},
                     *fill_style);
-  timui_draw_text(cells, box.x, box.y,
-                  (TimuiStr){bglyphs->top_left.bytes, bglyphs->top_left.len},
-                  border_style);
-  timui_draw_text(cells, box.x + box.w - 1, box.y,
-                  (TimuiStr){bglyphs->top_right.bytes, bglyphs->top_right.len},
-                  border_style);
-  timui_draw_text(
-      cells, box.x, box.y + box.h - 1,
-      (TimuiStr){bglyphs->bottom_left.bytes, bglyphs->bottom_left.len},
-      border_style);
-  timui_draw_text(
-      cells, box.x + box.w - 1, box.y + box.h - 1,
-      (TimuiStr){bglyphs->bottom_right.bytes, bglyphs->bottom_right.len},
-      border_style);
+  sample_draw_glyph_(cells, box.x, box.y, bglyphs->top_left, border_style);
+  sample_draw_glyph_(cells, box.x + box.w - 1, box.y, bglyphs->top_right,
+                     border_style);
+  sample_draw_glyph_(cells, box.x, box.y + box.h - 1, bglyphs->bottom_left,
+                     border_style);
+  sample_draw_glyph_(cells, box.x + box.w - 1, box.y + box.h - 1,
+                     bglyphs->bottom_right, border_style);
   for (x = box.x + 1; x < box.x + box.w - 1; ++x) {
-    timui_draw_text(
-        cells, x, box.y,
-        (TimuiStr){bglyphs->horizontal.bytes, bglyphs->horizontal.len},
-        border_style);
-    timui_draw_text(
-        cells, x, box.y + box.h - 1,
-        (TimuiStr){bglyphs->horizontal.bytes, bglyphs->horizontal.len},
-        border_style);
+    sample_draw_glyph_(cells, x, box.y, bglyphs->horizontal, border_style);
+    sample_draw_glyph_(cells, x, box.y + box.h - 1, bglyphs->horizontal,
+                       border_style);
   }
   for (y = box.y + 1; y < box.y + box.h - 1; ++y) {
-    timui_draw_text(cells, box.x, y,
-                    (TimuiStr){bglyphs->vertical.bytes, bglyphs->vertical.len},
-                    border_style);
-    timui_draw_text(cells, box.x + box.w - 1, y,
-                    (TimuiStr){bglyphs->vertical.bytes, bglyphs->vertical.len},
-                    border_style);
+    sample_draw_glyph_(cells, box.x, y, bglyphs->vertical, border_style);
+    sample_draw_glyph_(cells, box.x + box.w - 1, y, bglyphs->vertical,
+                       border_style);
   }
   if (title.ptr && title.len > 0 && box.w > (int)title.len + 2)
     timui_draw_text(cells, box.x + 2, box.y, title, border_style);
@@ -687,6 +687,47 @@ static inline bool sample_modal_dismiss_key_(const TimuiEvent *ev) {
   return ev->as.key.key == TIMUI_KEY_ENTER ||
          ev->as.key.key == TIMUI_KEY_ESCAPE ||
          (ev->as.key.key == TIMUI_KEY_F3 && (ev->as.key.mods & TIMUI_MOD_ALT));
+}
+
+static inline char sample_macos_option_key_(uint32_t cp) {
+  switch (cp) {
+  case 0x00E5u:
+  case 0x00C5u:
+    return 'a';
+  case 0x2248u:
+    return 'x';
+  case 0x00BAu:
+    return '0';
+  case 0x00B5u:
+    return 'm';
+  case 0x0192u:
+    return 'f';
+  case 0x2211u:
+    return 'w';
+  case 0x00B4u:
+    return 'e';
+  case 0x00DFu:
+    return 's';
+  case 0x00E7u:
+  case 0x00C7u:
+    return 'c';
+  case 0x02D9u:
+    return 'h';
+  case 0x02DCu:
+    return 'n';
+  case 0x222Bu:
+    return 'b';
+  case 0x2202u:
+    return 'd';
+  case 0x00AEu:
+    return 'r';
+  case 0x2020u:
+    return 't';
+  case 0x221Au:
+    return 'v';
+  default:
+    return 0;
+  }
 }
 
 static inline size_t sample_line_span_(const char *s, size_t len, size_t pos,
@@ -1520,6 +1561,8 @@ static int borland_sample_run_profile(int argc, char **argv,
   TimuiOutputOptions output = TIMUI_OUTPUT_OPTIONS_INIT;
   int result;
   const char *lang_name;
+  const SampleLanguageProfile *lang_override = NULL;
+  const SampleWorkbenchProfile *active_prof;
   if (!profile)
     profile = &sample_profile_editor_;
   if (borland_sample_parse_args(argc, (const char *const *)argv,
@@ -1528,7 +1571,14 @@ static int borland_sample_run_profile(int argc, char **argv,
     fprintf(stderr, "Invalid arguments; use --help\n");
     return 1;
   }
+  lang_name = args.lang ? args.lang : getenv("TIMUI_LANG");
+  if (lang_name && lang_name[0])
+    lang_override = sample_language_by_name_(lang_name);
+  active_prof = sample_workbench_profile_for_lang_(profile, lang_override);
+  if (args.path == profile->default_filename)
+    args.path = active_prof->default_filename;
   if (args.help) {
+    const SampleLanguageProfile *dl = active_prof->default_language;
     printf(
         "%s [PATH] [--ascii] [--read-only] [--frames N]\n"
         "  --keys borland|emacs selects editing keys (default borland).\n"
@@ -1540,23 +1590,23 @@ static int borland_sample_run_profile(int argc, char **argv,
         "  --read-only disables file edits, Save and Compile; app dialogs "
         "remain editable.\n"
         "  --compile-timeout-ms N  --cancel-compile (Turbo demo only)\n"
-        "  Turbo: CC (default cc) and CFLAGS are literal argv, without "
+        "  Turbo: %s (default %s) and %s are literal argv, without "
         "shell evaluation.\n"
         "  Ed: TIMUI_ED_MODEL (default opencode/deepseek-v4.1-flash-free), "
         "Alt-A "
         "Ask Ed...\n",
-        profile->prog_name);
+        active_prof->prog_name,
+        (dl && dl->compiler_env) ? dl->compiler_env : "CC",
+        (dl && dl->compiler_bin) ? dl->compiler_bin : "cc",
+        (dl && dl->cflags_env) ? dl->cflags_env : "CFLAGS");
     return 0;
   }
   app = (SampleApp *)calloc(1, sizeof *app);
   if (!app)
     return 1;
   app->args = args;
-  lang_name = args.lang ? args.lang : getenv("TIMUI_LANG");
-  if (lang_name && lang_name[0])
-    app->lang_override = sample_language_by_name_(lang_name);
-  app->profile =
-      sample_workbench_profile_for_lang_(profile, app->lang_override);
+  app->lang_override = lang_override;
+  app->profile = active_prof;
   app->turbo = app->profile->has_toolchain;
   app->job = TURBO_C_JOB_INIT;
   app->ed.job = TURBO_C_JOB_INIT;
@@ -1581,7 +1631,7 @@ static int borland_sample_run_profile(int argc, char **argv,
     app->failed = true;
     goto finish;
   }
-  config.title = profile->title;
+  config.title = app->profile->title;
   config.input_fd = app->input_pipe[0] >= 0 ? app->input_pipe[0] : STDIN_FILENO;
   app->tty_session = !args.demo && !args.frames && isatty(config.input_fd) &&
                      isatty(config.output_fd);
@@ -1680,7 +1730,7 @@ finish:
            app->demo.open, app->demo.edit, app->demo.undo, app->demo.redo,
            app->demo.save, app->demo.reopen, app->demo.close, app->demo.shared,
            app->demo.tiny);
-    if (profile->has_toolchain && app->compile_finished) {
+    if (app->profile->has_toolchain && app->compile_finished) {
       if (app->compile_outcome == TURBO_C_JOB_CANCELLED)
         printf("compile=cancelled\n");
       else if (app->compile_outcome == TURBO_C_JOB_TIMED_OUT)

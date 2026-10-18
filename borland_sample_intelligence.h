@@ -154,8 +154,7 @@ static size_t sample_outline_parse_(const TimuiBorlandTextSnapshot *snap,
         }
       }
     }
-    /* Top-level C declarations & function definitions (when brace_depth == 0)
-     */
+    /* Top-level C declarations and function definitions (brace_depth == 0). */
     if (!in_block_comment && brace_depth == 0 && it.indent == 0 && it.len > 0 &&
         it.line[0] != '#' &&
         !(it.len >= 2 && it.line[0] == '/' && it.line[1] == '/') &&
@@ -182,7 +181,7 @@ static size_t sample_outline_parse_(const TimuiBorlandTextSnapshot *snap,
                               is_enum ? SAMPLE_SYM_ENUM : SAMPLE_SYM_STRUCT);
         }
       } else {
-        /* Check for top-level function definition: identifier followed by '('
+        /* Check for top-level function definition: identifier followed by '('.
          */
         const char *paren = (const char *)memchr(it.line, '(', it.len);
         const char *semi = (const char *)memchr(it.line, ';', it.len);
@@ -302,8 +301,7 @@ static size_t sample_intel_word_at_lang_(const SampleLanguageProfile *lang,
   return len;
 }
 
-/* Standard C11 & POSIX library quick-reference for instant Hover & Completion
- */
+/* Standard C11 and POSIX library quick-reference for Hover and Completion. */
 
 static const SampleStdDoc sample_std_docs_[] = {
     {"printf", "int printf(const char *fmt, ...) — <stdio.h> Formatted output"},

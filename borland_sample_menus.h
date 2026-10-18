@@ -39,9 +39,6 @@ static void sample_menu_config_(const SampleApp *app,
       {TIMUI_BORLAND_COMMAND_COPY, 0, {NULL, 0}, 0, false},
       {TIMUI_BORLAND_COMMAND_CUT, 0, {NULL, 0}, 0, false},
       {TIMUI_BORLAND_COMMAND_PASTE, 0, {NULL, 0}, 0, false}};
-  static const TimuiBorlandMenuEntry search[] = {
-      {TIMUI_BORLAND_COMMAND_FIND, 0, {NULL, 0}, 0, false},
-      {TIMUI_BORLAND_COMMAND_REPLACE, 0, {NULL, 0}, 0, false}};
   static const TimuiBorlandMenuEntry search_sys[] = {
       {TIMUI_BORLAND_COMMAND_FIND, 0, {NULL, 0}, 0, false},
       {TIMUI_BORLAND_COMMAND_REPLACE, 0, {NULL, 0}, 0, false},
@@ -69,13 +66,6 @@ static void sample_menu_config_(const SampleApp *app,
       {SAMPLE_CONFIGURE_ED, 0, {NULL, 0}, 0, false},
       {0, 0, {NULL, 0}, 0, true},
       {SAMPLE_ABOUT, 0, {NULL, 0}, 0, false}};
-  static const TimuiBorlandMenuEntry help_sys[] = {
-      {SAMPLE_HELP, 0, {NULL, 0}, 0, false},
-      {SAMPLE_ASK_ED, 0, {NULL, 0}, 0, false}};
-  static const TimuiBorlandMenuEntry compile[] = {
-      {SAMPLE_COMPILE, 0, {NULL, 0}, 0, false},
-      {SAMPLE_RUN, 0, {NULL, 0}, 0, false},
-      {SAMPLE_CANCEL, 0, {NULL, 0}, 0, false}};
   static const TimuiBorlandMenuEntry compile_sys[] = {
       {SAMPLE_COMPILE, 0, {NULL, 0}, 0, false},
       {SAMPLE_RUN, 0, {NULL, 0}, 0, false},
@@ -89,10 +79,10 @@ static void sample_menu_config_(const SampleApp *app,
       {1, root_sys_unicode + 1, 6},
       {2, file, sizeof file / sizeof file[0]},
       {3, edit, sizeof edit / sizeof edit[0]},
-      {4, search, sizeof search / sizeof search[0]},
+      {4, search_sys, 2},
       {5, window, sizeof window / sizeof window[0]},
       {6, help, sizeof help / sizeof help[0]},
-      {7, compile, sizeof compile / sizeof compile[0]}};
+      {7, compile_sys, 3}};
   static TimuiBorlandMenuDefinition menus_sys[] = {
       {1, root_sys_unicode,
        sizeof root_sys_unicode / sizeof root_sys_unicode[0]},
@@ -100,7 +90,7 @@ static void sample_menu_config_(const SampleApp *app,
       {3, edit, sizeof edit / sizeof edit[0]},
       {4, search_sys, sizeof search_sys / sizeof search_sys[0]},
       {5, window, sizeof window / sizeof window[0]},
-      {6, help_sys, sizeof help_sys / sizeof help_sys[0]},
+      {6, help, 2},
       {7, compile_sys, sizeof compile_sys / sizeof compile_sys[0]},
       {8, sys, sizeof sys / sizeof sys[0]}};
   if (app && (app->tty_session || app->run_supported)) {

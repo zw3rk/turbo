@@ -26,6 +26,13 @@ static inline size_t sample_lex_quoted_(const char *s, size_t len, size_t off,
   return off;
 }
 
+static inline size_t sample_lex_line_comment_(const char *s, size_t len,
+                                              size_t off) {
+  while (off < len && s[off] != '\r' && s[off] != '\n')
+    ++off;
+  return off;
+}
+
 static inline size_t sample_lex_utf8_step_(const char *s, size_t len,
                                            size_t off) {
   if ((unsigned char)s[off] >= 128u) {
@@ -340,10 +347,7 @@ static size_t sample_syntax_scheme_lex_(const TimuiBorlandTextSnapshot *s,
     unsigned char c = (unsigned char)s->bytes.ptr[off];
 
     if (c == ';') {
-      off++;
-      while (off < s->length && s->bytes.ptr[off] != '\r' &&
-             s->bytes.ptr[off] != '\n')
-        off++;
+      off = sample_lex_line_comment_(s->bytes.ptr, s->length, off + 1);
       role = TIMUI_BORLAND_SYNTAX_COMMENT;
     } else if (c == '#' && off + 1 < s->length &&
                s->bytes.ptr[off + 1] == '|') {
@@ -601,10 +605,7 @@ static size_t sample_syntax_prolog_lex_(const TimuiBorlandTextSnapshot *s,
     unsigned char c = (unsigned char)s->bytes.ptr[off];
 
     if (c == '%') {
-      off++;
-      while (off < s->length && s->bytes.ptr[off] != '\r' &&
-             s->bytes.ptr[off] != '\n')
-        off++;
+      off = sample_lex_line_comment_(s->bytes.ptr, s->length, off + 1);
       role = TIMUI_BORLAND_SYNTAX_COMMENT;
     } else if (c == '/' && off + 1 < s->length &&
                s->bytes.ptr[off + 1] == '*') {
@@ -773,20 +774,12 @@ static const SampleLanguageProfile sample_language_prolog_ = {
  * 4. LANGUAGE RESOLVER
  * ========================================================================= */
 
+/* Default turbo_c language set; Haskell requires explicit --lang haskell. */
 static const SampleLanguageProfile *const sample_turbo_c_languages_[] = {
     &sample_language_c11_, &sample_language_scheme_, &sample_language_prolog_};
 
 static const SampleLanguageProfile *const sample_all_languages_[] = {
     &sample_language_c11_, &sample_language_haskell_, &sample_language_scheme_,
-    &sample_language_prolog_};
-
-static const SampleLanguageProfile *const sample_haskell_languages_[] = {
-    &sample_language_haskell_};
-
-static const SampleLanguageProfile *const sample_scheme_languages_[] = {
-    &sample_language_scheme_};
-
-static const SampleLanguageProfile *const sample_prolog_languages_[] = {
     &sample_language_prolog_};
 
 static const SampleWorkbenchProfile sample_profile_turbo_c_ = {
@@ -817,7 +810,7 @@ static const SampleWorkbenchProfile sample_profile_haskell_ = {
     "About Turbo Haskell",
     "Turbo Haskell IDE",
     "Main.hs",
-    sample_haskell_languages_,
+    &sample_all_languages_[1],
     1u,
     &sample_language_haskell_,
     true};
@@ -828,7 +821,7 @@ static const SampleWorkbenchProfile sample_profile_scheme_ = {
     "About Turbo Scheme",
     "Turbo Scheme IDE",
     "new.ss",
-    sample_scheme_languages_,
+    &sample_all_languages_[2],
     1u,
     &sample_language_scheme_,
     true};
@@ -839,7 +832,7 @@ static const SampleWorkbenchProfile sample_profile_prolog_ = {
     "About Turbo Prolog",
     "Turbo Prolog IDE",
     "new.pl",
-    sample_prolog_languages_,
+    &sample_all_languages_[3],
     1u,
     &sample_language_prolog_,
     true};

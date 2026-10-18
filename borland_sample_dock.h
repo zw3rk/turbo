@@ -172,13 +172,14 @@ static inline bool sample_text_append_cp_(char *buf, size_t *len, size_t cap,
 
 static inline size_t sample_ed_clean_(const char *src, size_t len, char *dst,
                                       size_t cap) {
+  char raw[TURBO_C_OUTPUT_BYTES + 1u];
   size_t i = 0, j = 0;
   if (!src || !len || !dst || !cap) {
     if (dst && cap)
       dst[0] = 0;
     return 0;
   }
-  while (i < len && j + 1 < cap) {
+  while (i < len && j + 1 < sizeof raw) {
     if ((unsigned char)src[i] == 033 && i + 1 < len) {
       if (src[i + 1] == '[') {
         i += 2;
@@ -206,11 +207,11 @@ static inline size_t sample_ed_clean_(const char *src, size_t len, char *dst,
         continue;
       }
     }
-    dst[j++] = src[i++];
+    raw[j++] = src[i++];
   }
-  dst[j] = 0;
+  raw[j] = 0;
   {
-    const char *body = dst;
+    const char *body = raw;
     size_t body_len = j;
     while (body_len > 0 && (*body == '\n' || *body == '\r' || *body == ' ')) {
       ++body;
@@ -228,9 +229,7 @@ static inline size_t sample_ed_clean_(const char *src, size_t len, char *dst,
         }
       }
     }
-    if (body != dst)
-      memmove(dst, body, body_len);
-    return borland_sample_printable(dst, body_len, dst, cap);
+    return borland_sample_printable(body, body_len, dst, cap);
   }
 }
 static size_t sample_ed_wrap_lines_(const char *text, size_t len,
@@ -630,6 +629,19 @@ static void sample_ed_config_load_(SampleApp *app) {
   fclose(fp);
 }
 
+static const char *sample_ed_provider_for_endpoint_(const char *ep) {
+  if (!ep || !ep[0])
+    return "opencode-go";
+  if (!strncmp(ep, "cli", 3) || !strcmp(ep, "opencode"))
+    return "opencode";
+  if (strstr(ep, "opencode.ai") != NULL)
+    return "opencode-go";
+  if (strstr(ep, "/v1/messages") != NULL &&
+      strstr(ep, "/chat/completions") == NULL)
+    return "anthropic";
+  return "openai";
+}
+
 static void sample_ed_init_(SampleApp *app) {
   if (app->ed.provider[0])
     return;
@@ -637,11 +649,12 @@ static void sample_ed_init_(SampleApp *app) {
   const char *ep = getenv("TIMUI_ED_ENDPOINT");
   const char *m = getenv("TIMUI_ED_MODEL");
   const char *k = getenv("TIMUI_ED_KEY_ENV");
-  (void)snprintf(app->ed.provider, sizeof app->ed.provider, "%s",
-                 p && p[0] ? p : "opencode-go");
   (void)snprintf(
       app->ed.endpoint, sizeof app->ed.endpoint, "%s",
       ep && ep[0] ? ep : "https://opencode.ai/zen/go/v1/chat/completions");
+  (void)snprintf(
+      app->ed.provider, sizeof app->ed.provider, "%s",
+      p && p[0] ? p : sample_ed_provider_for_endpoint_(app->ed.endpoint));
   (void)snprintf(app->ed.model, sizeof app->ed.model, "%s",
                  m && m[0] ? m : "opencode/deepseek-v4.1-flash-free");
   (void)snprintf(app->ed.key_env, sizeof app->ed.key_env, "%s",
@@ -709,30 +722,6 @@ static void sample_ed_poll_(SampleApp *app) {
   }
 }
 
-static bool sample_ed_is_macos_option_hotkey_(uint32_t cp) {
-  switch (cp) {
-  case 0x2248u: /* ≈ (Alt-X) */
-  case 0x00BAu: /* º (Alt-0) */
-  case 0x00B5u: /* µ (Alt-M) */
-  case 0x0192u: /* ƒ (Alt-F) */
-  case 0x2211u: /* ∑ (Alt-W) */
-  case 0x00B4u: /* ´ (Alt-E) */
-  case 0x00DFu: /* ß (Alt-S) */
-  case 0x00E7u: /* ç (Alt-C) */
-  case 0x00C7u:
-  case 0x02D9u: /* ˙ (Alt-H) */
-  case 0x02DCu: /* ˜ (Alt-N) */
-  case 0x222Bu: /* ∫ (Alt-B) */
-  case 0x2202u: /* ∂ (Alt-D) */
-  case 0x00AEu: /* ® (Alt-R) */
-  case 0x2020u: /* † (Alt-T) */
-  case 0x221Au: /* √ (Alt-V) */
-    return true;
-  default:
-    return false;
-  }
-}
-
 static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
                                    const char *raw_query, size_t raw_len) {
   char prompt[4096];
@@ -792,12 +781,13 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
           (int)(app->messages_len > 400u ? 400u : app->messages_len),
           app->messages_text);
     }
-    (void)snprintf(
-        prompt, sizeof prompt,
-        "File: %s\nAST Outline:\n%s```%s\n%.*s\n```\n%sQuestion: %s\n",
-        active_file ? active_file->path : "unnamed",
-        outline_buf[0] ? outline_buf : "  (none)\n", fence, (int)doc_bytes,
-        doc_ptr, diag_buf, app->ed.query);
+    (void)snprintf(prompt, sizeof prompt,
+                   "File: %s (Language: %s)\nAST "
+                   "Outline:\n%s```%s\n%.*s\n```\n%sQuestion: %s\n",
+                   active_file ? active_file->path : "unnamed",
+                   lang ? lang->name : "Plain Text",
+                   outline_buf[0] ? outline_buf : "  (none)\n", fence,
+                   (int)doc_bytes, doc_ptr, diag_buf, app->ed.query);
   }
 
   turbo_c_job_reset(&app->ed.job, timui_now_ms());
@@ -856,25 +846,25 @@ static void sample_ed_input_handle_(SampleApp *app, TimuiFrame *frame) {
       bool is_other_hotkey = false;
 
       if (ev.kind == TIMUI_EVENT_KEY) {
+        char opt = sample_macos_option_key_(ev.as.key.codepoint);
         if (ev.as.key.mods & TIMUI_MOD_ALT) {
           if (ev.as.key.codepoint == 'a' || ev.as.key.codepoint == 'A' ||
-              ev.as.key.codepoint == 0x00E5u || ev.as.key.codepoint == 0x00C5u)
+              opt == 'a')
             is_alt_a = true;
           else
             is_other_hotkey = true;
-        } else if (ev.as.key.codepoint == 0x00E5u ||
-                   ev.as.key.codepoint == 0x00C5u) {
+        } else if (opt == 'a') {
           is_alt_a = true;
-        } else if (ev.as.key.key >= TIMUI_KEY_F1 &&
-                   ev.as.key.key <= TIMUI_KEY_F12) {
-          is_other_hotkey = true;
-        } else if (sample_ed_is_macos_option_hotkey_(ev.as.key.codepoint)) {
+        } else if ((ev.as.key.key >= TIMUI_KEY_F1 &&
+                    ev.as.key.key <= TIMUI_KEY_F12) ||
+                   opt != 0) {
           is_other_hotkey = true;
         }
       } else if (ev.kind == TIMUI_EVENT_TEXT) {
-        if (ev.as.text.codepoint == 0x00E5u || ev.as.text.codepoint == 0x00C5u)
+        char opt = sample_macos_option_key_(ev.as.text.codepoint);
+        if (opt == 'a')
           is_alt_a = true;
-        else if (sample_ed_is_macos_option_hotkey_(ev.as.text.codepoint))
+        else if (opt != 0)
           is_other_hotkey = true;
       }
 
@@ -1118,18 +1108,8 @@ sample_configure_ed_submit_(SampleApp *app, SampleModel *model,
   if (app->ed.cfg_buf[2][0])
     (void)snprintf(app->ed.model, sizeof app->ed.model, "%s",
                    app->ed.cfg_buf[2]);
-  if (!strncmp(app->ed.endpoint, "cli", 3) ||
-      !strcmp(app->ed.endpoint, "opencode"))
-    (void)snprintf(app->ed.provider, sizeof app->ed.provider, "%s", "opencode");
-  else if (strstr(app->ed.endpoint, "opencode.ai") != NULL)
-    (void)snprintf(app->ed.provider, sizeof app->ed.provider, "%s",
-                   "opencode-go");
-  else if (strstr(app->ed.endpoint, "/v1/messages") != NULL &&
-           strstr(app->ed.endpoint, "/chat/completions") == NULL)
-    (void)snprintf(app->ed.provider, sizeof app->ed.provider, "%s",
-                   "anthropic");
-  else
-    (void)snprintf(app->ed.provider, sizeof app->ed.provider, "%s", "openai");
+  (void)snprintf(app->ed.provider, sizeof app->ed.provider, "%s",
+                 sample_ed_provider_for_endpoint_(app->ed.endpoint));
   if (app->run_supported)
     sample_ed_config_save_(app);
   sample_log_message_(app, "Ed configured");

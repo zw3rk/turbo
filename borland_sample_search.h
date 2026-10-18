@@ -130,6 +130,7 @@ static int sample_search_submit_(SampleApp *app, SampleModel *model,
   return !app->failed;
 }
 
+/* Search modal query prompt and find context label painting. */
 static void
 sample_paint_search_modal_(const SampleApp *app, TimuiCellBuffer *buffer,
                            const TimuiBorlandWindowState *mw,

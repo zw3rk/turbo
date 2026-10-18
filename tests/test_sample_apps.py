@@ -79,7 +79,7 @@ class Samples(unittest.TestCase):
                     [str(Path(ARGS.build).resolve().parent.parent / "vt_render"),
                      "--cols", "80", "--rows", "24", str(raw)],
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                    timeout=1, check=False,
+                    timeout=5, check=False,
                 )
                 self.assertEqual(rendered.returncode, 0, rendered.stderr)
                 cells, last_size = rendered.stdout, len(wire)
@@ -218,24 +218,9 @@ class Samples(unittest.TestCase):
                 previous_screen = bytes(wire)
                 wire.clear()
                 os.write(fd, b"B\x1bx")
-                last_size, cells = -1, b""
-
-                def edited_refusal_visible():
-                    nonlocal last_size, cells
-                    if last_size != len(wire):
-                        raw = Path(d) / "quit-screen.raw"
-                        raw.write_bytes(previous_screen + wire)
-                        rendered = subprocess.run(
-                            [str(Path(ARGS.build).resolve().parent.parent / "vt_render"),
-                             "--cols", "80", "--rows", "24", str(raw)],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            timeout=1, check=False,
-                        )
-                        self.assertEqual(rendered.returncode, 0, rendered.stderr)
-                        cells, last_size = rendered.stdout, len(wire)
-                    return b"EBsecond" in cells and b"Unsaved changes" in cells
-
-                self.assertTrue(wait(edited_refusal_visible), cells)
+                self.assertTrue(wait(self.screen_predicate(
+                    d, previous_screen, wire,
+                    (b"EBsecond", b"Unsaved changes"))))
                 self.assertIsNone(p.poll())
                 os.write(fd, b"\x1bx")
                 self.assertTrue(wait(lambda: p.poll() is not None))
@@ -657,7 +642,7 @@ class Samples(unittest.TestCase):
                 # 5. Press F7 (\x1b[18~) Trace Into debugger (DAP / LLDB) and verify active line & locals in Messages
                 wire.clear()
                 os.write(fd, b"\x1b[18~")
-                self.assertTrue(wait(lambda: b"step complete" in wire and b"(int)" in wire))
+                self.assertTrue(wait(lambda: b"step complete" in wire and b"(int)" in wire, 10))
                 # 6. Move to end of line 3, type "pri", then trigger Ctrl-Space (\x1b[32;5u)
                 wire.clear()
                 os.write(fd, b"\x1b[B\x1b[F\r  pri")
@@ -672,11 +657,11 @@ class Samples(unittest.TestCase):
                 # 7. Press Alt-I on "external_api" -> queries clangd LSP hover asynchronously
                 wire.clear()
                 os.write(fd, b"\x1bi")
-                self.assertTrue(wait(lambda: b"clangd-hover:" in wire and b"external_api(int)" in wire))
+                self.assertTrue(wait(lambda: b"clangd-hover:" in wire and b"external_api(int)" in wire, 10))
                 # 8. Press Alt-G on "external_api" -> queries clangd LSP definition asynchronously
                 wire.clear()
                 os.write(fd, b"\x1bg")
-                self.assertTrue(wait(lambda: b"/usr/include/ext.h:42" in wire))
+                self.assertTrue(wait(lambda: b"/usr/include/ext.h:42" in wire, 10))
                 # Save with F2 (\x1bOQ), and quit with Alt-X (\x1bx)
                 wire.clear()
                 os.write(fd, b"\x1bOQ\x1bx")

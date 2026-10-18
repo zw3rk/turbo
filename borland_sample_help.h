@@ -1,6 +1,7 @@
-/* Help and About modal dialogs, keybinding reference, and custom card
- * rendering. SPDX-License-Identifier: Apache-2.0 Copyright 2026 Moritz
- * Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
+/* Help (F1) and About (Alt-I / System menu) modal dialogs, keybinding
+ * reference, and custom card rendering.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 #ifndef TIMUI_BORLAND_SAMPLE_HELP_H
 #define TIMUI_BORLAND_SAMPLE_HELP_H
 static int sample_help_(SampleApp *app, SampleModel *model,

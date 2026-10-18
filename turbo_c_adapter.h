@@ -7,8 +7,9 @@
  * https://pubs.opengroup.org/onlinepubs/9699919799/functions/V2_chap02.html
  * https://pubs.opengroup.org/onlinepubs/9799919799/functions/rename.html
  *
- * CC is an argv expression, never a shell program. Argument safety is not a
- * sandbox: the selected compiler runs with the application's permissions.
+ * Compiler and tool commands are argv expressions, never shell programs.
+ * Argument safety is not a sandbox: external tools run with the application's
+ * permissions.
  * The UI must keep polling at the returned deadline and drain/cancel on exit.
  * It owns the PID until release succeeds; no other code may reap this child.
  * A process deliberately leaving its group is outside this sample's scope.

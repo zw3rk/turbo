@@ -510,7 +510,7 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
             ? (model && !strncmp(model, "opencode-go/", 12) ? model + 12
                : model && !strncmp(model, "opencode/", 9)   ? model + 9
                : model && model[0]                          ? model
-                                   : "deepseek-v4.1-flash")
+                                   : "deepseek-v4.1-flash-free")
         : model && model[0] ? model
         : is_anthropic      ? "claude-3-5-sonnet-20241022"
                             : "gpt-4o";

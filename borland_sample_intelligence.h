@@ -1,9 +1,12 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
- * Modern IDE extensions: Structural AST/Outline, LSP (clangd/completions/hover/
+ * Modern IDE extensions: Structural AST/Outline, LSP (completions/hover/
  * definitions), and Debugger/DAP (lldb breakpoints, stepping, locals). */
 #ifndef TIMUI_BORLAND_SAMPLE_INTELLIGENCE_H
 #define TIMUI_BORLAND_SAMPLE_INTELLIGENCE_H
+
+#ifndef SAMPLE_INTELLIGENCE_TYPES_DEFINED
+#define SAMPLE_INTELLIGENCE_TYPES_DEFINED
 
 typedef enum {
   SAMPLE_SYM_FUNCTION = 0,
@@ -63,12 +66,27 @@ typedef struct SampleWorkbenchProfile {
   bool has_toolchain;
 } SampleWorkbenchProfile;
 
+#endif
+
 static bool sample_intel_is_ident_start_(char c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
 }
 
 static bool sample_intel_is_ident_char_(char c) {
   return sample_intel_is_ident_start_(c) || (c >= '0' && c <= '9');
+}
+
+static inline size_t sample_skip_ws_(const char *line, size_t len, size_t pos) {
+  while (pos < len && (line[pos] == ' ' || line[pos] == '\t'))
+    ++pos;
+  return pos;
+}
+
+static inline size_t sample_scan_ident_(const char *line, size_t len,
+                                        size_t pos, bool (*is_char)(char)) {
+  while (pos < len && is_char(line[pos]))
+    ++pos;
+  return pos;
 }
 
 static inline bool sample_kw_match_(const char *s, size_t len,
@@ -151,7 +169,7 @@ static inline bool sample_line_next_(SampleLineIter *it) {
   if (!it || !it->snap || !it->snap->bytes.ptr)
     return false;
   while (it->next_idx < it->snap->line_count) {
-    size_t idx = it->next_idx++, lstart = 0, lend = 0, ldend = 0, p = 0;
+    size_t idx = it->next_idx++, lstart = 0, lend = 0, ldend = 0;
     if (timui_borland_text_line(it->snap, idx, &lstart, &lend, &ldend) !=
         TIMUI_BORLAND_OK)
       continue;
@@ -159,9 +177,7 @@ static inline bool sample_line_next_(SampleLineIter *it) {
     it->lstart = lstart;
     it->line = it->snap->bytes.ptr + lstart;
     it->len = lend - lstart;
-    while (p < it->len && (it->line[p] == ' ' || it->line[p] == '\t'))
-      ++p;
-    it->indent = p;
+    it->indent = sample_skip_ws_(it->line, it->len, 0);
     return true;
   }
   return false;
@@ -180,19 +196,15 @@ static size_t sample_outline_parse_(const TimuiBorlandTextSnapshot *snap,
   while (count < cap && sample_line_next_(&it)) {
     /* Preprocessor directives at top level or indented */
     if (!in_block_comment && it.indent < it.len && it.line[it.indent] == '#') {
-      size_t d = it.indent + 1;
-      while (d < it.len && (it.line[d] == ' ' || it.line[d] == '\t'))
-        ++d;
+      size_t d = sample_skip_ws_(it.line, it.len, it.indent + 1);
       if (d + 6 <= it.len && !memcmp(it.line + d, "define", 6) &&
           (d + 6 == it.len || it.line[d + 6] == ' ' ||
            it.line[d + 6] == '\t')) {
-        d += 6;
-        while (d < it.len && (it.line[d] == ' ' || it.line[d] == '\t'))
-          ++d;
+        d = sample_skip_ws_(it.line, it.len, d + 6);
         if (d < it.len && sample_intel_is_ident_start_(it.line[d])) {
           size_t id_start = d;
-          while (d < it.len && sample_intel_is_ident_char_(it.line[d]))
-            ++d;
+          d = sample_scan_ident_(it.line, it.len, d,
+                                 sample_intel_is_ident_char_);
           sample_symbol_push_(out, &count, cap, it.line + id_start,
                               d - id_start, it.line + it.indent,
                               it.len - it.indent, it.line_idx,
@@ -210,22 +222,18 @@ static size_t sample_outline_parse_(const TimuiBorlandTextSnapshot *snap,
       size_t tok = 0;
       if (it.len >= 7 && !memcmp(it.line, "typedef", 7) &&
           (it.line[7] == ' ' || it.line[7] == '\t')) {
-        tok = 7;
-        while (tok < it.len && (it.line[tok] == ' ' || it.line[tok] == '\t'))
-          ++tok;
+        tok = sample_skip_ws_(it.line, it.len, 7);
       }
       if ((tok + 6 < it.len && !memcmp(it.line + tok, "struct", 6) &&
            (it.line[tok + 6] == ' ' || it.line[tok + 6] == '\t')) ||
           (tok + 4 < it.len && !memcmp(it.line + tok, "enum", 4) &&
            (it.line[tok + 4] == ' ' || it.line[tok + 4] == '\t'))) {
         bool is_enum = (it.line[tok] == 'e');
-        tok += is_enum ? 4 : 6;
-        while (tok < it.len && (it.line[tok] == ' ' || it.line[tok] == '\t'))
-          ++tok;
+        tok = sample_skip_ws_(it.line, it.len, tok + (is_enum ? 4 : 6));
         if (tok < it.len && sample_intel_is_ident_start_(it.line[tok])) {
           size_t id_start = tok;
-          while (tok < it.len && sample_intel_is_ident_char_(it.line[tok]))
-            ++tok;
+          tok = sample_scan_ident_(it.line, it.len, tok,
+                                   sample_intel_is_ident_char_);
           sample_symbol_push_(out, &count, cap, it.line + id_start,
                               tok - id_start, it.line, it.len, it.line_idx,
                               it.lstart + id_start,
@@ -442,6 +450,29 @@ static const SampleLanguageProfile sample_language_c11_ = {
     sample_c11_keywords_,
     sizeof(sample_c11_keywords_) / sizeof(sample_c11_keywords_[0])};
 
+static void sample_complete_push_(const char *cand, size_t cand_len,
+                                  const char *prefix, size_t prefix_len,
+                                  bool allow_exact, const char *detail,
+                                  char items[][64], char details[][64],
+                                  size_t *count, size_t max_items) {
+  size_t j;
+  if (!cand || !cand_len || cand_len >= 60u || *count >= max_items)
+    return;
+  if (prefix_len > 0) {
+    if (cand_len < prefix_len || (!allow_exact && cand_len == prefix_len) ||
+        memcmp(cand, prefix, prefix_len) != 0)
+      return;
+  }
+  for (j = 0; j < *count; ++j)
+    if (strlen(items[j]) == cand_len && !memcmp(items[j], cand, cand_len))
+      return;
+  memcpy(items[*count], cand, cand_len);
+  items[*count][cand_len] = '\0';
+  if (details)
+    (void)snprintf(details[*count], 64, "%s", detail ? detail : "");
+  ++(*count);
+}
+
 /* Build completion candidates matching `prefix` from:
  * 1. Symbols in the active document (`lang->parse_outline`)
  * 2. Identifiers across all open workspace documents
@@ -450,7 +481,7 @@ static size_t sample_complete_collect_lang_(
     const SampleApp *app, const SampleLanguageProfile *lang,
     const TimuiBorlandTextSnapshot *snap, const char *prefix, size_t prefix_len,
     char items[][64], char details[][64], size_t max_items) {
-  size_t count = 0, i, j;
+  size_t count = 0, i;
   SampleSymbol syms[64];
   size_t sym_count;
   size_t (*parse_outline)(const TimuiBorlandTextSnapshot *, SampleSymbol *,
@@ -480,24 +511,12 @@ static size_t sample_complete_collect_lang_(
   if (parse_outline && snap) {
     sym_count = parse_outline(snap, syms, 64);
     for (i = 0; i < sym_count && count < max_items; ++i) {
-      if (prefix_len == 0 || (strlen(syms[i].name) >= prefix_len &&
-                              !strncmp(syms[i].name, prefix, prefix_len) &&
-                              strlen(syms[i].name) != prefix_len)) {
-        bool dup = false;
-        for (j = 0; j < count; ++j)
-          if (!strcmp(items[j], syms[i].name)) {
-            dup = true;
-            break;
-          }
-        if (!dup) {
-          (void)snprintf(items[count], 64, "%s", syms[i].name);
-          if (details)
-            (void)snprintf(details[count], 64, "[%s] L%zu",
-                           sample_symbol_kind_tag_(syms[i].kind),
-                           syms[i].line + 1u);
-          ++count;
-        }
-      }
+      char detail[64];
+      (void)snprintf(detail, sizeof detail, "[%s] L%zu",
+                     sample_symbol_kind_tag_(syms[i].kind), syms[i].line + 1u);
+      sample_complete_push_(syms[i].name, strlen(syms[i].name), prefix,
+                            prefix_len, false, detail, items, details, &count,
+                            max_items);
     }
   }
 
@@ -509,25 +528,9 @@ static size_t sample_complete_collect_lang_(
         size_t start = pos++;
         while (pos < snap->length && is_id_char(snap->bytes.ptr[pos]))
           ++pos;
-        size_t len = pos - start;
-        if (len > prefix_len && len < 60 &&
-            (prefix_len == 0 ||
-             !strncmp(snap->bytes.ptr + start, prefix, prefix_len))) {
-          bool dup = false;
-          for (j = 0; j < count; ++j)
-            if (strlen(items[j]) == len &&
-                !memcmp(items[j], snap->bytes.ptr + start, len)) {
-              dup = true;
-              break;
-            }
-          if (!dup) {
-            memcpy(items[count], snap->bytes.ptr + start, len);
-            items[count][len] = '\0';
-            if (details)
-              (void)snprintf(details[count], 64, "[ident]");
-            ++count;
-          }
-        }
+        sample_complete_push_(snap->bytes.ptr + start, pos - start, prefix,
+                              prefix_len, false, "[ident]", items, details,
+                              &count, max_items);
       } else {
         ++pos;
       }
@@ -538,23 +541,9 @@ static size_t sample_complete_collect_lang_(
   if (builtin_docs) {
     for (i = 0; i < builtin_doc_count && count < max_items; ++i) {
       const char *name = builtin_docs[i].name;
-      if (!name)
-        continue;
-      if (prefix_len == 0 ||
-          (strlen(name) > prefix_len && !strncmp(name, prefix, prefix_len))) {
-        bool dup = false;
-        for (j = 0; j < count; ++j)
-          if (!strcmp(items[j], name)) {
-            dup = true;
-            break;
-          }
-        if (!dup) {
-          (void)snprintf(items[count], 64, "%s", name);
-          if (details)
-            (void)snprintf(details[count], 64, "[stdlib]");
-          ++count;
-        }
-      }
+      if (name)
+        sample_complete_push_(name, strlen(name), prefix, prefix_len, false,
+                              "[stdlib]", items, details, &count, max_items);
     }
   }
 
@@ -562,23 +551,9 @@ static size_t sample_complete_collect_lang_(
   if (keywords) {
     for (i = 0; i < keyword_count && count < max_items; ++i) {
       const char *kw = keywords[i];
-      if (!kw)
-        continue;
-      if (prefix_len == 0 ||
-          (strlen(kw) > prefix_len && !strncmp(kw, prefix, prefix_len))) {
-        bool dup = false;
-        for (j = 0; j < count; ++j)
-          if (!strcmp(items[j], kw)) {
-            dup = true;
-            break;
-          }
-        if (!dup) {
-          (void)snprintf(items[count], 64, "%s", kw);
-          if (details)
-            (void)snprintf(details[count], 64, "[kw]");
-          ++count;
-        }
-      }
+      if (kw)
+        sample_complete_push_(kw, strlen(kw), prefix, prefix_len, false, "[kw]",
+                              items, details, &count, max_items);
     }
   }
   (void)app;
@@ -624,7 +599,7 @@ static bool sample_lsp_utf16_pos_(const TimuiBorlandTextSnapshot *snap,
   return true;
 }
 
-/* Parse compiler/clangd diagnostic lines (`file:line:col: error|warning: ...`)
+/* Parse compiler diagnostic lines (`file:line:col: error|warning: ...`)
  * from `tool_text` and append `TIMUI_BORLAND_DECORATION_DIAGNOSTIC` spans for
  * matching lines in `snap`. */
 static size_t
@@ -738,7 +713,7 @@ static int sample_lsp_poll_(SampleApp *app) {
       if (clen > 0) {
         if (!strncmp(clean, "DEF:", 4)) {
           char msg[256];
-          (void)snprintf(msg, sizeof msg, "clangd definition: %s", clean + 4);
+          (void)snprintf(msg, sizeof msg, "LSP definition: %s", clean + 4);
           sample_message_(app, msg, false);
           sample_log_message_(app, msg);
         } else {
@@ -896,7 +871,7 @@ static void sample_card_modal_handle_(SampleApp *app, TimuiFrame *frame,
           ev.as.key.key == TIMUI_KEY_ESCAPE || ev.as.key.codepoint == '\r' ||
           ev.as.key.codepoint == '\n' ||
           (ev.as.key.key == TIMUI_KEY_F3 && (ev.as.key.mods & TIMUI_MOD_ALT)))
-        continue;
+        break;
       (void)timui_frame_event_claim(frame, events[i].token);
       if (item_count > 0 && selected) {
         if (ev.as.key.key == TIMUI_KEY_DOWN) {
@@ -952,7 +927,6 @@ static void sample_complete_handle_(SampleApp *app, TimuiFrame *frame) {
         app->complete.count = sample_complete_collect_lang_(
             app, lang, &snap, prefix, plen, app->complete.items,
             app->complete.details, 16);
-        app->complete.prefix_len = plen;
         app->complete.word_start = wstart;
         app->complete.selected = 0;
         app->complete.visible = app->complete.count > 0;
@@ -1037,7 +1011,7 @@ static void sample_complete_handle_(SampleApp *app, TimuiFrame *frame) {
 static void sample_paint_outline_modal_(const SampleApp *app,
                                         TimuiCellBuffer *buffer,
                                         const TimuiBorlandWindowState *mw) {
-  /* 6. Symbol Outline (AST) modal card selection highlight & signature info.
+  /* Symbol Outline (AST) modal card selection highlight & signature info.
    */
   if (app->outline.visible && app->outline.count > 0 && mw->rect.h >= 10 &&
       mw->rect.w >= 36) {
@@ -1065,9 +1039,10 @@ static void sample_paint_outline_modal_(const SampleApp *app,
         int ry = mw->rect.y + 2 + r;
         int rx = mw->rect.x + 3;
         int rw = mw->rect.w - 6;
-        int ln = snprintf(line_buf, sizeof line_buf, "%s L%-4zu %s",
-                          is_sel ? ">" : " ", app->outline.lines[idx] + 1u,
-                          app->outline.sigs[idx]);
+        int ln =
+            snprintf(line_buf, sizeof line_buf, "%s L%-4zu %s",
+                     is_sel ? ">" : " ", app->outline.symbols[idx].line + 1u,
+                     app->outline.symbols[idx].signature);
         timui_draw_fill(buffer, (TimuiRect){rx, ry, rw, 1}, st);
         if (ln > 0) {
           size_t llen = (size_t)ln;
@@ -1083,7 +1058,7 @@ static void sample_paint_outline_modal_(const SampleApp *app,
 static void sample_paint_intelligence_overlay_(SampleApp *app,
                                                SampleModel *model,
                                                TimuiCellBuffer *buffer) {
-  /* 7. Debugger Breakpoint (●) & Active Execution Line (▶) in Editor Gutter,
+  /* Debugger Breakpoint (●) & Active Execution Line (▶) in Editor Gutter,
    *    plus Floating Auto-Complete Popup (Ctrl-Space). */
   if ((app->run_supported || app->tty_session) && !app->modal &&
       model->value.workspace.window_count > 0) {

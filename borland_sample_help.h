@@ -125,21 +125,23 @@ static int sample_help_(SampleApp *app, SampleModel *model,
 static int sample_about_(SampleApp *app, SampleModel *model,
                          const TimuiBorlandWorkbenchAction *action) {
   const SampleWorkbenchProfile *prof = sample_app_profile_(app);
-  static const char turbo_text[] = "                 Turbo C IDE\n"
-                                   "             Version 0.4.0 (2026)\n"
-                                   "       Copyright (c) 2026 zw3rk pte. ltd.\n"
-                                   "      License: APL2 (Apache License 2.0)\n";
-  static const char editor_text[] =
-      "                 Text Editor\n"
-      "             Version 0.4.0 (2026)\n"
-      "       Copyright (c) 2026 zw3rk pte. ltd.\n"
-      "      License: APL2 (Apache License 2.0)\n";
-  const char *body = prof->has_toolchain ? turbo_text : editor_text;
+  const char *hdr =
+      (prof && prof->about_headline && prof->about_headline[0])
+          ? prof->about_headline
+          : (prof && prof->has_toolchain ? "Turbo C IDE" : "Text Editor");
+  char body[256];
+  (void)snprintf(body, sizeof body,
+                 "                 %s\n"
+                 "             Version 0.4.0 (2026)\n"
+                 "       Copyright (c) 2026 zw3rk pte. ltd.\n"
+                 "      License: APL2 (Apache License 2.0)\n",
+                 hdr);
   if (app->about_visible)
     return sample_close_(app, model, action);
-  const char *about_title = prof->about_title     ? prof->about_title
-                            : prof->has_toolchain ? "About Turbo C"
-                                                  : "About Text Editor";
+  const char *about_title = (prof && prof->about_title) ? prof->about_title
+                            : (prof && prof->has_toolchain)
+                                ? "About Turbo C"
+                                : "About Text Editor";
   if (!sample_dialog_(app, model, action,
                       (TimuiBorlandSpan){about_title, strlen(about_title)},
                       false, (TimuiBorlandSpan){body, strlen(body)}, true))
@@ -151,7 +153,7 @@ static int sample_about_(SampleApp *app, SampleModel *model,
 static void sample_paint_help_and_about_(const SampleApp *app,
                                          TimuiCellBuffer *buffer,
                                          const TimuiBorlandWindowState *mw) {
-  /* 3. Classic Borland Turbo Vision Cyan Help Window styling in interactive
+  /* Classic Borland Turbo Vision Cyan Help Window styling in interactive
    * mode. */
   if (app->help_visible && app->run_supported) {
     TimuiRect hr = mw->rect;
@@ -193,18 +195,19 @@ static void sample_paint_help_and_about_(const SampleApp *app,
                       (TimuiStr){hint, sizeof(hint) - 1u}, hs);
     }
   }
-  /* 4. Static About card interior & clickable Apache-2.0 OSC 8 hyperlink. */
+  /* Static About card interior & clickable Apache-2.0 OSC 8 hyperlink. */
   if (app->about_visible && mw->rect.h >= 11 && mw->rect.w >= 40) {
-    static const char turbo_hdr[] = "Turbo C IDE";
-    static const char editor_hdr[] = "Text Editor";
+    const SampleWorkbenchProfile *prof = sample_app_profile_(app);
+    const char *hdr =
+        (prof && prof->about_headline && prof->about_headline[0])
+            ? prof->about_headline
+            : (prof && prof->has_toolchain ? "Turbo C IDE" : "Text Editor");
+    size_t hdr_len = strlen(hdr);
     static const char ver_txt[] = "Version 0.4.0 (2026)";
     static const char cpy_txt[] = "Copyright (c) 2026 zw3rk pte. ltd.";
     static const char lic_uri[] = "https://www.apache.org/licenses/LICENSE-2.0";
     static const char lic_lbl[] = "License: ";
     static const char lic_txt[] = "APL2 (Apache License 2.0)";
-    const char *hdr = app->turbo ? turbo_hdr : editor_hdr;
-    size_t hdr_len =
-        app->turbo ? sizeof(turbo_hdr) - 1u : sizeof(editor_hdr) - 1u;
     TimuiStyle hdr_st = {0x000000u, 0xaaaaaau, TIMUI_ATTR_BOLD};
     TimuiStyle lbl_st = {0x000000u, 0xaaaaaau, 0};
     TimuiStyle lnk_st = {0x0000aau, 0xaaaaaau, TIMUI_ATTR_UNDERLINE};

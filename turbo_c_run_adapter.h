@@ -1,5 +1,4 @@
 /* Sample-only foreground terminal runner. Call only after TimUI has closed.
- * Contract: docs/research/borland-editor-0.4/REVIEW.md, Run reconciliation.
  * SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 #ifndef TIMUI_TURBO_C_RUN_ADAPTER_H

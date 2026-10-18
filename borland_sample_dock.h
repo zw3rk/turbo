@@ -1,18 +1,16 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
- * Dock intent, toggles and placeholder chrome of the sample. The intent flags
+ * Dock intent, toggles and chrome of the sample. The intent flags
  * live in SampleApp and are passed to the workbench every frame; the layout
- * itself is the pure reducer timui_borland_dock_layout. Placeholders only: the
- * Left Dock keeps the Opened files list under the title Workspace, the Right
- * (Ed) and Bottom (Message) docks are framed, titled, empty panes. Contract:
- * docs/research/turbo-modern-docking/REVIEW.md, claims K1 to K9, A2 and C1 to
- * C5. */
+ * itself is the pure reducer timui_borland_dock_layout. The Left Dock keeps
+ * the Workspace file list, the Right Dock hosts the Ed AI assistant, and the
+ * Bottom Dock displays Messages. */
 #ifndef TIMUI_BORLAND_SAMPLE_DOCK_H
 #define TIMUI_BORLAND_SAMPLE_DOCK_H
 
-/* Wanted sizes: the Left Dock is the 0.4 sidebar width; the Right Dock wants
+/* Wanted sizes: the Left Dock uses the sidebar width; the Right Dock wants
  * 30 columns with its rule, the Bottom dock 6 rows with its rule. The reducer
- * clamps them (REVIEW.md, D4 to D8). */
+ * clamps them to available terminal space. */
 enum {
   SAMPLE_DOCK_LEFT_COLUMNS = 20,
   SAMPLE_DOCK_RIGHT_COLUMNS = 30,
@@ -377,8 +375,7 @@ static size_t sample_dock_count_lines_(const char *text, size_t len) {
 }
 
 /* Paint before timui_borland_workbench_draw: the workbench paints the menu
- * dropdowns last, so a dropdown that overlaps a dock wins. Placeholders have
- * no hit target and take no focus. */
+ * dropdowns last, so a dropdown that overlaps a dock wins. */
 static int sample_dock_paint_(SampleApp *app, TimuiFrame *frame) {
   TimuiCellBuffer *cells = timui_frame_buffer(frame);
   const TimuiBorlandDockLayout *l = &app->dock_layout;
@@ -525,7 +522,6 @@ static int sample_dock_paint_(SampleApp *app, TimuiFrame *frame) {
           if (ph_clip > 0)
             timui_draw_text(cells, box.x + 1, box.y + 1,
                             (TimuiStr){ph, ph_clip}, rule.style);
-          app->ed.caret_x = app->ed.caret_y = 0;
         } else {
           size_t skip_in = in_lines > input_rows ? in_lines - input_rows : 0;
           size_t r;
@@ -543,7 +539,7 @@ static int sample_dock_paint_(SampleApp *app, TimuiFrame *frame) {
           }
           if (app->ed.input_focused) {
             size_t last_idx = skip_in + input_rows - 1;
-            int col = 0;
+            int col = 0, caret_x, caret_y;
             if (last_idx < in_lines) {
               size_t off = in_starts[last_idx];
               size_t end_off = off + in_lens[last_idx];
@@ -555,24 +551,20 @@ static int sample_dock_paint_(SampleApp *app, TimuiFrame *frame) {
                 off = n;
               }
             }
-            app->ed.caret_x = box.x + 1 + col;
-            if (app->ed.caret_x < box.x + 1)
-              app->ed.caret_x = box.x + 1;
-            if (app->ed.caret_x > box.x + box.w - 2)
-              app->ed.caret_x = box.x + box.w - 2;
-            app->ed.caret_y = box.y + 1 + (int)(input_rows - 1);
+            caret_x = box.x + 1 + col;
+            if (caret_x < box.x + 1)
+              caret_x = box.x + 1;
+            if (caret_x > box.x + box.w - 2)
+              caret_x = box.x + box.w - 2;
+            caret_y = box.y + 1 + (int)(input_rows - 1);
             {
               TimuiStyle caret_style = box_text.style;
               caret_style.attrs ^= TIMUI_ATTR_REVERSE;
-              timui_draw_text(cells, app->ed.caret_x, app->ed.caret_y,
-                              (TimuiStr){" ", 1}, caret_style);
+              timui_draw_text(cells, caret_x, caret_y, (TimuiStr){" ", 1},
+                              caret_style);
             }
-          } else {
-            app->ed.caret_x = app->ed.caret_y = 0;
           }
         }
-      } else {
-        app->ed.caret_x = app->ed.caret_y = 0;
       }
     }
   }
@@ -914,7 +906,7 @@ static void sample_ed_config_handle_(SampleApp *app, TimuiFrame *frame) {
       if (ev.as.key.key == TIMUI_KEY_ENTER ||
           ev.as.key.key == TIMUI_KEY_ESCAPE ||
           (ev.as.key.key == TIMUI_KEY_F3 && (ev.as.key.mods & TIMUI_MOD_ALT))) {
-        continue;
+        break;
       }
       if (ev.as.key.key == TIMUI_KEY_TAB || ev.as.key.codepoint == '\t') {
         (void)timui_frame_event_claim(frame, events[i].token);
@@ -980,7 +972,7 @@ static void sample_ed_config_handle_(SampleApp *app, TimuiFrame *frame) {
 
 static void sample_paint_ed_config_(SampleApp *app, TimuiCellBuffer *buffer,
                                     const TimuiBorlandWindowState *mw) {
-  /* 5. Multi-field Configure Ed form card (only field values are editable).
+  /* Multi-field Configure Ed form card (only field values are editable).
    */
   if (app->ed.config_visible && mw->rect.h >= 11 && mw->rect.w >= 36) {
     static const char *const labels[3] = {
@@ -1020,8 +1012,6 @@ static void sample_paint_ed_config_(SampleApp *app, TimuiCellBuffer *buffer,
         int cx = vx + (int)(vlen - skip);
         if (cx >= vx + vw)
           cx = vx + vw - 1;
-        app->ed.cfg_caret_x = cx;
-        app->ed.cfg_caret_y = fy;
         {
           TimuiCell *cc = timui_cells_get(buffer, cx, fy);
           if (cc) {

@@ -1,6 +1,5 @@
 /* Application Save As owns an exact command-time snapshot. Filesystem writes
  * precede a retained model ACK; an allocation retry never repeats the write.
- * See docs/handoff/2026-10-04-turbo-menu-save-as.md.
  * SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 #ifndef TIMUI_BORLAND_SAMPLE_SAVE_AS_H

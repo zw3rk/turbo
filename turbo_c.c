@@ -1,7 +1,7 @@
-/* Turbo C style sample, using literal argv from $CC (default cc) and $CFLAGS.
- * Compile saves the owned event-time snapshot, then runs the selected compiler
- * asynchronously. It does not run the produced program. --demo PATH performs
- * real edits/saves; normal launch is interactive. See --help for controls.
+/* Turbo C style sample workbench. Compile (F9) saves and builds asynchronously;
+ * Run (Ctrl-F9) builds and runs the program on the foreground terminal.
+ * Use --lang to select a language profile; --demo PATH performs scripted edits.
+ * See --help for controls.
  * SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 #define TIMUI_IMPLEMENTATION

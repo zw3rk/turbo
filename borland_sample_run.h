@@ -1,6 +1,5 @@
 /* Sample-only Run lifecycle. The workbench owns documents/history/clipboard;
  * terminal handoff closes only the native UI and later opens a fresh owner.
- * Contract: docs/research/borland-editor-0.4/REVIEW.md, Run reconciliation.
  * SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 #ifndef TIMUI_BORLAND_SAMPLE_RUN_H

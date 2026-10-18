@@ -8,6 +8,52 @@
 #define TIMUI_BORLAND_SYNTAX_DIRECTIVE TIMUI_BORLAND_SYNTAX_PREPROC
 #endif
 
+static inline size_t sample_lex_quoted_(const char *s, size_t len, size_t off,
+                                        char quote) {
+  ++off;
+  while (off < len) {
+    if (s[off] == '\\' && off + 1u < len) {
+      off += 2u;
+      continue;
+    }
+    if (s[off] == quote) {
+      ++off;
+      break;
+    }
+    ++off;
+  }
+  return off;
+}
+
+static inline size_t sample_lex_utf8_step_(const char *s, size_t len,
+                                           size_t off) {
+  if ((unsigned char)s[off] >= 128u) {
+    uint32_t cp = 0;
+    int n = timui_utf8_decode(s + off, len - off, &cp);
+    return off + (n > 0 ? (size_t)n : 1u);
+  }
+  return off + 1u;
+}
+
+static inline void sample_lex_emit_(const TimuiBorlandTextSnapshot *s,
+                                    TimuiBorlandDecoration *spans,
+                                    size_t *count, size_t begin, size_t end,
+                                    TimuiBorlandSyntaxRole role) {
+  if (role == TIMUI_BORLAND_SYNTAX_PLAIN || begin >= end)
+    return;
+  if (spans) {
+    spans[*count] = (TimuiBorlandDecoration){s->document_id,
+                                             s->generation,
+                                             s->revision,
+                                             begin,
+                                             end,
+                                             TIMUI_BORLAND_DECORATION_SYNTAX,
+                                             role,
+                                             0};
+  }
+  ++(*count);
+}
+
 /* =========================================================================
  * 1. HASKELL PROFILE
  * ========================================================================= */
@@ -67,56 +113,36 @@ sample_haskell_outline_parse_(const TimuiBorlandTextSnapshot *snap,
         (len >= 2 && line[0] == '-' && line[1] == '-'))
       continue;
 
-    /* Check data */
-    if (len >= 5 && !memcmp(line, "data", 4) &&
-        (line[4] == ' ' || line[4] == '\t')) {
-      size_t d = 4;
-      while (d < len && (line[d] == ' ' || line[d] == '\t'))
-        ++d;
-      if (d < len && sample_haskell_is_ident_start_(line[d])) {
-        size_t id_start = d;
-        while (d < len && sample_haskell_is_ident_char_(line[d]))
-          ++d;
-        sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
-                            line, len, line_idx, lstart + id_start,
-                            SAMPLE_SYM_STRUCT);
-        continue;
+    /* Check data, newtype, type */
+    static const struct {
+      const char *kw;
+      size_t len;
+      SampleSymbolKind kind;
+    } kHaskellTypes[] = {
+        {"data", 4, SAMPLE_SYM_STRUCT},
+        {"newtype", 7, SAMPLE_SYM_STRUCT},
+        {"type", 4, SAMPLE_SYM_TYPEDEF},
+    };
+    bool matched_type = false;
+    size_t ti;
+    for (ti = 0; ti < sizeof(kHaskellTypes) / sizeof(kHaskellTypes[0]); ++ti) {
+      size_t kl = kHaskellTypes[ti].len;
+      if (len > kl && !memcmp(line, kHaskellTypes[ti].kw, kl) &&
+          (line[kl] == ' ' || line[kl] == '\t')) {
+        size_t d = sample_skip_ws_(line, len, kl);
+        if (d < len && sample_haskell_is_ident_start_(line[d])) {
+          size_t id_start = d;
+          d = sample_scan_ident_(line, len, d, sample_haskell_is_ident_char_);
+          sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
+                              line, len, line_idx, lstart + id_start,
+                              kHaskellTypes[ti].kind);
+          matched_type = true;
+          break;
+        }
       }
     }
-
-    /* Check newtype */
-    if (len >= 8 && !memcmp(line, "newtype", 7) &&
-        (line[7] == ' ' || line[7] == '\t')) {
-      size_t d = 7;
-      while (d < len && (line[d] == ' ' || line[d] == '\t'))
-        ++d;
-      if (d < len && sample_haskell_is_ident_start_(line[d])) {
-        size_t id_start = d;
-        while (d < len && sample_haskell_is_ident_char_(line[d]))
-          ++d;
-        sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
-                            line, len, line_idx, lstart + id_start,
-                            SAMPLE_SYM_STRUCT);
-        continue;
-      }
-    }
-
-    /* Check type */
-    if (len >= 5 && !memcmp(line, "type", 4) &&
-        (line[4] == ' ' || line[4] == '\t')) {
-      size_t d = 4;
-      while (d < len && (line[d] == ' ' || line[d] == '\t'))
-        ++d;
-      if (d < len && sample_haskell_is_ident_start_(line[d])) {
-        size_t id_start = d;
-        while (d < len && sample_haskell_is_ident_char_(line[d]))
-          ++d;
-        sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
-                            line, len, line_idx, lstart + id_start,
-                            SAMPLE_SYM_TYPEDEF);
-        continue;
-      }
-    }
+    if (matched_type)
+      continue;
 
     /* Check class */
     if (len >= 6 && !memcmp(line, "class", 5) &&
@@ -132,12 +158,10 @@ sample_haskell_outline_parse_(const TimuiBorlandTextSnapshot *snap,
       }
       if (arrow)
         d = (size_t)(arrow - line);
-      while (d < len && (line[d] == ' ' || line[d] == '\t'))
-        ++d;
+      d = sample_skip_ws_(line, len, d);
       if (d < len && sample_haskell_is_ident_start_(line[d])) {
         size_t id_start = d;
-        while (d < len && sample_haskell_is_ident_char_(line[d]))
-          ++d;
+        d = sample_scan_ident_(line, len, d, sample_haskell_is_ident_char_);
         sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
                             line, len, line_idx, lstart + id_start,
                             SAMPLE_SYM_STRUCT);
@@ -147,9 +171,8 @@ sample_haskell_outline_parse_(const TimuiBorlandTextSnapshot *snap,
 
     /* Function or value binding at column 0 */
     if (sample_haskell_is_ident_start_(line[0])) {
-      size_t id_end = 0;
-      while (id_end < len && sample_haskell_is_ident_char_(line[id_end]))
-        ++id_end;
+      size_t id_end =
+          sample_scan_ident_(line, len, 0, sample_haskell_is_ident_char_);
       char name[64];
       size_t nlen = id_end < sizeof(name) - 1 ? id_end : sizeof(name) - 1;
       memcpy(name, line, nlen);
@@ -338,19 +361,7 @@ static size_t sample_syntax_scheme_lex_(const TimuiBorlandTextSnapshot *s,
       }
       role = TIMUI_BORLAND_SYNTAX_COMMENT;
     } else if (c == '"') {
-      off++;
-      while (off < s->length) {
-        if (s->bytes.ptr[off] == '\\' && off + 1 < s->length) {
-          off += 2;
-        } else if (s->bytes.ptr[off] == '"') {
-          off++;
-          break;
-        } else if (s->bytes.ptr[off] == '\n' || s->bytes.ptr[off] == '\r') {
-          break;
-        } else {
-          off++;
-        }
-      }
+      off = sample_lex_quoted_(s->bytes.ptr, s->length, off, '"');
       role = TIMUI_BORLAND_SYNTAX_STRING;
     } else if (c == '#' && off + 1 < s->length &&
                (s->bytes.ptr[off + 1] == 't' || s->bytes.ptr[off + 1] == 'f' ||
@@ -399,28 +410,10 @@ static size_t sample_syntax_scheme_lex_(const TimuiBorlandTextSnapshot *s,
       if (sample_scheme_is_keyword_(s->bytes.ptr + begin, off - begin))
         role = TIMUI_BORLAND_SYNTAX_KEYWORD;
     } else {
-      if (c >= 128) {
-        uint32_t cp = 0;
-        int n = timui_utf8_decode(s->bytes.ptr + off, s->length - off, &cp);
-        off += (n > 0 ? (size_t)n : 1);
-      } else {
-        off++;
-      }
+      off = sample_lex_utf8_step_(s->bytes.ptr, s->length, off);
     }
 
-    if (role != TIMUI_BORLAND_SYNTAX_PLAIN && begin < off) {
-      if (spans) {
-        spans[count] = (TimuiBorlandDecoration){s->document_id,
-                                                s->generation,
-                                                s->revision,
-                                                begin,
-                                                off,
-                                                TIMUI_BORLAND_DECORATION_SYNTAX,
-                                                role,
-                                                0};
-      }
-      count++;
-    }
+    sample_lex_emit_(s, spans, &count, begin, off, role);
   }
   return count;
 }
@@ -503,89 +496,55 @@ static size_t sample_scheme_outline_parse_(const TimuiBorlandTextSnapshot *snap,
     if (comment_depth > 0)
       continue;
 
-    p = 0;
-    while (p < len && (line[p] == ' ' || line[p] == '\t'))
-      ++p;
+    p = sample_skip_ws_(line, len, 0);
     if (p >= len || line[p] != '(')
       continue;
 
-    size_t d = p + 1;
-    while (d < len && (line[d] == ' ' || line[d] == '\t'))
-      ++d;
+    size_t d = sample_skip_ws_(line, len, p + 1);
 
-    /* (define-syntax name ...) */
-    if (d + 13 <= len && !memcmp(line + d, "define-syntax", 13) &&
-        (d + 13 == len || line[d + 13] == ' ' || line[d + 13] == '\t')) {
-      d += 13;
-      while (d < len && (line[d] == ' ' || line[d] == '\t'))
-        ++d;
-      if (d < len && (sample_scheme_is_ident_start_(line[d]) ||
-                      (unsigned char)line[d] >= 128)) {
-        size_t id_start = d;
-        while (d < len && (sample_scheme_is_ident_char_(line[d]) ||
-                           (unsigned char)line[d] >= 128))
-          ++d;
-        sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
-                            line + p, len - p, line_idx, lstart + id_start,
-                            SAMPLE_SYM_MACRO);
-        continue;
+    /* (define-syntax name ...), (define-record-type name ...), (define name
+     * ...) */
+    static const struct {
+      const char *kw;
+      size_t len;
+      SampleSymbolKind kind;
+    } kSchemeDefs[] = {
+        {"define-syntax", 13, SAMPLE_SYM_MACRO},
+        {"define-record-type", 18, SAMPLE_SYM_STRUCT},
+        {"define", 6, SAMPLE_SYM_FUNCTION},
+    };
+    bool matched_def = false;
+    size_t si;
+    for (si = 0; si < sizeof(kSchemeDefs) / sizeof(kSchemeDefs[0]); ++si) {
+      size_t kl = kSchemeDefs[si].len;
+      if (d + kl <= len && !memcmp(line + d, kSchemeDefs[si].kw, kl) &&
+          (d + kl == len || line[d + kl] == ' ' || line[d + kl] == '\t')) {
+        size_t pos = sample_skip_ws_(line, len, d + kl);
+        if (pos < len && line[pos] == '(' &&
+            kSchemeDefs[si].kind != SAMPLE_SYM_MACRO) {
+          pos = sample_skip_ws_(line, len, pos + 1);
+        }
+        if (pos < len && (sample_scheme_is_ident_start_(line[pos]) ||
+                          (unsigned char)line[pos] >= 128)) {
+          size_t id_start = pos;
+          while (pos < len && (sample_scheme_is_ident_char_(line[pos]) ||
+                               (unsigned char)line[pos] >= 128))
+            ++pos;
+          sample_symbol_push_(out, &count, cap, line + id_start, pos - id_start,
+                              line + p, len - p, line_idx, lstart + id_start,
+                              kSchemeDefs[si].kind);
+          matched_def = true;
+          break;
+        }
       }
     }
-
-    /* (define-record-type name ...) */
-    if (d + 18 <= len && !memcmp(line + d, "define-record-type", 18) &&
-        (d + 18 == len || line[d + 18] == ' ' || line[d + 18] == '\t')) {
-      d += 18;
-      while (d < len && (line[d] == ' ' || line[d] == '\t'))
-        ++d;
-      if (d < len && line[d] == '(') {
-        ++d;
-        while (d < len && (line[d] == ' ' || line[d] == '\t'))
-          ++d;
-      }
-      if (d < len && (sample_scheme_is_ident_start_(line[d]) ||
-                      (unsigned char)line[d] >= 128)) {
-        size_t id_start = d;
-        while (d < len && (sample_scheme_is_ident_char_(line[d]) ||
-                           (unsigned char)line[d] >= 128))
-          ++d;
-        sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
-                            line + p, len - p, line_idx, lstart + id_start,
-                            SAMPLE_SYM_STRUCT);
-        continue;
-      }
-    }
-
-    /* (define (name ...) ...) or (define name ...) */
-    if (d + 6 <= len && !memcmp(line + d, "define", 6) &&
-        (d + 6 == len || line[d + 6] == ' ' || line[d + 6] == '\t')) {
-      d += 6;
-      while (d < len && (line[d] == ' ' || line[d] == '\t'))
-        ++d;
-      if (d < len && line[d] == '(') {
-        ++d;
-        while (d < len && (line[d] == ' ' || line[d] == '\t'))
-          ++d;
-      }
-      if (d < len && (sample_scheme_is_ident_start_(line[d]) ||
-                      (unsigned char)line[d] >= 128)) {
-        size_t id_start = d;
-        while (d < len && (sample_scheme_is_ident_char_(line[d]) ||
-                           (unsigned char)line[d] >= 128))
-          ++d;
-        sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
-                            line + p, len - p, line_idx, lstart + id_start,
-                            SAMPLE_SYM_FUNCTION);
-        continue;
-      }
-    }
+    if (matched_def)
+      continue;
 
     /* (library (name ...) ...) */
     if (d + 7 <= len && !memcmp(line + d, "library", 7) &&
         (d + 7 == len || line[d + 7] == ' ' || line[d + 7] == '\t')) {
-      d += 7;
-      while (d < len && (line[d] == ' ' || line[d] == '\t'))
-        ++d;
+      d = sample_skip_ws_(line, len, d + 7);
       if (d < len && line[d] == '(') {
         size_t id_start = d;
         size_t paren_depth = 1;
@@ -693,20 +652,7 @@ static size_t sample_syntax_prolog_lex_(const TimuiBorlandTextSnapshot *s,
       }
       role = TIMUI_BORLAND_SYNTAX_COMMENT;
     } else if (c == '"' || c == '\'') {
-      unsigned char quote = c;
-      off++;
-      while (off < s->length) {
-        if (s->bytes.ptr[off] == '\\' && off + 1 < s->length) {
-          off += 2;
-        } else if ((unsigned char)s->bytes.ptr[off] == quote) {
-          off++;
-          break;
-        } else if (s->bytes.ptr[off] == '\n' || s->bytes.ptr[off] == '\r') {
-          break;
-        } else {
-          off++;
-        }
-      }
+      off = sample_lex_quoted_(s->bytes.ptr, s->length, off, (char)c);
       role = TIMUI_BORLAND_SYNTAX_STRING;
     } else if ((c == ':' || c == '?') && off + 1 < s->length &&
                s->bytes.ptr[off + 1] == '-') {
@@ -742,28 +688,10 @@ static size_t sample_syntax_prolog_lex_(const TimuiBorlandTextSnapshot *s,
       if (sample_prolog_is_keyword_(s->bytes.ptr + begin, off - begin))
         role = TIMUI_BORLAND_SYNTAX_KEYWORD;
     } else {
-      if (c >= 128) {
-        uint32_t cp = 0;
-        int n = timui_utf8_decode(s->bytes.ptr + off, s->length - off, &cp);
-        off += (n > 0 ? (size_t)n : 1);
-      } else {
-        off++;
-      }
+      off = sample_lex_utf8_step_(s->bytes.ptr, s->length, off);
     }
 
-    if (role != TIMUI_BORLAND_SYNTAX_PLAIN && begin < off) {
-      if (spans) {
-        spans[count] = (TimuiBorlandDecoration){s->document_id,
-                                                s->generation,
-                                                s->revision,
-                                                begin,
-                                                off,
-                                                TIMUI_BORLAND_DECORATION_SYNTAX,
-                                                role,
-                                                0};
-      }
-      count++;
-    }
+    sample_lex_emit_(s, spans, &count, begin, off, role);
   }
   return count;
 }
@@ -817,19 +745,13 @@ static size_t sample_prolog_outline_parse_(const TimuiBorlandTextSnapshot *snap,
 
     /* Check :- module(name, ...) */
     if (len >= 2 && line[0] == ':' && line[1] == '-') {
-      size_t d = 2;
-      while (d < len && (line[d] == ' ' || line[d] == '\t'))
-        ++d;
+      size_t d = sample_skip_ws_(line, len, 2);
       if (d + 6 <= len && !memcmp(line + d, "module", 6) &&
           (d + 6 == len || line[d + 6] == ' ' || line[d + 6] == '\t' ||
            line[d + 6] == '(')) {
-        d += 6;
-        while (d < len && (line[d] == ' ' || line[d] == '\t'))
-          ++d;
+        d = sample_skip_ws_(line, len, d + 6);
         if (d < len && line[d] == '(') {
-          ++d;
-          while (d < len && (line[d] == ' ' || line[d] == '\t'))
-            ++d;
+          d = sample_skip_ws_(line, len, d + 1);
           size_t id_start = d;
           if (d < len && line[d] == '\'') {
             ++d;
@@ -837,8 +759,7 @@ static size_t sample_prolog_outline_parse_(const TimuiBorlandTextSnapshot *snap,
             while (d < len && line[d] != '\'')
               ++d;
           } else {
-            while (d < len && sample_prolog_is_ident_char_(line[d]))
-              ++d;
+            d = sample_scan_ident_(line, len, d, sample_prolog_is_ident_char_);
           }
           if (d > id_start) {
             sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
@@ -853,12 +774,8 @@ static size_t sample_prolog_outline_parse_(const TimuiBorlandTextSnapshot *snap,
 
     /* Top-level predicate clause at column 0 */
     if (line[0] >= 'a' && line[0] <= 'z') {
-      size_t d = 0;
-      while (d < len && sample_prolog_is_ident_char_(line[d]))
-        ++d;
-      size_t k = d;
-      while (k < len && (line[k] == ' ' || line[k] == '\t'))
-        ++k;
+      size_t d = sample_scan_ident_(line, len, 0, sample_prolog_is_ident_char_);
+      size_t k = sample_skip_ws_(line, len, d);
       if (k < len && (line[k] == '(' || line[k] == '.' ||
                       (k + 1 < len && line[k] == ':' && line[k + 1] == '-'))) {
         char name[64];
@@ -936,7 +853,7 @@ static const SampleWorkbenchProfile sample_profile_turbo_c_ = {
     "turbo_c",
     "Turbo C",
     "About Turbo C",
-    "          zw3rk Turbo C IDE (timui.h)\n",
+    "Turbo C IDE",
     "new.c",
     sample_turbo_c_languages_,
     sizeof(sample_turbo_c_languages_) / sizeof(sample_turbo_c_languages_[0]),
@@ -947,7 +864,7 @@ static const SampleWorkbenchProfile sample_profile_editor_ = {
     "borland_editor",
     "Borland Editor",
     "About Text Editor",
-    "          zw3rk Text Editor (timui.h)\n",
+    "Text Editor",
     "untitled.txt",
     sample_all_languages_,
     sizeof(sample_all_languages_) / sizeof(sample_all_languages_[0]),
@@ -958,7 +875,7 @@ static const SampleWorkbenchProfile sample_profile_haskell_ = {
     "turbo_haskell",
     "Turbo Haskell",
     "About Turbo Haskell",
-    "        zw3rk Turbo Haskell IDE (timui.h)\n",
+    "Turbo Haskell IDE",
     "Main.hs",
     sample_haskell_languages_,
     1u,
@@ -969,7 +886,7 @@ static const SampleWorkbenchProfile sample_profile_scheme_ = {
     "turbo_scheme",
     "Turbo Scheme",
     "About Turbo Scheme",
-    "        zw3rk Turbo Scheme IDE (timui.h)\n",
+    "Turbo Scheme IDE",
     "new.ss",
     sample_scheme_languages_,
     1u,
@@ -980,7 +897,7 @@ static const SampleWorkbenchProfile sample_profile_prolog_ = {
     "turbo_prolog",
     "Turbo Prolog",
     "About Turbo Prolog",
-    "        zw3rk Turbo Prolog IDE (timui.h)\n",
+    "Turbo Prolog IDE",
     "new.pl",
     sample_prolog_languages_,
     1u,

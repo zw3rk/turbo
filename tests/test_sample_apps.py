@@ -533,8 +533,11 @@ class Samples(unittest.TestCase):
                     self.assertTrue(wait(lambda: b"ndpoint:" in wire and b"PI Key :" in wire and b"odel ID:" in wire))
                     # Switch to Model ID field (Tab twice), clear with Ctrl-U, type model, press Enter
                     wire.clear()
-                    os.write(fd, b"\t\t\x15opencode/deepseek-v4.1-flash-free\r")
-                    self.assertTrue(wait(lambda: len(wire) > 0))
+                    os.write(fd, b"\t\t\x15opencode/deepseek-v4.1-flash-free")
+                    self.assertTrue(wait(lambda: b"deepseek-v4.1-flash-free" in wire))
+                    wire.clear()
+                    os.write(fd, b"\r")
+                    self.assertTrue(wait(lambda: b"test.c" in wire))
                     # Open Ask Ed inline dock input
                     os.write(fd, b"\x1ba")
                     self.assertTrue(wait(lambda: b"Ask Ed" in wire))
@@ -624,6 +627,9 @@ class Samples(unittest.TestCase):
                 "echo '(int) b = 3'\n"
             )
             fake_lldb.chmod(0o755)
+            fake_cc = fake_bin_dir / "cc"
+            fake_cc.write_text("#!/bin/sh\nexit 0\n")
+            fake_cc.chmod(0o755)
             env = os.environ.copy()
             env["PATH"] = f"{fake_bin_dir}{os.pathsep}{env.get('PATH', '')}"
             with self.interactive("turbo_c", path, env) as (p, fd, wire, wait):

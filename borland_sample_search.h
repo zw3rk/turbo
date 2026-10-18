@@ -129,4 +129,39 @@ static int sample_search_submit_(SampleApp *app, SampleModel *model,
   (void)sample_search_ack_(app);
   return !app->failed;
 }
+
+static void
+sample_paint_search_modal_(const SampleApp *app, TimuiCellBuffer *buffer,
+                           const TimuiBorlandWindowState *mw,
+                           const TimuiBorlandWorkbenchEditorView *mv) {
+  if (((*mv).frame_flags & TIMUI_BORLAND_FRAME_CARD) &&
+      !mv->options.read_only && mw->rect.h == 7 && mw->rect.w >= 24 &&
+      app->search.request) {
+    TimuiStyle lbl_style = {0x000000u, 0xaaaaaau, 0};
+    TimuiStyle key_style = {0xffff55u, 0xaaaaaau, TIMUI_ATTR_BOLD};
+    const char *label = app->search.replacement ? "New text:" : "Text to find:";
+    if (label) {
+      int lx = mw->rect.x + 3;
+      int ly = mw->rect.y + 1;
+      size_t llen = strlen(label);
+      timui_draw_text(buffer, lx, ly, (TimuiStr){label, llen}, lbl_style);
+      timui_draw_text(buffer, lx, ly, (TimuiStr){label, 1}, key_style);
+      if (app->search.request && app->search.replacement &&
+          app->search.query_len > 0 && mw->rect.w > 30) {
+        char find_info[64];
+        int fn = snprintf(
+            find_info, sizeof find_info, "(Find: %.*s)",
+            (int)(app->search.query_len > 20 ? 20 : app->search.query_len),
+            app->search.query);
+        if (fn > 0) {
+          size_t flen = (size_t)fn;
+          int fx = mw->rect.x + mw->rect.w - 3 - (int)flen;
+          if (fx > lx + (int)llen + 2)
+            timui_draw_text(buffer, fx, ly, (TimuiStr){find_info, flen},
+                            lbl_style);
+        }
+      }
+    }
+  }
+}
 #endif

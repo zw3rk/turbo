@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
- * Pluggable Language Profiles: Haskell, Chez Scheme, Prolog */
+ * Pluggable Language & Workbench Profiles: C11, Haskell, Chez Scheme, Prolog */
 #ifndef TIMUI_BORLAND_SAMPLE_LANGUAGES_H
 #define TIMUI_BORLAND_SAMPLE_LANGUAGES_H
 
@@ -54,11 +54,36 @@ static inline void sample_lex_emit_(const TimuiBorlandTextSnapshot *s,
   ++(*count);
 }
 
+static inline void sample_scan_block_comment_(const char *line, size_t len,
+                                              int *depth, const char *open2,
+                                              const char *close2,
+                                              const char *line_comment) {
+  size_t p = 0;
+  size_t lc_len = line_comment ? strlen(line_comment) : 0;
+  while (p < len) {
+    if (*depth == 0 && lc_len > 0 && p + lc_len <= len &&
+        !memcmp(line + p, line_comment, lc_len))
+      break;
+    if (p + 1 < len && line[p] == open2[0] && line[p + 1] == open2[1]) {
+      (*depth)++;
+      p += 2;
+    } else if (*depth > 0 && p + 1 < len && line[p] == close2[0] &&
+               line[p + 1] == close2[1]) {
+      (*depth)--;
+      p += 2;
+    } else {
+      p++;
+    }
+  }
+}
+
 /* =========================================================================
  * 1. HASKELL PROFILE
  * ========================================================================= */
 
 static const char *const sample_haskell_extensions_[] = {".hs", ".lhs", NULL};
+static const char *const sample_haskell_aliases_[] = {"haskell", "hs",
+                                                      "Haskell", NULL};
 
 static bool sample_haskell_is_ident_start_(char c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
@@ -84,22 +109,7 @@ sample_haskell_outline_parse_(const TimuiBorlandTextSnapshot *snap,
     size_t lstart = it.lstart;
 
     /* Track nested {- ... -} across line */
-    size_t p = 0;
-    while (p < len) {
-      if (comment_depth == 0 && p + 1 < len && line[p] == '-' &&
-          line[p + 1] == '-')
-        break;
-      if (p + 1 < len && line[p] == '{' && line[p + 1] == '-') {
-        comment_depth++;
-        p += 2;
-      } else if (comment_depth > 0 && p + 1 < len && line[p] == '-' &&
-                 line[p + 1] == '}') {
-        comment_depth--;
-        p += 2;
-      } else {
-        p++;
-      }
-    }
+    sample_scan_block_comment_(line, len, &comment_depth, "{-", "-}", "--");
 
     if (comment_depth > 0 || len == 0 || line[0] == ' ' || line[0] == '\t' ||
         (len >= 2 && line[0] == '-' && line[1] == '-'))
@@ -224,6 +234,7 @@ static const SampleLanguageProfile sample_language_haskell_ = {
     "GHCFLAGS",
     NULL,
     sample_haskell_extensions_,
+    sample_haskell_aliases_,
     sample_haskell_is_ident_start_,
     sample_haskell_is_ident_char_,
     timui_borland_syntax_haskell,
@@ -239,6 +250,8 @@ static const SampleLanguageProfile sample_language_haskell_ = {
 
 static const char *const sample_scheme_extensions_[] = {".ss", ".scm", ".sls",
                                                         NULL};
+static const char *const sample_scheme_aliases_[] = {"scheme", "chez",   "ss",
+                                                     "scm",    "Scheme", NULL};
 
 static bool sample_scheme_is_ident_start_(char c) {
   if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
@@ -441,23 +454,10 @@ static size_t sample_scheme_outline_parse_(const TimuiBorlandTextSnapshot *snap,
     size_t len = it.len;
     size_t line_idx = it.line_idx;
     size_t lstart = it.lstart;
-    size_t p = 0;
+    size_t p;
 
     /* Update #| ... |# comment depth */
-    while (p < len) {
-      if (comment_depth == 0 && line[p] == ';')
-        break;
-      if (p + 1 < len && line[p] == '#' && line[p + 1] == '|') {
-        comment_depth++;
-        p += 2;
-      } else if (comment_depth > 0 && p + 1 < len && line[p] == '|' &&
-                 line[p + 1] == '#') {
-        comment_depth--;
-        p += 2;
-      } else {
-        p++;
-      }
-    }
+    sample_scan_block_comment_(line, len, &comment_depth, "#|", "|#", ";");
 
     if (comment_depth > 0)
       continue;
@@ -555,6 +555,7 @@ static const SampleLanguageProfile sample_language_scheme_ = {
     "SCHEMEFLAGS",
     NULL,
     sample_scheme_extensions_,
+    sample_scheme_aliases_,
     sample_scheme_is_ident_start_,
     sample_scheme_is_ident_char_,
     sample_syntax_scheme_,
@@ -569,6 +570,8 @@ static const SampleLanguageProfile sample_language_scheme_ = {
  * ========================================================================= */
 
 static const char *const sample_prolog_extensions_[] = {".pl", ".pro", NULL};
+static const char *const sample_prolog_aliases_[] = {"prolog", "pl", "Prolog",
+                                                     NULL};
 
 static bool sample_prolog_is_ident_start_(char c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
@@ -669,7 +672,7 @@ static TimuiBorlandResult sample_syntax_prolog_(
 static size_t sample_prolog_outline_parse_(const TimuiBorlandTextSnapshot *snap,
                                            SampleSymbol *out, size_t cap) {
   size_t count = 0;
-  bool in_block_comment = false;
+  int comment_depth = 0;
   SampleLineIter it = {snap, 0, 0, 0, 0, 0, NULL};
   if (!snap || !snap->bytes.ptr || !out || !cap)
     return 0;
@@ -680,24 +683,9 @@ static size_t sample_prolog_outline_parse_(const TimuiBorlandTextSnapshot *snap,
     size_t lstart = it.lstart;
 
     /* Update block comment state */
-    size_t p = 0;
-    while (p < len) {
-      if (!in_block_comment && line[p] == '%')
-        break;
-      if (!in_block_comment && p + 1 < len && line[p] == '/' &&
-          line[p + 1] == '*') {
-        in_block_comment = true;
-        p += 2;
-      } else if (in_block_comment && p + 1 < len && line[p] == '*' &&
-                 line[p + 1] == '/') {
-        in_block_comment = false;
-        p += 2;
-      } else {
-        p++;
-      }
-    }
+    sample_scan_block_comment_(line, len, &comment_depth, "/*", "*/", "%");
 
-    if (in_block_comment || len == 0 || line[0] == ' ' || line[0] == '\t' ||
+    if (comment_depth > 0 || len == 0 || line[0] == ' ' || line[0] == '\t' ||
         line[0] == '%')
       continue;
 
@@ -778,6 +766,7 @@ static const SampleLanguageProfile sample_language_prolog_ = {
     "SWIPLFLAGS",
     NULL,
     sample_prolog_extensions_,
+    sample_prolog_aliases_,
     sample_prolog_is_ident_start_,
     sample_prolog_is_ident_char_,
     sample_syntax_prolog_,
@@ -884,35 +873,39 @@ sample_language_matches_path_(const SampleLanguageProfile *lang,
 
 static inline const SampleLanguageProfile *
 sample_language_by_name_(const char *name) {
+  size_t i, a;
   if (!name || !name[0])
     return NULL;
-  if (!strcmp(name, "c") || !strcmp(name, "c11") || !strcmp(name, "C") ||
-      !strcmp(name, "C11"))
-    return &sample_language_c11_;
-  if (!strcmp(name, "haskell") || !strcmp(name, "hs") ||
-      !strcmp(name, "Haskell"))
-    return &sample_language_haskell_;
-  if (!strcmp(name, "scheme") || !strcmp(name, "chez") || !strcmp(name, "ss") ||
-      !strcmp(name, "scm") || !strcmp(name, "Scheme"))
-    return &sample_language_scheme_;
-  if (!strcmp(name, "prolog") || !strcmp(name, "pl") || !strcmp(name, "Prolog"))
-    return &sample_language_prolog_;
+  for (i = 0;
+       i < sizeof(sample_all_languages_) / sizeof(sample_all_languages_[0]);
+       ++i) {
+    const SampleLanguageProfile *lang = sample_all_languages_[i];
+    if (!lang || !lang->aliases)
+      continue;
+    for (a = 0; lang->aliases[a]; ++a) {
+      if (!strcmp(name, lang->aliases[a]))
+        return lang;
+    }
+  }
   return NULL;
 }
+
+static const SampleWorkbenchProfile *const sample_tool_profiles_[] = {
+    &sample_profile_turbo_c_, &sample_profile_haskell_, &sample_profile_scheme_,
+    &sample_profile_prolog_};
 
 static inline const SampleWorkbenchProfile *
 sample_workbench_profile_for_lang_(const SampleWorkbenchProfile *base,
                                    const SampleLanguageProfile *lang) {
+  size_t i;
   if (!base || !base->has_toolchain || !lang)
     return base;
-  if (lang == &sample_language_haskell_)
-    return &sample_profile_haskell_;
-  if (lang == &sample_language_scheme_)
-    return &sample_profile_scheme_;
-  if (lang == &sample_language_prolog_)
-    return &sample_profile_prolog_;
-  if (lang == &sample_language_c11_)
-    return &sample_profile_turbo_c_;
+  for (i = 0;
+       i < sizeof(sample_tool_profiles_) / sizeof(sample_tool_profiles_[0]);
+       ++i) {
+    if (sample_tool_profiles_[i]->default_language == lang)
+      return sample_tool_profiles_[i];
+  }
   return base;
 }
 

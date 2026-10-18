@@ -119,6 +119,7 @@ typedef struct SampleLanguageProfile {
   const char *cflags_env;
   const char *debugger_bin;
   const char *const *extensions;
+  const char *const *aliases;
   bool (*is_ident_start)(char c);
   bool (*is_ident_char)(char c);
   TimuiBorlandResult (*tokenize)(const TimuiBorlandContext *ctx,
@@ -617,9 +618,176 @@ static int sample_add_view_(SampleApp *app, SampleModel *model,
   sample_active_(model, window_id);
   return 1;
 }
+#define SAMPLE_SPAN(s) ((TimuiBorlandSpan){(s), sizeof(s) - 1u})
+static void sample_draw_box_(TimuiCellBuffer *cells, TimuiRect box,
+                             const TimuiBorlandBorderGlyphs *bglyphs,
+                             TimuiStyle border_style,
+                             const TimuiStyle *fill_style, TimuiStr title) {
+  int x, y;
+  if (!cells || !bglyphs || box.w < 2 || box.h < 2)
+    return;
+  if (fill_style && box.w > 2 && box.h > 2)
+    timui_draw_fill(cells,
+                    (TimuiRect){box.x + 1, box.y + 1, box.w - 2, box.h - 2},
+                    *fill_style);
+  timui_draw_text(cells, box.x, box.y,
+                  (TimuiStr){bglyphs->top_left.bytes, bglyphs->top_left.len},
+                  border_style);
+  timui_draw_text(cells, box.x + box.w - 1, box.y,
+                  (TimuiStr){bglyphs->top_right.bytes, bglyphs->top_right.len},
+                  border_style);
+  timui_draw_text(
+      cells, box.x, box.y + box.h - 1,
+      (TimuiStr){bglyphs->bottom_left.bytes, bglyphs->bottom_left.len},
+      border_style);
+  timui_draw_text(
+      cells, box.x + box.w - 1, box.y + box.h - 1,
+      (TimuiStr){bglyphs->bottom_right.bytes, bglyphs->bottom_right.len},
+      border_style);
+  for (x = box.x + 1; x < box.x + box.w - 1; ++x) {
+    timui_draw_text(
+        cells, x, box.y,
+        (TimuiStr){bglyphs->horizontal.bytes, bglyphs->horizontal.len},
+        border_style);
+    timui_draw_text(
+        cells, x, box.y + box.h - 1,
+        (TimuiStr){bglyphs->horizontal.bytes, bglyphs->horizontal.len},
+        border_style);
+  }
+  for (y = box.y + 1; y < box.y + box.h - 1; ++y) {
+    timui_draw_text(cells, box.x, y,
+                    (TimuiStr){bglyphs->vertical.bytes, bglyphs->vertical.len},
+                    border_style);
+    timui_draw_text(cells, box.x + box.w - 1, y,
+                    (TimuiStr){bglyphs->vertical.bytes, bglyphs->vertical.len},
+                    border_style);
+  }
+  if (title.ptr && title.len > 0 && box.w > (int)title.len + 2)
+    timui_draw_text(cells, box.x + 2, box.y, title, border_style);
+}
+static TimuiRect sample_window_area_(const SampleApp *app);
 static int sample_tool_title_(SampleApp *app, char *title, size_t capacity);
-#include "borland_sample_dock.h"
+static int sample_remove_modal_(SampleApp *app, SampleModel *model) {
+  sample_remove_document_and_views_(model, app->path_id, app->restore_window);
+  model->value.scope_count = 1;
+  model->value.workspace.modal_scope = 0;
+  return 1;
+}
+static TimuiBorlandResult sample_barrier_ack_(SampleApp *app,
+                                              SampleModel *model,
+                                              uint64_t barrier_id,
+                                              uint64_t event_id) {
+  if (model->value.workspace.barrier.status !=
+          TIMUI_BORLAND_BARRIER_UNRESOLVED ||
+      model->value.workspace.barrier.id != barrier_id ||
+      model->value.workspace.barrier.event_id != event_id ||
+      model->value.workspace.epoch == UINT64_MAX)
+    return TIMUI_BORLAND_LIMIT;
+  sample_remove_modal_(app, model);
+  ++model->value.workspace.epoch;
+  return timui_borland_workbench_editor_barrier_ack(
+      app->workbench, barrier_id, event_id, true, model->value.workspace.epoch,
+      &model->value);
+}
+static int sample_dialog_(SampleApp *app, SampleModel *model,
+                          const TimuiBorlandWorkbenchAction *action,
+                          TimuiBorlandSpan title, bool replace,
+                          TimuiBorlandSpan initial, bool read_only) {
+  TimuiBorlandTextOptions options;
+  TimuiRect rect = app->run_supported ? app->desktop : sample_window_area_(app);
+  TimuiBorlandTextBuffer *path = NULL;
+  uint64_t id = sample_id_(app), cmd = action->request.command_id;
+  size_t reused = app->modal && replace ? 1u : 0u;
+  bool card;
+  int target_w, target_h;
+  if ((app->modal && !replace) ||
+      model->value.view_count >= SAMPLE_VIEWS + 2u + reused ||
+      model->value.workspace.window_count >= SAMPLE_VIEWS + 2u + reused ||
+      model->value.document_count >= SAMPLE_FILES + 2u + reused || !id ||
+      app->dialog_generation == UINT64_MAX)
+    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  options = sample_text_options_(id, 1);
+  options.max_bytes = TURBO_C_PATH_BYTES;
+  options.max_lines = read_only ? 64 : 16;
+  options.max_history_bytes = 512u * 1024u;
+  if (timui_borland_text_create(&app->context, &options, initial, &path) !=
+      TIMUI_BORLAND_OK)
+    return 0;
+  card = cmd == SAMPLE_SAVE_AS || cmd == SAMPLE_OPEN || cmd == SAMPLE_ABOUT ||
+         cmd == SAMPLE_CONFIGURE_ED || cmd == SAMPLE_OUTLINE ||
+         action->request.kind == TIMUI_BORLAND_WORKBENCH_SEARCH || replace;
+  target_w = cmd == SAMPLE_ABOUT          ? 56
+             : cmd == SAMPLE_CONFIGURE_ED ? 66
+             : cmd == SAMPLE_OUTLINE      ? 64
+             : read_only                  ? 72
+                                          : 60;
+  target_h = cmd == SAMPLE_ABOUT          ? 11
+             : cmd == SAMPLE_CONFIGURE_ED ? 12
+             : cmd == SAMPLE_OUTLINE      ? 14
+             : read_only                  ? 18
+             : card                       ? 7
+                                          : 5;
+  if (rect.w <= target_w && rect.w > 8) {
+    rect.x += 2;
+    rect.w -= 4;
+  }
+  if (rect.w > target_w) {
+    rect.x += (rect.w - target_w) / 2;
+    rect.w = target_w;
+  }
+  if (rect.h > target_h) {
+    rect.y += (rect.h - target_h) / 2;
+    rect.h = target_h;
+  }
+  if (replace)
+    sample_remove_modal_(app, model);
+  model->documents[model->value.document_count++] =
+      (TimuiBorlandWorkbenchDocument){id, 1, path};
+  if (!replace)
+    app->restore_window = model->value.workspace.active_window;
+  if (!sample_add_view_(app, model, path, title, 2, rect)) {
+    (void)timui_borland_text_destroy(&path);
+    return 0;
+  }
+  model->views[model->value.view_count - 1u].options.gutter = false;
+  /* Save As and Open are Light Gray cards with OK and Cancel buttons: a
+   * close box and a title, no zoom, resize or scrollbars. Search keeps the
+   * blue window; interactive Help uses cyan styling. Selected per command,
+   * not per scope. */
+  if (card)
+    model->views[model->value.view_count - 1u].frame_flags =
+        TIMUI_BORLAND_FRAME_CLOSE | TIMUI_BORLAND_FRAME_CARD;
+  if (cmd == SAMPLE_SAVE_AS) {
+    model->views[model->value.view_count - 1u].state.anchor = 0;
+    model->views[model->value.view_count - 1u].state.cursor = initial.len;
+  }
+  if (read_only) {
+    model->views[model->value.view_count - 1u].options.read_only = true;
+    model->views[model->value.view_count - 1u].options.writable = false;
+  }
+  /* Query and replacement are phases of one live modal scope. Only a newly
+   * opened dialog creates a new scope lifetime; its document/view may
+   * change. */
+  if (!replace)
+    ++app->dialog_generation;
+  model->scopes[1] = (TimuiBorlandScope){
+      2,    app->dialog_generation, 1, model->value.workspace.focus, 0, true,
+      false};
+  model->value.scope_count = 2;
+  model->value.workspace.modal_scope = 2;
+  if (sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK) {
+    (void)timui_borland_text_destroy(&path);
+    return 0;
+  }
+  if (replace)
+    (void)timui_borland_text_destroy(&app->path_document);
+  app->path_document = path;
+  app->path_id = id;
+  app->modal = true;
+  return 1;
+}
 #include "borland_sample_intelligence.h"
+#include "borland_sample_dock.h"
 
 static bool
 sample_enabled_(void *userdata,
@@ -659,7 +827,7 @@ sample_enabled_(void *userdata,
            app->run_phase == SAMPLE_RUN_IDLE && context->writable;
   return true;
 }
-#define SAMPLE_SPAN(s) ((TimuiBorlandSpan){(s), sizeof(s) - 1u})
+
 static TimuiBorlandFileList
 sample_files_(SampleApp *app, TimuiBorlandFileEntry entries[SAMPLE_FILES]) {
   size_t i;
@@ -692,141 +860,7 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
       TIMUI_BORLAND_WORKBENCH_OPTIONS_INIT(1, 1);
   TimuiBorlandWorkbenchEditorConfig config;
   TimuiBorlandFileEntry entries[SAMPLE_FILES];
-  if (!app->ed.provider[0]) {
-    const char *p = getenv("TIMUI_ED_PROVIDER");
-    (void)snprintf(app->ed.provider, sizeof app->ed.provider, "%s",
-                   p && p[0] ? p : "opencode-go");
-    const char *ep = getenv("TIMUI_ED_ENDPOINT");
-    (void)snprintf(
-        app->ed.endpoint, sizeof app->ed.endpoint, "%s",
-        ep && ep[0] ? ep : "https://opencode.ai/zen/go/v1/chat/completions");
-    const char *m = getenv("TIMUI_ED_MODEL");
-    (void)snprintf(app->ed.model, sizeof app->ed.model, "%s",
-                   m && m[0] ? m : "opencode/deepseek-v4.1-flash-free");
-    const char *k = getenv("TIMUI_ED_KEY_ENV");
-    (void)snprintf(app->ed.key_env, sizeof app->ed.key_env, "%s",
-                   k && k[0] ? k : "OPENCODE_API_KEY");
-    if (app->run_supported)
-      sample_ed_config_load_(app);
-  }
-#define SAMPLE_APP_CMD_(id, lbl, desc, key, acc)                               \
-  {{(id), SAMPLE_SPAN(lbl), (desc), (key), (acc)},                             \
-   TIMUI_BORLAND_SEMANTIC_APPLICATION,                                         \
-   TIMUI_BORLAND_EDITOR_NONE,                                                  \
-   true}
-#define SAMPLE_SAVE_CMD_(id, lbl, desc, key, acc)                              \
-  {                                                                            \
-    {(id), SAMPLE_SPAN(lbl), (desc), (key), (acc)},                            \
-        TIMUI_BORLAND_SEMANTIC_SAVE, TIMUI_BORLAND_EDITOR_NONE, false          \
-  }
-  static const TimuiBorlandWorkbenchCommand commands[] = {
-      SAMPLE_APP_CMD_(SAMPLE_OPEN, "Open file",
-                      SAMPLE_SPAN("Open a path in a new window"),
-                      SAMPLE_SPAN("F3"), 'O'),
-      SAMPLE_APP_CMD_(SAMPLE_REOPEN, "Reopen file",
-                      SAMPLE_SPAN("Reload the current saved path"),
-                      ((TimuiBorlandSpan){NULL, 0}), 'R'),
-      SAMPLE_APP_CMD_(SAMPLE_QUIT, "Quit", SAMPLE_SPAN("Close the application"),
-                      SAMPLE_SPAN("Alt-X"), 'X'),
-      SAMPLE_SAVE_CMD_(SAMPLE_COMPILE, "Make",
-                       SAMPLE_SPAN("Save then compile and link"),
-                       SAMPLE_SPAN("F9"), 'M'),
-      SAMPLE_SAVE_CMD_(SAMPLE_RUN, "Run",
-                       SAMPLE_SPAN("Save, build and run with terminal input"),
-                       SAMPLE_SPAN("Ctrl-F9"), 'R'),
-      {{SAMPLE_CANCEL,
-        SAMPLE_SPAN("Cancel compiler"),
-        SAMPLE_SPAN("Cancel and reap the compiler group"),
-        {NULL, 0},
-        'C'},
-       TIMUI_BORLAND_SEMANTIC_APPLICATION,
-       TIMUI_BORLAND_EDITOR_NONE,
-       false},
-      SAMPLE_APP_CMD_(SAMPLE_OPEN_ACCEPT, "Accept path",
-                      SAMPLE_SPAN("Open the entered path"),
-                      SAMPLE_SPAN("Enter"), 'A'),
-      SAMPLE_APP_CMD_(SAMPLE_MODAL_CANCEL, "Cancel path",
-                      SAMPLE_SPAN("Dismiss the path dialog"),
-                      SAMPLE_SPAN("Esc"), 'D'),
-      SAMPLE_APP_CMD_(SAMPLE_HELP, "Help",
-                      SAMPLE_SPAN("Show sample commands and available keys"),
-                      SAMPLE_SPAN("F1"), 'H'),
-      SAMPLE_APP_CMD_(SAMPLE_SAVE_AS, "Save As...",
-                      SAMPLE_SPAN("Save the current buffer under another path"),
-                      ((TimuiBorlandSpan){NULL, 0}), 'A'),
-      SAMPLE_APP_CMD_(SAMPLE_STACK, "Stack",
-                      SAMPLE_SPAN("Overlap all windows in a stack"),
-                      ((TimuiBorlandSpan){NULL, 0}), 'S'),
-      SAMPLE_APP_CMD_(SAMPLE_DOCK_LEFT, "Workspace",
-                      SAMPLE_SPAN("Show or hide the Workspace dock"),
-                      SAMPLE_SPAN("Alt-0"), 'W'),
-      SAMPLE_APP_CMD_(SAMPLE_DOCK_RIGHT, "Ed",
-                      SAMPLE_SPAN("Show or hide the Ed dock"),
-                      SAMPLE_SPAN("Alt-E"), 'E'),
-      SAMPLE_APP_CMD_(SAMPLE_DOCK_BOTTOM, "Messages",
-                      SAMPLE_SPAN("Show or hide the Message dock"),
-                      SAMPLE_SPAN("Alt-M"), 'M'),
-      SAMPLE_APP_CMD_(SAMPLE_ABOUT, "About...",
-                      SAMPLE_SPAN("Show version and copyright information"),
-                      ((TimuiBorlandSpan){NULL, 0}), 'A'),
-      SAMPLE_APP_CMD_(SAMPLE_ASK_ED, "Ask Ed...",
-                      SAMPLE_SPAN("Ask OpenCode Ed (deepseek-v4.1-flash-free)"),
-                      SAMPLE_SPAN("Alt-A"), 'K'),
-      SAMPLE_APP_CMD_(
-          SAMPLE_CONFIGURE_ED, "Configure Ed...",
-          SAMPLE_SPAN("Configure Ed AI provider, endpoint, and model"),
-          ((TimuiBorlandSpan){NULL, 0}), 'C'),
-      SAMPLE_APP_CMD_(SAMPLE_COMPLETE, "Complete Symbol",
-                      SAMPLE_SPAN("Show LSP / symbol auto-completion popup"),
-                      SAMPLE_SPAN("Ctrl-Space"), 'L'),
-      SAMPLE_APP_CMD_(SAMPLE_GOTO_DEF, "Go to Definition",
-                      SAMPLE_SPAN("Jump to symbol definition via AST / LSP"),
-                      SAMPLE_SPAN("Alt-G"), 'G'),
-      SAMPLE_APP_CMD_(SAMPLE_HOVER, "Hover Info",
-                      SAMPLE_SPAN("Show type and signature info at cursor"),
-                      SAMPLE_SPAN("Alt-I"), 'I'),
-      SAMPLE_APP_CMD_(SAMPLE_OUTLINE, "Symbol Outline...",
-                      SAMPLE_SPAN("Browse AST functions, structs, and macros"),
-                      SAMPLE_SPAN("Alt-O"), 'O'),
-      SAMPLE_APP_CMD_(SAMPLE_DBG_BREAKPOINT, "Toggle Breakpoint",
-                      SAMPLE_SPAN("Toggle debugger breakpoint on current line"),
-                      SAMPLE_SPAN("Ctrl-F8"), 'B'),
-      SAMPLE_SAVE_CMD_(SAMPLE_DBG_STEP_OVER, "Step Over",
-                       SAMPLE_SPAN("Save, build and step over in debugger"),
-                       SAMPLE_SPAN("F8"), 'S'),
-      SAMPLE_SAVE_CMD_(SAMPLE_DBG_STEP_INTO, "Trace Into",
-                       SAMPLE_SPAN("Save, build and trace into in debugger"),
-                       SAMPLE_SPAN("F7"), 'T'),
-      SAMPLE_SAVE_CMD_(SAMPLE_DBG_RUN_CURSOR, "Go to Cursor",
-                       SAMPLE_SPAN("Save, build and run to cursor in debugger"),
-                       SAMPLE_SPAN("F4"), 'U')};
-#undef SAMPLE_APP_CMD_
-#undef SAMPLE_SAVE_CMD_
-  static const TimuiBorlandBinding bindings[] = {
-      {SAMPLE_HELP, 0, TIMUI_KEY_F1, 0, 0, false},
-      {SAMPLE_OPEN, 0, TIMUI_KEY_F3, 0, 0, false},
-      {SAMPLE_QUIT, 0, TIMUI_KEY_UNKNOWN, 'x', TIMUI_MOD_ALT, false},
-      {SAMPLE_DOCK_LEFT, 0, TIMUI_KEY_UNKNOWN, '0', TIMUI_MOD_ALT, false},
-      {SAMPLE_DOCK_RIGHT, 0, TIMUI_KEY_UNKNOWN, 'e', TIMUI_MOD_ALT, false},
-      {SAMPLE_ASK_ED, 0, TIMUI_KEY_UNKNOWN, 'a', TIMUI_MOD_ALT, false},
-      /* Alt-M toggles Bottom Dock (Messages). */
-      {SAMPLE_DOCK_BOTTOM, 0, TIMUI_KEY_UNKNOWN, 'm', TIMUI_MOD_ALT, false},
-      {TIMUI_BORLAND_COMMAND_NEXT_WINDOW, 0, TIMUI_KEY_UNKNOWN, 'n',
-       TIMUI_MOD_ALT, false},
-      {SAMPLE_COMPILE, 0, TIMUI_KEY_F9, 0, 0, false},
-      {SAMPLE_COMPILE, 0, TIMUI_KEY_F9, 0, TIMUI_MOD_ALT, false},
-      {SAMPLE_RUN, 0, TIMUI_KEY_F9, 0, TIMUI_MOD_CTRL, false},
-      {SAMPLE_OPEN_ACCEPT, 2, TIMUI_KEY_ENTER, 0, 0, false},
-      {SAMPLE_MODAL_CANCEL, 2, TIMUI_KEY_ESCAPE, 0, 0, false},
-      {TIMUI_BORLAND_COMMAND_UNDO, 0, TIMUI_KEY_F11, 0, 0, false},
-      {TIMUI_BORLAND_COMMAND_REDO, 0, TIMUI_KEY_F12, 0, 0, false},
-      {SAMPLE_OUTLINE, 0, TIMUI_KEY_UNKNOWN, 'o', TIMUI_MOD_ALT, false},
-      {SAMPLE_GOTO_DEF, 0, TIMUI_KEY_UNKNOWN, 'g', TIMUI_MOD_ALT, false},
-      {SAMPLE_HOVER, 0, TIMUI_KEY_UNKNOWN, 'i', TIMUI_MOD_ALT, false},
-      {SAMPLE_DBG_BREAKPOINT, 0, TIMUI_KEY_F8, 0, TIMUI_MOD_CTRL, false},
-      {SAMPLE_DBG_STEP_OVER, 0, TIMUI_KEY_F8, 0, 0, false},
-      {SAMPLE_DBG_STEP_INTO, 0, TIMUI_KEY_F7, 0, 0, false},
-      {SAMPLE_DBG_RUN_CURSOR, 0, TIMUI_KEY_F4, 0, 0, false}};
+  sample_ed_init_(app);
   SampleFile *file = &app->files[0];
   app->ed.job = TURBO_C_JOB_INIT;
   app->lsp_job = TURBO_C_JOB_INIT;
@@ -883,11 +917,6 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
   config.style = app->style;
   config.keymap = app->args.emacs_keys ? TIMUI_BORLAND_KEYMAP_EMACS
                                        : TIMUI_BORLAND_KEYMAP_BORLAND;
-  config.commands = commands;
-  config.command_count = sizeof commands / sizeof commands[0];
-  config.bindings = bindings;
-  config.binding_count = (sizeof bindings / sizeof bindings[0]) -
-                         ((app->tty_session || app->run_supported) ? 0u : 4u);
   config.enabled = sample_enabled_;
   config.enabled_context = app;
   config.checked = sample_checked_;
@@ -1082,36 +1111,7 @@ static void sample_paint_chrome_extras_(SampleApp *app,
         &model.windows[model.value.workspace.window_count - 1u];
     const TimuiBorlandWorkbenchEditorView *mv =
         &model.views[model.value.view_count - 1u];
-    if (((*mv).frame_flags & TIMUI_BORLAND_FRAME_CARD) &&
-        !mv->options.read_only && mw->rect.h == 7 && mw->rect.w >= 24 &&
-        app->search.request) {
-      TimuiStyle lbl_style = {0x000000u, 0xaaaaaau, 0};
-      TimuiStyle key_style = {0xffff55u, 0xaaaaaau, TIMUI_ATTR_BOLD};
-      const char *label =
-          app->search.replacement ? "New text:" : "Text to find:";
-      if (label) {
-        int lx = mw->rect.x + 3;
-        int ly = mw->rect.y + 1;
-        size_t llen = strlen(label);
-        timui_draw_text(buffer, lx, ly, (TimuiStr){label, llen}, lbl_style);
-        timui_draw_text(buffer, lx, ly, (TimuiStr){label, 1}, key_style);
-        if (app->search.request && app->search.replacement &&
-            app->search.query_len > 0 && mw->rect.w > 30) {
-          char find_info[64];
-          int fn = snprintf(
-              find_info, sizeof find_info, "(Find: %.*s)",
-              (int)(app->search.query_len > 20 ? 20 : app->search.query_len),
-              app->search.query);
-          if (fn > 0) {
-            size_t flen = (size_t)fn;
-            int fx = mw->rect.x + mw->rect.w - 3 - (int)flen;
-            if (fx > lx + (int)llen + 2)
-              timui_draw_text(buffer, fx, ly, (TimuiStr){find_info, flen},
-                              lbl_style);
-          }
-        }
-      }
-    }
+    sample_paint_search_modal_(app, buffer, mw, mv);
     sample_paint_help_and_about_(app, buffer, mw);
     sample_paint_ed_config_(app, buffer, mw);
     sample_paint_outline_modal_(app, buffer, mw);

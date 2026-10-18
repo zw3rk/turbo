@@ -33,6 +33,7 @@ static inline int borland_sample_number_(const char *text, uint64_t limit,
   return 1;
 }
 
+/* Validates --lang / TIMUI_LANG identifiers against built-in profiles. */
 static inline int borland_sample_lang_valid_(const char *lang) {
   static const char *const valid[] = {
       "c",    "c11", "C",   "C11",    "haskell", "hs", "Haskell", "scheme",

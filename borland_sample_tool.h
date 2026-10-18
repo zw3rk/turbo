@@ -145,7 +145,7 @@ static int sample_tool_open_(SampleApp *app) {
     if (sample_model_(app, &model)) {
       TimuiBorlandWorkbenchEditorView *tv =
           sample_view_by_document_(&model, app->tool_id);
-      uint64_t active = model.value.workspace.active_window;
+      active = model.value.workspace.active_window;
       for (view = 0; view < model.value.view_count; ++view) {
         if (model.views[view].state.view_id == model.value.workspace.focus &&
             model.views[view].state.document_id != app->tool_id)

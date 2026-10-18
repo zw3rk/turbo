@@ -1,6 +1,6 @@
-/* SPDX-License-Identifier: Apache-2.0
- * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
- * Sample Help uses the owned registry and the stock read-only modal editor. */
+/* Help and About modal dialogs, keybinding reference, and custom card
+ * rendering. SPDX-License-Identifier: Apache-2.0 Copyright 2026 Moritz
+ * Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 #ifndef TIMUI_BORLAND_SAMPLE_HELP_H
 #define TIMUI_BORLAND_SAMPLE_HELP_H
 static int sample_help_(SampleApp *app, SampleModel *model,
@@ -19,7 +19,10 @@ static int sample_help_(SampleApp *app, SampleModel *model,
                                  TIMUI_BORLAND_COMMAND_FIND,
                                  TIMUI_BORLAND_COMMAND_REPLACE,
                                  TIMUI_BORLAND_COMMAND_UNDO,
-                                 TIMUI_BORLAND_COMMAND_REDO};
+                                 TIMUI_BORLAND_COMMAND_REDO,
+                                 SAMPLE_COMPILE,
+                                 SAMPLE_RUN,
+                                 SAMPLE_CANCEL};
   char text[TURBO_C_PATH_BYTES + 1u];
   size_t i, at = 0;
   int n;
@@ -52,7 +55,8 @@ static int sample_help_(SampleApp *app, SampleModel *model,
         "  Alt-0       Workspace dock       Alt-M       Messages dock\n"
         "  Alt-E       Ed AI dock           Alt-A       Ask Ed\n"
         "%s",
-        prof->has_toolchain ? "Build & Run program" : "Run (Turbo C only)",
+        prof->has_toolchain ? "Build & Run program"
+                            : "Run (toolchain required)",
         app->args.emacs_keys
             ? "\n"
               "  --- Emacs Keys (--keys emacs) "
@@ -64,15 +68,10 @@ static int sample_help_(SampleApp *app, SampleModel *model,
       return 0;
     at = (size_t)n;
   } else {
-    for (i = 0;
-         i < sizeof ids / sizeof ids[0] + (prof->has_toolchain ? 3u : 0u);
-         ++i) {
-      uint64_t id = i < sizeof ids / sizeof ids[0]         ? ids[i]
-                    : i == sizeof ids / sizeof ids[0]      ? SAMPLE_COMPILE
-                    : i == sizeof ids / sizeof ids[0] + 1u ? SAMPLE_RUN
-                                                           : SAMPLE_CANCEL;
+    size_t count = sizeof ids / sizeof ids[0] - (prof->has_toolchain ? 0u : 3u);
+    for (i = 0; i < count; ++i) {
       TimuiBorlandCommand command;
-      if (timui_borland_workbench_editor_command(app->workbench, id,
+      if (timui_borland_workbench_editor_command(app->workbench, ids[i],
                                                  &command) != TIMUI_BORLAND_OK)
         return 0;
       n = snprintf(text + at, sizeof text - at, "%.*s%s%.*s\n",
@@ -209,27 +208,23 @@ static void sample_paint_help_and_about_(const SampleApp *app,
     static const char lic_uri[] = "https://www.apache.org/licenses/LICENSE-2.0";
     static const char lic_lbl[] = "License: ";
     static const char lic_txt[] = "APL2 (Apache License 2.0)";
-    TimuiStyle hdr_st = {0x000000u, 0xaaaaaau, TIMUI_ATTR_BOLD};
-    TimuiStyle lbl_st = {0x000000u, 0xaaaaaau, 0};
     TimuiStyle lnk_st = {0x0000aau, 0xaaaaaau, TIMUI_ATTR_UNDERLINE};
     int cx = mw->rect.x;
     int cw = mw->rect.w;
     int ly = mw->rect.y + 5;
     int lx = cx + (cw - (int)(sizeof(lic_lbl) + sizeof(lic_txt) - 2u)) / 2;
     uint32_t link_id = timui_hyperlink_set(buffer, lic_uri);
-    timui_draw_fill(buffer,
-                    (TimuiRect){cx + 2, mw->rect.y + 2, cw - 4, mw->rect.h - 6},
-                    lbl_st);
+    (void)sample_card_fill_interior_(buffer, mw);
     timui_draw_text(buffer, cx + (cw - (int)hdr_len) / 2, mw->rect.y + 2,
-                    (TimuiStr){hdr, hdr_len}, hdr_st);
+                    (TimuiStr){hdr, hdr_len}, SAMPLE_CARD_BOLD_STYLE);
     timui_draw_text(buffer, cx + (cw - (int)(sizeof(ver_txt) - 1u)) / 2,
                     mw->rect.y + 3, (TimuiStr){ver_txt, sizeof(ver_txt) - 1u},
-                    lbl_st);
+                    SAMPLE_CARD_BASE_STYLE);
     timui_draw_text(buffer, cx + (cw - (int)(sizeof(cpy_txt) - 1u)) / 2,
                     mw->rect.y + 4, (TimuiStr){cpy_txt, sizeof(cpy_txt) - 1u},
-                    lbl_st);
+                    SAMPLE_CARD_BASE_STYLE);
     timui_draw_text(buffer, lx, ly, (TimuiStr){lic_lbl, sizeof(lic_lbl) - 1u},
-                    lbl_st);
+                    SAMPLE_CARD_BASE_STYLE);
     if (link_id)
       timui_draw_text_linked(buffer, lx + (int)(sizeof(lic_lbl) - 1u), ly,
                              (TimuiStr){lic_txt, sizeof(lic_txt) - 1u}, lnk_st,

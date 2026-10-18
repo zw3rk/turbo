@@ -1,4 +1,6 @@
-/* SPDX-License-Identifier: Apache-2.0
+/* Command-line argument parsing, canonical language aliases, and printable
+ * control-code sanitization.
+ * SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 #ifndef TIMUI_BORLAND_SAMPLE_POLICY_H
 #define TIMUI_BORLAND_SAMPLE_POLICY_H
@@ -33,11 +35,18 @@ static inline int borland_sample_number_(const char *text, uint64_t limit,
   return 1;
 }
 
+#define BORLAND_SAMPLE_LANG_C11_ALIASES "c", "c11", "C", "C11"
+#define BORLAND_SAMPLE_LANG_HASKELL_ALIASES "haskell", "hs", "Haskell"
+#define BORLAND_SAMPLE_LANG_SCHEME_ALIASES                                     \
+  "scheme", "chez", "ss", "scm", "Scheme"
+#define BORLAND_SAMPLE_LANG_PROLOG_ALIASES "prolog", "pl", "Prolog"
+#define BORLAND_SAMPLE_ALL_LANG_ALIASES                                        \
+  BORLAND_SAMPLE_LANG_C11_ALIASES, BORLAND_SAMPLE_LANG_HASKELL_ALIASES,        \
+      BORLAND_SAMPLE_LANG_SCHEME_ALIASES, BORLAND_SAMPLE_LANG_PROLOG_ALIASES
+
 /* Validates --lang / TIMUI_LANG identifiers against built-in profiles. */
 static inline int borland_sample_lang_valid_(const char *lang) {
-  static const char *const valid[] = {
-      "c",    "c11", "C",   "C11",    "haskell", "hs", "Haskell", "scheme",
-      "chez", "ss",  "scm", "Scheme", "prolog",  "pl", "Prolog"};
+  static const char *const valid[] = {BORLAND_SAMPLE_ALL_LANG_ALIASES};
   size_t i;
   if (!lang || !lang[0])
     return 0;

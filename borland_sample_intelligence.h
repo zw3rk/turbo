@@ -95,6 +95,12 @@ static inline void sample_symbol_push_(SampleSymbol *out, size_t *count,
   sym->kind = kind;
 }
 
+static inline bool sample_symbol_is_dup_(const SampleSymbol *out, size_t count,
+                                         const char *name, size_t len) {
+  return count > 0 && strlen(out[count - 1].name) == len &&
+         !memcmp(out[count - 1].name, name, len);
+}
+
 typedef struct {
   const TimuiBorlandTextSnapshot *snap;
   size_t next_idx, line_idx, lstart, len, indent;
@@ -347,7 +353,8 @@ static const SampleStdDoc sample_std_docs_[] = {
     {"main", "int main(int argc, char **argv) — Program entry point"}};
 
 static const char *const sample_c11_extensions_[] = {".c", ".h", NULL};
-static const char *const sample_c11_aliases_[] = {"c", "c11", "C", "C11", NULL};
+static const char *const sample_c11_aliases_[] = {
+    BORLAND_SAMPLE_LANG_C11_ALIASES, NULL};
 
 static const SampleLanguageProfile sample_language_c11_ = {
     "C11",
@@ -392,9 +399,10 @@ static void sample_complete_push_(const char *cand, size_t cand_len,
 }
 
 /* Build completion candidates matching `prefix` from:
- * 1. Symbols in the active document (`lang->parse_outline`)
- * 2. Identifiers across all open workspace documents
- * 3. Standard library functions and language keywords */
+ * 1. AST symbols from outline parser
+ * 2. Buffer words
+ * 3. Built-in language documentation (lang->builtin_docs)
+ * 4. Language keywords (lang->keywords) */
 static size_t sample_complete_collect_lang_(
     const SampleApp *app, const SampleLanguageProfile *lang,
     const TimuiBorlandTextSnapshot *snap, const char *prefix, size_t prefix_len,
@@ -526,11 +534,10 @@ sample_diagnostics_decorations_(const SampleApp *app, const SampleFile *file,
   if (!app || !file || !snap || !scratch || !app->tool_len)
     return 0;
   while (pos < app->tool_len && count < 32) {
-    size_t lend = pos;
-    while (lend < app->tool_len && app->tool_text[lend] != '\n')
-      ++lend;
+    size_t len = 0;
+    size_t next_pos =
+        sample_line_span_(app->tool_text, app->tool_len, pos, &len);
     const char *line = app->tool_text + pos;
-    size_t len = lend - pos;
     /* Look for :<line>:<col>: error: or warning: */
     const char *err_tag = NULL;
     size_t i;
@@ -576,7 +583,7 @@ sample_diagnostics_decorations_(const SampleApp *app, const SampleFile *file,
         }
       }
     }
-    pos = lend + 1u;
+    pos = next_pos;
   }
   if (!count)
     return 0;
@@ -783,10 +790,7 @@ static void sample_card_modal_handle_(SampleApp *app, TimuiFrame *frame,
       (void)timui_frame_event_claim(frame, events[i].token);
     } else if (ev.kind == TIMUI_EVENT_KEY &&
                ev.as.key.action != TIMUI_KEY_RELEASE) {
-      if (ev.as.key.key == TIMUI_KEY_ENTER ||
-          ev.as.key.key == TIMUI_KEY_ESCAPE || ev.as.key.codepoint == '\r' ||
-          ev.as.key.codepoint == '\n' ||
-          (ev.as.key.key == TIMUI_KEY_F3 && (ev.as.key.mods & TIMUI_MOD_ALT)))
+      if (sample_modal_dismiss_key_(&ev))
         break;
       (void)timui_frame_event_claim(frame, events[i].token);
       if (ev.as.key.key == TIMUI_KEY_DOWN) {
@@ -937,17 +941,13 @@ static void sample_paint_outline_modal_(const SampleApp *app,
       scroll = sel_row - max_vis + 1;
     {
       int r;
-      TimuiStyle row_st = {0x000000u, 0xaaaaaau, 0};
-      TimuiStyle sel_st = {0x000000u, 0x00aaaau, TIMUI_ATTR_BOLD};
-      timui_draw_fill(buffer,
-                      (TimuiRect){mw->rect.x + 2, mw->rect.y + 2,
-                                  mw->rect.w - 4, mw->rect.h - 6},
-                      row_st);
+      (void)sample_card_fill_interior_(buffer, mw);
       for (r = 0; r < max_vis && (size_t)(scroll + r) < app->outline.count;
            ++r) {
         size_t idx = (size_t)(scroll + r);
         bool is_sel = (idx == app->outline.selected);
-        TimuiStyle st = is_sel ? sel_st : row_st;
+        TimuiStyle st =
+            is_sel ? SAMPLE_CARD_SELECT_STYLE : SAMPLE_CARD_BASE_STYLE;
         char line_buf[128];
         int ry = mw->rect.y + 2 + r;
         int rx = mw->rect.x + 3;

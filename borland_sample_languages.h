@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
- * Pluggable Language & Workbench Profiles: C11, Haskell, Chez Scheme, Prolog */
+ * Pluggable Language Profiles (Haskell, Chez Scheme, Prolog), Workbench
+ * Profiles, and Resolver. */
 #ifndef TIMUI_BORLAND_SAMPLE_LANGUAGES_H
 #define TIMUI_BORLAND_SAMPLE_LANGUAGES_H
 
@@ -82,8 +83,8 @@ static inline void sample_scan_block_comment_(const char *line, size_t len,
  * ========================================================================= */
 
 static const char *const sample_haskell_extensions_[] = {".hs", ".lhs", NULL};
-static const char *const sample_haskell_aliases_[] = {"haskell", "hs",
-                                                      "Haskell", NULL};
+static const char *const sample_haskell_aliases_[] = {
+    BORLAND_SAMPLE_LANG_HASKELL_ALIASES, NULL};
 
 static bool sample_haskell_is_ident_start_(char c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
@@ -173,19 +174,16 @@ sample_haskell_outline_parse_(const TimuiBorlandTextSnapshot *snap,
 
     /* Function or value binding at column 0 */
     if (sample_haskell_is_ident_start_(line[0])) {
-      size_t id_end =
+      size_t d =
           sample_scan_ident_(line, len, 0, sample_haskell_is_ident_char_);
-      char name[64];
-      size_t nlen = id_end < sizeof(name) - 1 ? id_end : sizeof(name) - 1;
-      memcpy(name, line, nlen);
-      name[nlen] = '\0';
-      if (!strcmp(name, "module") || !strcmp(name, "import") ||
-          !strcmp(name, "instance") || !strcmp(name, "default") ||
-          !strcmp(name, "foreign"))
+      static const char *const ignored[] = {"module", "import", "instance",
+                                            "default", "foreign"};
+      if (sample_kw_match_(line, d, ignored,
+                           sizeof(ignored) / sizeof(ignored[0])))
         continue;
       bool is_binding = false;
       size_t k;
-      for (k = id_end; k < len; ++k) {
+      for (k = d; k < len; ++k) {
         if (k + 1 < len && line[k] == ':' && line[k + 1] == ':') {
           is_binding = true;
           break;
@@ -198,9 +196,9 @@ sample_haskell_outline_parse_(const TimuiBorlandTextSnapshot *snap,
           break;
       }
       if (is_binding) {
-        if (count > 0 && !strcmp(out[count - 1].name, name))
+        if (sample_symbol_is_dup_(out, count, line, d))
           continue;
-        sample_symbol_push_(out, &count, cap, name, nlen, line, len, line_idx,
+        sample_symbol_push_(out, &count, cap, line, d, line, len, line_idx,
                             lstart, SAMPLE_SYM_FUNCTION);
       }
     }
@@ -250,8 +248,8 @@ static const SampleLanguageProfile sample_language_haskell_ = {
 
 static const char *const sample_scheme_extensions_[] = {".ss", ".scm", ".sls",
                                                         NULL};
-static const char *const sample_scheme_aliases_[] = {"scheme", "chez",   "ss",
-                                                     "scm",    "Scheme", NULL};
+static const char *const sample_scheme_aliases_[] = {
+    BORLAND_SAMPLE_LANG_SCHEME_ALIASES, NULL};
 
 static bool sample_scheme_is_ident_start_(char c) {
   if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
@@ -570,8 +568,8 @@ static const SampleLanguageProfile sample_language_scheme_ = {
  * ========================================================================= */
 
 static const char *const sample_prolog_extensions_[] = {".pl", ".pro", NULL};
-static const char *const sample_prolog_aliases_[] = {"prolog", "pl", "Prolog",
-                                                     NULL};
+static const char *const sample_prolog_aliases_[] = {
+    BORLAND_SAMPLE_LANG_PROLOG_ALIASES, NULL};
 
 static bool sample_prolog_is_ident_start_(char c) {
   return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
@@ -724,18 +722,13 @@ static size_t sample_prolog_outline_parse_(const TimuiBorlandTextSnapshot *snap,
       size_t k = sample_skip_ws_(line, len, d);
       if (k < len && (line[k] == '(' || line[k] == '.' ||
                       (k + 1 < len && line[k] == ':' && line[k + 1] == '-'))) {
-        char name[64];
-        size_t nlen = d < sizeof(name) - 1 ? d : sizeof(name) - 1;
-        memcpy(name, line, nlen);
-        name[nlen] = '\0';
-        if (!strcmp(name, "use_module") || !strcmp(name, "dynamic") ||
-            !strcmp(name, "multifile") || !strcmp(name, "discontiguous"))
-          continue;
-        /* Deduplicate consecutive clauses of same predicate name */
-        if (count > 0 && !strcmp(out[count - 1].name, name))
-          continue;
-        sample_symbol_push_(out, &count, cap, name, nlen, line, len, line_idx,
-                            lstart, SAMPLE_SYM_FUNCTION);
+        static const char *const ignored[] = {"use_module", "dynamic", "module",
+                                              "initialization"};
+        if (!sample_kw_match_(line, d, ignored, 4) &&
+            !sample_symbol_is_dup_(out, count, line, d)) {
+          sample_symbol_push_(out, &count, cap, line, d, line, len, line_idx,
+                              lstart, SAMPLE_SYM_FUNCTION);
+        }
         continue;
       }
     }

@@ -320,10 +320,6 @@ turbo_c_spawn_python_(TurboCJob *job, const char *script,
                       TurboCJobOptions options, uint64_t now_ms) {
   char *argv[TURBO_C_ARGC_MAX + 12u];
   size_t i;
-  if (!job)
-    return TURBO_C_INVALID_ARGUMENT;
-  if (job->state != TURBO_C_JOB_IDLE)
-    return TURBO_C_BUSY;
   if (extra_argc > TURBO_C_ARGC_MAX + 8u)
     return TURBO_C_LIMIT;
   argv[0] = (char *)"python3";
@@ -551,9 +547,9 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
 }
 
 /* Validates cc (or $CC if NULL) with turbo_c_command_parse (rejecting shell
- * metacharacters) and runs compiler + debugger --batch inside a private
- * TemporaryDirectory without a shell. Never executes the compiled binary
- * directly if the debugger is unavailable. */
+ * metacharacters) and launches debugger_bin (default lldb) via python3 inside a
+ * private TemporaryDirectory without a shell. Never executes the compiled
+ * binary directly if the debugger is unavailable. */
 static inline TurboCResult
 turbo_c_debug_step_start_lang(TurboCJob *job, const char *cc,
                               const char *debugger_bin, const char *source_path,

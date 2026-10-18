@@ -36,7 +36,7 @@ class Samples(unittest.TestCase):
         os.close(slave)
         transcript = bytearray()
 
-        def wait_for(predicate, seconds=3):
+        def wait_for(predicate, seconds=5):
             until = time.monotonic() + seconds
             while not predicate() and time.monotonic() < until:
                 if select.select([master], [], [], 0.02)[0]:

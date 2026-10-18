@@ -1,4 +1,5 @@
-/* SPDX-License-Identifier: Apache-2.0
+/* Bounded synchronous file reads, path validation, and span replacement helper.
+ * SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 #ifndef TIMUI_BORLAND_SAMPLE_FILE_H
 #define TIMUI_BORLAND_SAMPLE_FILE_H

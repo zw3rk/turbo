@@ -1,6 +1,6 @@
-/* SPDX-License-Identifier: Apache-2.0
- * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
- * The sample graph is immutable. Configure owns a copy of every definition. */
+/* Immutable menu hierarchy, command specifications, and shortcut keybindings.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 #ifndef TIMUI_BORLAND_SAMPLE_MENUS_H
 #define TIMUI_BORLAND_SAMPLE_MENUS_H
 static void sample_menu_config_(const SampleApp *app,

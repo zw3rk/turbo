@@ -1,5 +1,5 @@
-/* Shared public-only sample wiring. File and compiler policy is application
- * code, not part of timui_borland.h. --demo is an explicit editing/saving mode.
+/* Top-level application orchestrator wiring modular policies, language
+ * profiles, docks, intelligence, menus, and effects over timui_borland.h.
  * SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 #ifndef TIMUI_BORLAND_SAMPLE_H
@@ -665,6 +665,43 @@ static void sample_draw_box_(TimuiCellBuffer *cells, TimuiRect box,
   if (title.ptr && title.len > 0 && box.w > (int)title.len + 2)
     timui_draw_text(cells, box.x + 2, box.y, title, border_style);
 }
+
+#define SAMPLE_CARD_BASE_STYLE ((TimuiStyle){0x000000u, 0xaaaaaau, 0})
+#define SAMPLE_CARD_BOLD_STYLE                                                 \
+  ((TimuiStyle){0x000000u, 0xaaaaaau, TIMUI_ATTR_BOLD})
+#define SAMPLE_CARD_HOTKEY_STYLE                                               \
+  ((TimuiStyle){0xffff55u, 0xaaaaaau, TIMUI_ATTR_BOLD})
+#define SAMPLE_CARD_SELECT_STYLE                                               \
+  ((TimuiStyle){0x000000u, 0x00aaaau, TIMUI_ATTR_BOLD})
+
+static inline TimuiRect
+sample_card_fill_interior_(TimuiCellBuffer *buffer,
+                           const TimuiBorlandWindowState *mw) {
+  TimuiRect r = {mw->rect.x + 2, mw->rect.y + 2, mw->rect.w - 4,
+                 mw->rect.h - 6};
+  timui_draw_fill(buffer, r, SAMPLE_CARD_BASE_STYLE);
+  return r;
+}
+
+static inline bool sample_modal_dismiss_key_(const TimuiEvent *ev) {
+  return ev->as.key.key == TIMUI_KEY_ENTER ||
+         ev->as.key.key == TIMUI_KEY_ESCAPE ||
+         (ev->as.key.key == TIMUI_KEY_F3 && (ev->as.key.mods & TIMUI_MOD_ALT));
+}
+
+static inline size_t sample_line_span_(const char *s, size_t len, size_t pos,
+                                       size_t *out_line_len) {
+  size_t end = pos, l;
+  while (end < len && s[end] != '\n')
+    ++end;
+  l = end - pos;
+  if (l > 0 && s[pos + l - 1] == '\r')
+    --l;
+  if (out_line_len)
+    *out_line_len = l;
+  return end < len ? end + 1u : len;
+}
+
 static TimuiRect sample_window_area_(const SampleApp *app);
 static int sample_tool_title_(SampleApp *app, char *title, size_t capacity);
 static int sample_remove_modal_(SampleApp *app, SampleModel *model) {
@@ -1104,7 +1141,7 @@ static void sample_paint_chrome_extras_(SampleApp *app,
       }
     }
   }
-  /* Field prompt labels on 60x7 Search (Find / Replace) dialog cards. */
+  /* Modal card interior painting (Search, Help, About, Ed Config, Outline). */
   if (app->modal && model.value.workspace.window_count > 0 &&
       model.value.view_count > 0) {
     const TimuiBorlandWindowState *mw =

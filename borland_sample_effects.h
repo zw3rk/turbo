@@ -1,4 +1,5 @@
-/* App-owned file, lifecycle and compiler effects after accepted model update.
+/* Central action router and effect handler for file I/O, compilation,
+ * debugging, dialogs, and docks after accepted workbench model updates.
  * SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 #ifndef TIMUI_BORLAND_SAMPLE_EFFECTS_H
@@ -354,7 +355,7 @@ static int sample_save_(SampleApp *app,
     char output[TURBO_C_PATH_BYTES + 32u];
     bool run = action->request.command_id == SAMPLE_RUN;
     const char *executable = output;
-    int n = snprintf(output, sizeof output, "%s.out", file->path);
+    int n = 0;
     TurboCJobOptions options = {app->args.compile_timeout_ms, 80,
                                 TURBO_C_OUTPUT_BYTES};
     if (run) {
@@ -364,6 +365,8 @@ static int sample_save_(SampleApp *app,
         return 1;
       }
       executable = app->run_executable;
+    } else {
+      n = snprintf(output, sizeof output, "%s.out", file->path);
     }
     const SampleLanguageProfile *lang = sample_app_language_(app, file->path);
     const char *cc = sample_lang_compiler_(lang);

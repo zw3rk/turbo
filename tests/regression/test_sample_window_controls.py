@@ -37,12 +37,17 @@ class WindowControls(unittest.TestCase):
                     def mouse(code, x, y, release=False):
                         return f"\x1b[<{code};{x + 1};{y + 1}{'m' if release else 'M'}".encode()
 
-                    def drag(dy, outside=False):
-                        x, y = circles()[-1]
-                        x = screen()[y].index(path.name) + len(path.name) // 2
+                    def drag(dy, outside=False, expected=None):
+                        lines = screen()
+                        x, y = [(line.index("[●]") + 1, row)
+                                for row, line in enumerate(lines) if "[●]" in line][-1]
+                        x = lines[y].index(path.name) + len(path.name) // 2
                         release_y = 100 if outside else y + dy
                         os.write(fd, mouse(0, x, y) + mouse(32, x, y + dy)
                                  + mouse(0, x, release_y, True))
+                        if expected is not None:
+                            self.assertTrue(fixture.wait(
+                                fd, wire, lambda: circles()[-1][1] == expected))
                         fixture.settle(fd, wire)
                         return circles()[-1][1]
 
@@ -69,8 +74,8 @@ class WindowControls(unittest.TestCase):
                           f"drag=({screen()[initial_y].index(path.name) + len(path.name) // 2}, "
                           f"{initial_y})", flush=True)
                     self.assertEqual(drag(5), initial_y)
-                    self.assertEqual(drag(-2), initial_y - 2)
-                    self.assertEqual(drag(2), initial_y)
+                    self.assertEqual(drag(-2, expected=initial_y - 2), initial_y - 2)
+                    self.assertEqual(drag(2, expected=initial_y), initial_y)
                     for _ in range(16):
                         self.assertEqual(drag(5, outside=True), initial_y)
                     self.assertEqual(path.read_bytes(), original)

@@ -16,25 +16,13 @@ static int sample_search_ack_(SampleApp *app) {
     goto stale;
   if (!sample_model_(app, &model))
     goto retry;
-  if (model.value.workspace.barrier.status !=
-          TIMUI_BORLAND_BARRIER_UNRESOLVED ||
-      model.value.workspace.barrier.id != search->barrier_id ||
-      model.value.workspace.barrier.event_id != search->event_id)
-    goto stale;
-  if (model.value.workspace.epoch == UINT64_MAX)
-    goto stale;
-  sample_remove_modal_(app, &model);
-  ++model.value.workspace.epoch;
-  result = timui_borland_workbench_editor_barrier_ack(
-      app->workbench, search->barrier_id, search->event_id, true,
-      model.value.workspace.epoch, &model.value);
+  result =
+      sample_barrier_ack_(app, &model, search->barrier_id, search->event_id);
   if (result == TIMUI_BORLAND_OUT_OF_MEMORY || result == TIMUI_BORLAND_BUSY)
     goto retry;
   if (result != TIMUI_BORLAND_OK)
     goto stale;
-  (void)timui_borland_text_destroy(&app->path_document);
-  app->path_id = 0;
-  app->modal = false;
+  sample_close_modal_(app);
   memset(search, 0, sizeof *search);
   return 1;
 retry:

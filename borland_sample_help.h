@@ -25,57 +25,7 @@ static int sample_help_(SampleApp *app, SampleModel *model,
   int n;
   if (app->help_visible)
     return sample_close_(app, model, action);
-  for (i = 0; i < sizeof ids / sizeof ids[0] + (prof->has_toolchain ? 3u : 0u);
-       ++i) {
-    uint64_t id = i < sizeof ids / sizeof ids[0]         ? ids[i]
-                  : i == sizeof ids / sizeof ids[0]      ? SAMPLE_COMPILE
-                  : i == sizeof ids / sizeof ids[0] + 1u ? SAMPLE_RUN
-                                                         : SAMPLE_CANCEL;
-    TimuiBorlandCommand command;
-    if (timui_borland_workbench_editor_command(app->workbench, id, &command) !=
-        TIMUI_BORLAND_OK)
-      return 0;
-    n = snprintf(text + at, sizeof text - at, "%.*s%s%.*s\n",
-                 (int)command.shortcut.len,
-                 command.shortcut.ptr ? command.shortcut.ptr : "",
-                 command.shortcut.len ? "  " : "Menu: ", (int)command.label.len,
-                 command.label.ptr);
-    if (n < 0 || (size_t)n >= sizeof text - at)
-      return 0;
-    at += (size_t)n;
-  }
-  n = snprintf(
-      text + at, sizeof text - at,
-      "\nF4 Go to Cursor / F7 Trace Into / F8 Step Over:\n"
-      "debugger requires an interactive TTY session.\n"
-      "%s"
-      "%sF11/F12 Undo/Redo are sample extensions.\n"
-      "Reopen: File menu. Cancel compiler: Compile menu.\n"
-      "Alt-0 Workspace / Alt-E Ed / Alt-M Messages toggle docks.\n"
-      "Alt-A Ask Ed (OpenCode deepseek-v4.1-flash-free).\n"
-      "Alt-F/S/C/W/H or F10 opens menus; [x]/Alt-F3/Esc closes dialogs.\n"
-      "Use arrows/PgUp/PgDn to scroll this Help.\n",
-      prof->has_toolchain
-          ? "Run uses terminal input; Ctrl-C stops the program.\n"
-            "Enter returns from its user screen to the IDE.\n"
-          : "Ctrl-F9 Run: unavailable in the editor.\n",
-      prof->has_toolchain ? "Alt-F9 also invokes Make (single-file build).\n"
-                          : "");
-  if (n < 0 || (size_t)n >= sizeof text - at)
-    return 0;
-  at += (size_t)n;
-  if (app->args.emacs_keys) {
-    n = snprintf(text + at, sizeof text - at,
-                 "\nEmacs: Ctrl-A/E line start/end; Ctrl-B/F left/right.\n"
-                 "Ctrl-P/N up/down; Ctrl-D delete; Ctrl-K kill line.\n"
-                 "Ctrl-Y paste; Ctrl-W/Alt-W cut/copy; Alt-B/F words.\n"
-                 "One clipboard; no kill ring.\n");
-    if (n < 0 || (size_t)n >= sizeof text - at)
-      return 0;
-    at += (size_t)n;
-  }
   if (app->run_supported) {
-    at = 0;
     n = snprintf(
         text, sizeof text,
         "  --- File & Workspace -------------------------------------------\n"
@@ -94,8 +44,8 @@ static int sample_help_(SampleApp *app, SampleModel *model,
         "  --- Intelligence (LSP / AST) & Debugger ------------------------\n"
         "  Ctrl-Space  Complete symbol      Alt-O       Symbol Outline\n"
         "  Alt-G       Go to Definition     Alt-I       Hover type / docs\n"
-        "  Ctrl-F8     Toggle Breakpoint    F4          Go to Cursor (LLDB)\n"
-        "  F7          Trace Into (LLDB)    F8          Step Over (LLDB)\n"
+        "  Ctrl-F8     Toggle Breakpoint    F4          Go to Cursor\n"
+        "  F7          Trace Into           F8          Step Over\n"
         "\n"
         "  --- Compiler, Run & Docks --------------------------------------\n"
         "  F9 / Alt-F9 Compile / Make       Ctrl-F9     %s\n"
@@ -113,6 +63,57 @@ static int sample_help_(SampleApp *app, SampleModel *model,
     if (n < 0 || (size_t)n >= sizeof text)
       return 0;
     at = (size_t)n;
+  } else {
+    for (i = 0;
+         i < sizeof ids / sizeof ids[0] + (prof->has_toolchain ? 3u : 0u);
+         ++i) {
+      uint64_t id = i < sizeof ids / sizeof ids[0]         ? ids[i]
+                    : i == sizeof ids / sizeof ids[0]      ? SAMPLE_COMPILE
+                    : i == sizeof ids / sizeof ids[0] + 1u ? SAMPLE_RUN
+                                                           : SAMPLE_CANCEL;
+      TimuiBorlandCommand command;
+      if (timui_borland_workbench_editor_command(app->workbench, id,
+                                                 &command) != TIMUI_BORLAND_OK)
+        return 0;
+      n = snprintf(text + at, sizeof text - at, "%.*s%s%.*s\n",
+                   (int)command.shortcut.len,
+                   command.shortcut.ptr ? command.shortcut.ptr : "",
+                   command.shortcut.len ? "  " : "Menu: ",
+                   (int)command.label.len, command.label.ptr);
+      if (n < 0 || (size_t)n >= sizeof text - at)
+        return 0;
+      at += (size_t)n;
+    }
+    n = snprintf(
+        text + at, sizeof text - at,
+        "\nF4 Go to Cursor / F7 Trace Into / F8 Step Over:\n"
+        "debugger requires an interactive TTY session.\n"
+        "%s"
+        "%sF11/F12 Undo/Redo are sample extensions.\n"
+        "Reopen: File menu. Cancel compiler: Compile menu.\n"
+        "Alt-0 Workspace / Alt-E Ed / Alt-M Messages toggle docks.\n"
+        "Alt-A Ask Ed (OpenCode deepseek-v4.1-flash-free).\n"
+        "Alt-F/S/C/W/H or F10 opens menus; [x]/Alt-F3/Esc closes dialogs.\n"
+        "Use arrows/PgUp/PgDn to scroll this Help.\n",
+        prof->has_toolchain
+            ? "Run uses terminal input; Ctrl-C stops the program.\n"
+              "Enter returns from its user screen to the IDE.\n"
+            : "Ctrl-F9 Run: unavailable in the editor.\n",
+        prof->has_toolchain ? "Alt-F9 also invokes Make (single-file build).\n"
+                            : "");
+    if (n < 0 || (size_t)n >= sizeof text - at)
+      return 0;
+    at += (size_t)n;
+    if (app->args.emacs_keys) {
+      n = snprintf(text + at, sizeof text - at,
+                   "\nEmacs: Ctrl-A/E line start/end; Ctrl-B/F left/right.\n"
+                   "Ctrl-P/N up/down; Ctrl-D delete; Ctrl-K kill line.\n"
+                   "Ctrl-Y paste; Ctrl-W/Alt-W cut/copy; Alt-B/F words.\n"
+                   "One clipboard; no kill ring.\n");
+      if (n < 0 || (size_t)n >= sizeof text - at)
+        return 0;
+      at += (size_t)n;
+    }
   }
   if (!sample_dialog_(app, model, action,
                       app->run_supported ? SAMPLE_SPAN("Help")

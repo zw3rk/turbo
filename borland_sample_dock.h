@@ -682,10 +682,10 @@ static void sample_ed_config_load_(SampleApp *app) {
   fclose(fp);
 }
 
-static int sample_ed_poll_(SampleApp *app) {
+static void sample_ed_poll_(SampleApp *app) {
   size_t old = app->ed.len;
   if (app->ed.job.state == TURBO_C_JOB_IDLE)
-    return 1;
+    return;
   TurboCResult poll_res = turbo_c_job_poll(&app->ed.job, timui_now_ms());
   if (poll_res == TURBO_C_IO_ERROR)
     sample_log_message_(app, "Ed poll: I/O failure");
@@ -736,10 +736,9 @@ static int sample_ed_poll_(SampleApp *app) {
       app->ed.len = sizeof(no_resp) - 1u;
     }
     if (turbo_c_job_release(&app->ed.job) != TURBO_C_OK)
-      return 0;
+      return;
     timui_request_redraw(app->ui);
   }
-  return 1;
 }
 
 static bool sample_ed_is_macos_option_hotkey_(uint32_t cp) {
@@ -964,8 +963,7 @@ static void sample_ed_config_handle_(SampleApp *app, TimuiFrame *frame) {
 
 static void sample_paint_ed_config_(SampleApp *app, TimuiCellBuffer *buffer,
                                     const TimuiBorlandWindowState *mw) {
-  /* Multi-field Configure Ed form card (only field values are editable).
-   */
+  /* Multi-field Configure Ed form card (only field values are editable). */
   if (app->ed.config_visible && mw->rect.h >= 11 && mw->rect.w >= 36) {
     static const char *const labels[3] = {
         "Endpoint:", "API Key :", "Model ID:"};

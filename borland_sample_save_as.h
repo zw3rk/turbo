@@ -69,22 +69,12 @@ static int sample_save_as_ack_(SampleApp *app) {
   if (!save->model_acked) {
     if (!sample_model_(app, &model))
       goto retry;
-    if (model.value.workspace.barrier.status !=
-            TIMUI_BORLAND_BARRIER_UNRESOLVED ||
-        model.value.workspace.barrier.id != save->barrier_id ||
-        model.value.workspace.barrier.event_id != save->event_id ||
-        model.value.workspace.epoch == UINT64_MAX)
-      goto failed;
-    sample_remove_modal_(app, &model);
     for (i = 0; i < model.value.view_count; ++i)
       if (model.views[i].state.document_id == file->id &&
           model.views[i].state.document_generation == file->generation)
         model.views[i].title =
             (TimuiBorlandSpan){save->title, strlen(save->title)};
-    ++model.value.workspace.epoch;
-    result = timui_borland_workbench_editor_barrier_ack(
-        app->workbench, save->barrier_id, save->event_id, true,
-        model.value.workspace.epoch, &model.value);
+    result = sample_barrier_ack_(app, &model, save->barrier_id, save->event_id);
     if (result == TIMUI_BORLAND_OUT_OF_MEMORY || result == TIMUI_BORLAND_BUSY)
       goto retry;
     if (result != TIMUI_BORLAND_OK)
@@ -105,9 +95,7 @@ static int sample_save_as_ack_(SampleApp *app) {
   }
   if (!sample_refresh_files_(app))
     goto retry;
-  (void)timui_borland_text_destroy(&app->path_document);
-  app->path_id = 0;
-  app->modal = false;
+  sample_close_modal_(app);
   timui_borland_text_snapshot_release(&save->snapshot);
   memset(save, 0, sizeof *save);
   sample_message_(app, "Saved As exact requested snapshot", false);
@@ -137,7 +125,6 @@ static int sample_save_as_submit_(SampleApp *app, SampleModel *model,
   TurboCSaveReceipt receipt;
   TurboCResult result;
   char path[TURBO_C_PATH_BYTES + 1u];
-  size_t i;
   const char *message = "Save As refused: stale or read-only source";
   if (!app->modal || !app->path_document || !save->snapshot || !file ||
       !sample_save_as_origin_(model, &save->origin) ||
@@ -151,10 +138,8 @@ static int sample_save_as_submit_(SampleApp *app, SampleModel *model,
           TIMUI_BORLAND_OK ||
       !prompt.length || prompt.length > TURBO_C_PATH_BYTES)
     goto refused;
-  for (i = 0; i < prompt.length; ++i)
-    if ((unsigned char)prompt.bytes.ptr[i] < 32u ||
-        (unsigned char)prompt.bytes.ptr[i] == 127u)
-      goto refused;
+  if (!sample_path_printable_(prompt.bytes.ptr, prompt.length))
+    goto refused;
   memcpy(path, prompt.bytes.ptr, prompt.length);
   path[prompt.length] = 0;
   message = "Save As refused: path belongs to another opened buffer";

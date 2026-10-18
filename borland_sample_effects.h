@@ -9,6 +9,22 @@ static int sample_remove_modal_(SampleApp *app, SampleModel *model) {
   model->value.workspace.modal_scope = 0;
   return 1;
 }
+static TimuiBorlandResult sample_barrier_ack_(SampleApp *app,
+                                              SampleModel *model,
+                                              uint64_t barrier_id,
+                                              uint64_t event_id) {
+  if (model->value.workspace.barrier.status !=
+          TIMUI_BORLAND_BARRIER_UNRESOLVED ||
+      model->value.workspace.barrier.id != barrier_id ||
+      model->value.workspace.barrier.event_id != event_id ||
+      model->value.workspace.epoch == UINT64_MAX)
+    return TIMUI_BORLAND_LIMIT;
+  sample_remove_modal_(app, model);
+  ++model->value.workspace.epoch;
+  return timui_borland_workbench_editor_barrier_ack(
+      app->workbench, barrier_id, event_id, true, model->value.workspace.epoch,
+      &model->value);
+}
 static int sample_confirm_(SampleApp *app, SampleFile *file, int kind) {
   TimuiBorlandTextSnapshot source;
   if (!timui_borland_text_dirty(file->text))
@@ -62,6 +78,10 @@ static int sample_confirm_quit_(SampleApp *app) {
   sample_message_(app, "Unsaved changes: F2 saves; repeat Quit to discard all",
                   false);
   return 0;
+}
+static inline bool sample_has_open_path_(const SampleApp *app,
+                                         const char *path) {
+  return sample_file_by_path_((SampleApp *)app, path) != NULL;
 }
 static int sample_dialog_(SampleApp *app, SampleModel *model,
                           const TimuiBorlandWorkbenchAction *action,
@@ -188,7 +208,6 @@ static int sample_open_path_(SampleApp *app, SampleModel *model,
                              const TimuiBorlandWorkbenchAction *action,
                              TimuiBorlandSpan path, bool from_modal) {
   SampleFile candidate, *existing = NULL;
-  size_t i;
   if (from_modal) {
     if (!app->modal || !app->path_document)
       return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
@@ -200,10 +219,8 @@ static int sample_open_path_(SampleApp *app, SampleModel *model,
       sample_source_views_(app, model) >= SAMPLE_VIEWS)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   if (from_modal) {
-    for (i = 0; i < path.len; ++i)
-      if ((unsigned char)path.ptr[i] < 0x20u ||
-          (unsigned char)path.ptr[i] == 0x7fu)
-        return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+    if (!sample_path_printable_(path.ptr, path.len))
+      return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   } else {
     if (memchr(path.ptr, 0, path.len))
       return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
@@ -244,11 +261,8 @@ static int sample_open_path_(SampleApp *app, SampleModel *model,
   }
   if (!existing)
     app->files[app->file_count++] = candidate;
-  if (from_modal) {
-    (void)timui_borland_text_destroy(&app->path_document);
-    app->modal = false;
-    app->path_id = 0;
-  }
+  if (from_modal)
+    sample_close_modal_(app);
   sample_message_(app, from_modal ? "Opened file" : "Opened sidebar file",
                   false);
   return sample_refresh_files_(app);
@@ -296,6 +310,7 @@ static int sample_reopen_(SampleApp *app, SampleModel *model,
   for (i = 0; i < model->value.view_count; ++i)
     if (model->views[i].state.document_id == file->id) {
       TimuiBorlandEditorState state = model->views[i].state;
+      TimuiBorlandWindowState *win;
       if (state.generation == UINT64_MAX ||
           model->views[i].epoch == UINT64_MAX ||
           timui_borland_editor_state_init(
@@ -303,15 +318,12 @@ static int sample_reopen_(SampleApp *app, SampleModel *model,
               &model->views[i].state) != TIMUI_BORLAND_OK)
         goto failed;
       ++model->views[i].epoch;
-    }
-  for (i = 0; i < model->value.workspace.window_count; ++i) {
-    size_t j;
-    for (j = 0; j < model->value.view_count; ++j)
-      if (model->windows[i].view_id == model->views[j].state.view_id) {
-        model->windows[i].view_generation = model->views[j].state.generation;
-        model->windows[i].focus_generation = model->views[j].state.generation;
+      win = sample_window_by_view_(model, state.view_id);
+      if (win) {
+        win->view_generation = model->views[i].state.generation;
+        win->focus_generation = model->views[i].state.generation;
       }
-  }
+    }
   sample_active_(model, model->value.workspace.active_window);
   if (sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK)
     goto failed;
@@ -337,8 +349,7 @@ static int sample_close_(SampleApp *app, SampleModel *model,
     sample_remove_modal_(app, model);
     if (sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK)
       return 0;
-    (void)timui_borland_text_destroy(&app->path_document);
-    sample_reset_modal_flags_(app);
+    sample_close_modal_(app);
     timui_borland_text_snapshot_release(&app->save_as.snapshot);
     memset(&app->save_as, 0, sizeof app->save_as);
     if (!app->error[0])
@@ -477,20 +488,16 @@ static int sample_save_(SampleApp *app,
       executable = app->run_executable;
     }
     const SampleLanguageProfile *lang = sample_app_language_(app, file->path);
-    const char *cc = NULL;
-    const char *cflags =
-        getenv(lang && lang->cflags_env ? lang->cflags_env : "CFLAGS");
-    if (lang && lang->compiler_env && strcmp(lang->compiler_env, "CC") != 0) {
-      const char *env_cc = getenv(lang->compiler_env);
-      cc = env_cc ? env_cc : lang->compiler_bin;
-    }
+    const char *cc = sample_lang_compiler_(lang);
+    const char *cflags = sample_lang_cflags_(lang);
     if (n < 0 || (size_t)n >= sizeof output ||
         turbo_c_job_start(&app->job, cc, cflags, file->path, executable,
                           options, timui_now_ms()) != TURBO_C_OK) {
       if (run)
         sample_run_artifact_remove_(app);
       sample_message_(
-          app, "Compile refused: invalid CC/CFLAGS or spawn failure", true);
+          app, "Compile refused: invalid compiler/flags or spawn failure",
+          true);
       return 1;
     }
     /* Ordinary saved-file semantics, not a hermetic build. Later app-observed
@@ -545,11 +552,7 @@ static int sample_save_(SampleApp *app,
       ++app->dbg.steps;
     }
     turbo_c_job_reset(&app->dbg.job, timui_now_ms());
-    const char *cc = NULL;
-    if (lang->compiler_env && strcmp(lang->compiler_env, "CC") != 0) {
-      const char *env_cc = getenv(lang->compiler_env);
-      cc = env_cc ? env_cc : lang->compiler_bin;
-    }
+    const char *cc = sample_lang_compiler_(lang);
     if (turbo_c_debug_step_start_lang(
             &app->dbg.job, cc, lang->debugger_bin, file->path, stop_line,
             app->dbg.steps, step_into, options, timui_now_ms()) == TURBO_C_OK) {
@@ -558,12 +561,13 @@ static int sample_save_(SampleApp *app,
         app->dock_bottom = true;
       sample_message_(app,
                       action->request.command_id == SAMPLE_DBG_RUN_CURSOR
-                          ? "Debugger: running to cursor (LLDB)..."
-                      : step_into ? "Debugger: tracing into (LLDB)..."
-                                  : "Debugger: stepping over (LLDB)...",
+                          ? "Debugger: running to cursor..."
+                      : step_into ? "Debugger: tracing into..."
+                                  : "Debugger: stepping over...",
                       false);
     } else {
-      sample_message_(app, "Debugger: failed to spawn LLDB / compiler", true);
+      sample_message_(app, "Debugger: failed to spawn debugger / compiler",
+                      true);
     }
     return 1;
   }
@@ -728,10 +732,7 @@ sample_configure_ed_submit_(SampleApp *app, SampleModel *model,
   if (app->run_supported)
     sample_ed_config_save_(app);
   sample_log_message_(app, "Ed configured");
-  (void)timui_borland_text_destroy(&app->path_document);
-  app->modal = false;
-  app->ed.config_visible = false;
-  app->path_id = 0;
+  sample_close_modal_(app);
   return 1;
 }
 
@@ -972,10 +973,7 @@ static int sample_outline_submit_(SampleApp *app, SampleModel *model,
   }
   if (sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK)
     return 0;
-  (void)timui_borland_text_destroy(&app->path_document);
-  app->modal = false;
-  app->outline.visible = false;
-  app->path_id = 0;
+  sample_close_modal_(app);
   if (valid) {
     char msg[128];
     (void)snprintf(msg, sizeof msg, "Jumped to %s (line %zu)", sym_name,

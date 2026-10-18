@@ -310,23 +310,32 @@ static SampleFile *sample_file_(SampleApp *app, uint64_t id,
       return &app->files[i];
   return NULL;
 }
+static TimuiBorlandWorkbenchEditorView *sample_view_by_id_(SampleModel *model,
+                                                           uint64_t view_id) {
+  size_t i;
+  if (!model || !view_id)
+    return NULL;
+  for (i = 0; i < model->value.view_count; ++i)
+    if (model->views[i].state.view_id == view_id)
+      return &model->views[i];
+  return NULL;
+}
 static TimuiBorlandWorkbenchEditorView *
 sample_editor_view_for_win_(SampleApp *app, SampleModel *model,
                             TimuiBorlandWindowState *win,
                             SampleFile **out_file) {
-  size_t j;
+  TimuiBorlandWorkbenchEditorView *v;
+  SampleFile *f;
   if (!win || win->scope_id != 1u)
     return NULL;
-  for (j = 0; j < model->value.view_count; ++j) {
-    if (model->views[j].state.view_id == win->view_id) {
-      SampleFile *f = sample_file_(app, model->views[j].state.document_id,
-                                   model->views[j].state.document_generation);
-      if (f) {
-        if (out_file)
-          *out_file = f;
-        return &model->views[j];
-      }
-    }
+  v = sample_view_by_id_(model, win->view_id);
+  if (!v)
+    return NULL;
+  f = sample_file_(app, v->state.document_id, v->state.document_generation);
+  if (f) {
+    if (out_file)
+      *out_file = f;
+    return v;
   }
   return NULL;
 }
@@ -402,6 +411,19 @@ static void sample_reset_modal_flags_(SampleApp *app) {
   app->modal = app->help_visible = app->about_visible = app->ed.config_visible =
       app->outline.visible = app->complete.visible = false;
   app->path_id = 0;
+}
+
+static inline void sample_close_modal_(SampleApp *app) {
+  (void)timui_borland_text_destroy(&app->path_document);
+  sample_reset_modal_flags_(app);
+}
+
+static inline bool sample_path_printable_(const char *s, size_t len) {
+  size_t i;
+  for (i = 0; i < len; ++i)
+    if ((unsigned char)s[i] < 0x20u || (unsigned char)s[i] == 0x7fu)
+      return false;
+  return true;
 }
 static void sample_message_(SampleApp *app, const char *message, bool failed) {
   size_t n = strlen(message);
@@ -613,27 +635,18 @@ sample_enabled_(void *userdata,
     return app->modal && !app->help_visible;
   if (command == SAMPLE_MODAL_CANCEL)
     return app->modal;
-  if (app->modal &&
-      (command == SAMPLE_ABOUT || command == SAMPLE_ASK_ED ||
-       command == SAMPLE_CONFIGURE_ED || command == SAMPLE_COMPLETE ||
-       command == SAMPLE_GOTO_DEF || command == SAMPLE_HOVER ||
-       command == SAMPLE_OUTLINE || command == SAMPLE_DBG_BREAKPOINT ||
-       command == SAMPLE_DBG_STEP_OVER || command == SAMPLE_DBG_STEP_INTO ||
-       command == SAMPLE_DBG_RUN_CURSOR || command == SAMPLE_OPEN ||
-       command == SAMPLE_SAVE_AS || command == SAMPLE_REOPEN ||
-       command == SAMPLE_QUIT || command == SAMPLE_COMPILE ||
-       command == SAMPLE_RUN || command == TIMUI_BORLAND_COMMAND_SAVE ||
-       command == TIMUI_BORLAND_COMMAND_FIND ||
-       command == TIMUI_BORLAND_COMMAND_REPLACE ||
-       command == TIMUI_BORLAND_COMMAND_TILE ||
-       command == TIMUI_BORLAND_COMMAND_CASCADE || command == SAMPLE_STACK ||
-       sample_dock_command_(command) ||
-       command == TIMUI_BORLAND_COMMAND_NEXT_WINDOW ||
-       command == TIMUI_BORLAND_COMMAND_PREVIOUS_WINDOW))
-    return false;
   if (command == SAMPLE_CANCEL)
     return app->job.state == TURBO_C_JOB_RUNNING ||
            app->job.state == TURBO_C_JOB_STOPPING;
+  if (app->modal &&
+      (command >= SAMPLE_OPEN || command == TIMUI_BORLAND_COMMAND_SAVE ||
+       command == TIMUI_BORLAND_COMMAND_FIND ||
+       command == TIMUI_BORLAND_COMMAND_REPLACE ||
+       command == TIMUI_BORLAND_COMMAND_TILE ||
+       command == TIMUI_BORLAND_COMMAND_CASCADE ||
+       command == TIMUI_BORLAND_COMMAND_NEXT_WINDOW ||
+       command == TIMUI_BORLAND_COMMAND_PREVIOUS_WINDOW))
+    return false;
   if (command == TIMUI_BORLAND_COMMAND_SAVE || command == SAMPLE_SAVE_AS)
     return context->writable;
   if (command == SAMPLE_COMPILE || command == SAMPLE_RUN)
@@ -716,7 +729,7 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
       SAMPLE_APP_CMD_(SAMPLE_QUIT, "Quit", SAMPLE_SPAN("Close the application"),
                       SAMPLE_SPAN("Alt-X"), 'X'),
       SAMPLE_SAVE_CMD_(SAMPLE_COMPILE, "Make",
-                       SAMPLE_SPAN("Save then compile and link with CC"),
+                       SAMPLE_SPAN("Save then compile and link"),
                        SAMPLE_SPAN("F9"), 'M'),
       SAMPLE_SAVE_CMD_(SAMPLE_RUN, "Run",
                        SAMPLE_SPAN("Save, build and run with terminal input"),
@@ -796,8 +809,7 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
       {SAMPLE_DOCK_LEFT, 0, TIMUI_KEY_UNKNOWN, '0', TIMUI_MOD_ALT, false},
       {SAMPLE_DOCK_RIGHT, 0, TIMUI_KEY_UNKNOWN, 'e', TIMUI_MOD_ALT, false},
       {SAMPLE_ASK_ED, 0, TIMUI_KEY_UNKNOWN, 'a', TIMUI_MOD_ALT, false},
-      /* Alt-M, not Alt-F3 or F6: those already close a window and cycle
-       * windows. */
+      /* Alt-M toggles Bottom Dock (Messages). */
       {SAMPLE_DOCK_BOTTOM, 0, TIMUI_KEY_UNKNOWN, 'm', TIMUI_MOD_ALT, false},
       {TIMUI_BORLAND_COMMAND_NEXT_WINDOW, 0, TIMUI_KEY_UNKNOWN, 'n',
        TIMUI_MOD_ALT, false},
@@ -911,9 +923,9 @@ static inline int sample_create_(SampleApp *app, TimuiRect bounds) {
 
 static int sample_job_poll_(SampleApp *app) {
   size_t old = app->tool_len;
-  (void)sample_ed_poll_(app);
-  (void)sample_lsp_poll_(app);
-  (void)sample_dbg_poll_(app);
+  sample_ed_poll_(app);
+  sample_lsp_poll_(app);
+  sample_dbg_poll_(app);
   if (app->job.state == TURBO_C_JOB_IDLE)
     return 1;
   TurboCResult poll_res = turbo_c_job_poll(&app->job, timui_now_ms());
@@ -934,22 +946,23 @@ static int sample_job_poll_(SampleApp *app) {
       if (app->compile_outcome == TURBO_C_JOB_EXITED && !app->compile_exit)
         app->run_phase = SAMPLE_RUN_READY;
       else {
+        const char *msg;
+        char message[128];
+        bool failed = true;
         if (app->compile_outcome == TURBO_C_JOB_CANCELLED) {
-          sample_message_(app, "Run build cancelled", false);
-          sample_log_message_(app, "Run build cancelled");
-        } else if (app->compile_outcome == TURBO_C_JOB_TIMED_OUT) {
-          sample_message_(app, "Run build timed out", true);
-          sample_log_message_(app, "Run build timed out");
-        } else if (app->compile_outcome == TURBO_C_JOB_IO_FAILED) {
-          sample_message_(app, "Run build I/O failure", true);
-          sample_log_message_(app, "Run build I/O failure");
-        } else {
-          char message[128];
+          msg = "Run build cancelled";
+          failed = false;
+        } else if (app->compile_outcome == TURBO_C_JOB_TIMED_OUT)
+          msg = "Run build timed out";
+        else if (app->compile_outcome == TURBO_C_JOB_IO_FAILED)
+          msg = "Run build I/O failure";
+        else {
           (void)snprintf(message, sizeof message, "Run build failed: %d",
                          app->compile_exit);
-          sample_message_(app, message, true);
-          sample_log_message_(app, message);
+          msg = message;
         }
+        sample_message_(app, msg, failed);
+        sample_log_message_(app, msg);
         if (app->run_supported)
           app->dock_bottom = true;
         sample_run_artifact_remove_(app);
@@ -970,35 +983,19 @@ static int sample_job_poll_(SampleApp *app) {
 }
 static int sample_command_help_(SampleApp *app, TimuiFrame *frame,
                                 TimuiRect rect, TimuiStyle style) {
-  static const uint64_t editor[] = {SAMPLE_HELP,
-                                    TIMUI_BORLAND_COMMAND_SAVE,
-                                    SAMPLE_OPEN,
-                                    TIMUI_BORLAND_COMMAND_CLOSE,
-                                    TIMUI_BORLAND_COMMAND_NEXT_WINDOW,
-                                    TIMUI_BORLAND_COMMAND_ZOOM,
-                                    TIMUI_BORLAND_COMMAND_MENU,
-                                    SAMPLE_QUIT};
-  static const uint64_t turbo[] = {SAMPLE_HELP,
-                                   TIMUI_BORLAND_COMMAND_SAVE,
-                                   SAMPLE_OPEN,
-                                   TIMUI_BORLAND_COMMAND_CLOSE,
-                                   TIMUI_BORLAND_COMMAND_NEXT_WINDOW,
-                                   SAMPLE_COMPILE,
-                                   TIMUI_BORLAND_COMMAND_MENU,
-                                   SAMPLE_QUIT};
-  static const uint64_t readonly[] = {SAMPLE_HELP,
-                                      SAMPLE_OPEN,
-                                      TIMUI_BORLAND_COMMAND_CLOSE,
-                                      TIMUI_BORLAND_COMMAND_NEXT_WINDOW,
-                                      TIMUI_BORLAND_COMMAND_MENU,
-                                      SAMPLE_QUIT};
+  uint64_t ids[8];
+  size_t count = 0;
   bool has_toolchain = sample_app_profile_(app)->has_toolchain;
-  const uint64_t *ids = app->args.read_only ? readonly
-                        : has_toolchain     ? turbo
-                                            : editor;
-  size_t count = app->args.read_only ? sizeof readonly / sizeof readonly[0]
-                 : has_toolchain     ? sizeof turbo / sizeof turbo[0]
-                                     : sizeof editor / sizeof editor[0];
+  ids[count++] = SAMPLE_HELP;
+  if (!app->args.read_only)
+    ids[count++] = TIMUI_BORLAND_COMMAND_SAVE;
+  ids[count++] = SAMPLE_OPEN;
+  ids[count++] = TIMUI_BORLAND_COMMAND_CLOSE;
+  ids[count++] = TIMUI_BORLAND_COMMAND_NEXT_WINDOW;
+  if (!app->args.read_only)
+    ids[count++] = has_toolchain ? SAMPLE_COMPILE : TIMUI_BORLAND_COMMAND_ZOOM;
+  ids[count++] = TIMUI_BORLAND_COMMAND_MENU;
+  ids[count++] = SAMPLE_QUIT;
   TimuiTextSpan spans[32];
   TimuiTextBlockOptions options = {TIMUI_TEXT_WRAP_NONE, TIMUI_TEXT_ALIGN_START,
                                    1};

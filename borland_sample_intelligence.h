@@ -38,18 +38,17 @@ static inline bool sample_kw_match_(const char *s, size_t len,
   return false;
 }
 
+static const char *const sample_c11_keywords_[] = {
+    "include",  "define",   "ifdef",   "ifndef", "endif",  "pragma", "struct",
+    "typedef",  "enum",     "union",   "static", "inline", "const",  "unsigned",
+    "uint64_t", "uint32_t", "size_t",  "int",    "char",   "void",   "bool",
+    "true",     "false",    "NULL",    "return", "sizeof", "switch", "case",
+    "break",    "continue", "default", "while",  "for",    "if",     "else"};
+
 static bool sample_intel_is_c_keyword_(const char *s, size_t len) {
-  static const char *const kw[] = {"if",       "else",     "for",
-                                   "while",    "do",       "switch",
-                                   "case",     "default",  "break",
-                                   "continue", "return",   "goto",
-                                   "sizeof",   "typeof",   "alignof",
-                                   "_Alignof", "_Generic", "_Static_assert",
-                                   "typedef",  "struct",   "union",
-                                   "enum",     "static",   "extern",
-                                   "inline",   "const",    "volatile",
-                                   "restrict", "register", "auto"};
-  return sample_kw_match_(s, len, kw, sizeof(kw) / sizeof(kw[0]));
+  return sample_kw_match_(s, len, sample_c11_keywords_,
+                          sizeof(sample_c11_keywords_) /
+                              sizeof(sample_c11_keywords_[0]));
 }
 
 static void sample_intel_copy_trimmed_(char *dst, size_t cap, const char *src,
@@ -253,22 +252,9 @@ static size_t sample_outline_parse_(const TimuiBorlandTextSnapshot *snap,
 }
 
 static const char *sample_symbol_kind_tag_(SampleSymbolKind kind) {
-  switch (kind) {
-  case SAMPLE_SYM_FUNCTION:
-    return "fn";
-  case SAMPLE_SYM_STRUCT:
-    return "struct";
-  case SAMPLE_SYM_ENUM:
-    return "enum";
-  case SAMPLE_SYM_TYPEDEF:
-    return "type";
-  case SAMPLE_SYM_MACRO:
-    return "macro";
-  case SAMPLE_SYM_HEADER:
-    return "hdr";
-  default:
-    return "sym";
-  }
+  static const char *const tags[] = {"fn",   "struct", "enum",
+                                     "type", "macro",  "hdr"};
+  return (size_t)kind < sizeof(tags) / sizeof(tags[0]) ? tags[kind] : "sym";
 }
 
 static size_t sample_intel_word_at_lang_(const SampleLanguageProfile *lang,
@@ -361,13 +347,6 @@ static const SampleStdDoc sample_std_docs_[] = {
     {"main", "int main(int argc, char **argv) — Program entry point"}};
 
 static const char *const sample_c11_extensions_[] = {".c", ".h", NULL};
-
-static const char *const sample_c11_keywords_[] = {
-    "include",  "define",   "ifdef",   "ifndef", "endif",  "pragma", "struct",
-    "typedef",  "enum",     "union",   "static", "inline", "const",  "unsigned",
-    "uint64_t", "uint32_t", "size_t",  "int",    "char",   "void",   "bool",
-    "true",     "false",    "NULL",    "return", "sizeof", "switch", "case",
-    "break",    "continue", "default", "while",  "for",    "if",     "else"};
 
 static const SampleLanguageProfile sample_language_c11_ = {
     "C11",
@@ -625,9 +604,9 @@ sample_app_language_(const SampleApp *app, const char *path) {
       sample_app_profile_(app), app ? app->lang_override : NULL, path);
 }
 
-static int sample_lsp_poll_(SampleApp *app) {
+static void sample_lsp_poll_(SampleApp *app) {
   if (app->lsp_job.state == TURBO_C_JOB_IDLE)
-    return 1;
+    return;
   TurboCResult poll_res = turbo_c_job_poll(&app->lsp_job, timui_now_ms());
   if (poll_res == TURBO_C_IO_ERROR) {
     sample_message_(app, "LSP poll: I/O failure", true);
@@ -661,15 +640,14 @@ static int sample_lsp_poll_(SampleApp *app) {
       }
     }
     if (turbo_c_job_release(&app->lsp_job) != TURBO_C_OK)
-      return 0;
+      return;
     timui_request_redraw(app->ui);
   }
-  return 1;
 }
 
-static int sample_dbg_poll_(SampleApp *app) {
+static void sample_dbg_poll_(SampleApp *app) {
   if (app->dbg.job.state == TURBO_C_JOB_IDLE)
-    return 1;
+    return;
   TurboCResult poll_res = turbo_c_job_poll(&app->dbg.job, timui_now_ms());
   if (poll_res == TURBO_C_IO_ERROR) {
     sample_message_(app, "Debugger poll: I/O failure", true);
@@ -688,18 +666,18 @@ static int sample_dbg_poll_(SampleApp *app) {
       }
     }
     if (turbo_c_job_release(&app->dbg.job) != TURBO_C_OK)
-      return 0;
+      return;
     timui_request_redraw(app->ui);
   }
-  return 1;
 }
 
 static void sample_syntax_(SampleApp *app,
                            TimuiBorlandWorkbenchEditorInput *input) {
-  const TimuiBorlandDecoration *spans[SAMPLE_FILES];
-  const TimuiBorlandDecoration *diags[SAMPLE_FILES];
-  size_t counts[SAMPLE_FILES], diag_counts[SAMPLE_FILES];
-  size_t total = 0, files_with_spans = 0, total_diags = 0, i;
+  struct {
+    const TimuiBorlandDecoration *spans, *diags;
+    size_t scnt, dcnt;
+  } items[SAMPLE_FILES];
+  size_t total = 0, files_with_spans = 0, total_diags = 0, single_idx = 0, i;
   input->decorations = NULL;
   input->decoration_count = 0;
   if (!app->scratch.data || !app->scratch.capacity)
@@ -709,31 +687,32 @@ static void sample_syntax_(SampleApp *app,
     TimuiBorlandTextSnapshot snap;
     const char *path = app->files[i].path;
     TimuiBorlandResult r = TIMUI_BORLAND_OK;
-    spans[i] = NULL;
-    counts[i] = 0;
-    diags[i] = NULL;
-    diag_counts[i] = 0;
+    items[i].spans = NULL;
+    items[i].scnt = 0;
+    items[i].diags = NULL;
+    items[i].dcnt = 0;
     if (!app->files[i].text ||
         timui_borland_text_snapshot(app->files[i].text, &snap) !=
             TIMUI_BORLAND_OK)
       continue;
     const SampleLanguageProfile *lang = sample_app_language_(app, path);
     if (lang && lang->tokenize)
-      r = lang->tokenize(&app->context, &snap, &app->scratch, &spans[i],
-                         &counts[i]);
+      r = lang->tokenize(&app->context, &snap, &app->scratch, &items[i].spans,
+                         &items[i].scnt);
     if (r != TIMUI_BORLAND_OK) {
-      spans[i] = NULL;
-      counts[i] = 0;
+      items[i].spans = NULL;
+      items[i].scnt = 0;
     }
     if ((app->run_supported || app->tty_session) && app->tool_len > 0) {
-      diag_counts[i] = sample_diagnostics_decorations_(
-          app, &app->files[i], &snap, &app->scratch, &diags[i]);
-      total_diags += diag_counts[i];
+      items[i].dcnt = sample_diagnostics_decorations_(
+          app, &app->files[i], &snap, &app->scratch, &items[i].diags);
+      total_diags += items[i].dcnt;
     }
-    if (counts[i] > 0 && spans[i]) {
-      if (total > SIZE_MAX - counts[i])
+    if (items[i].scnt > 0 && items[i].spans) {
+      if (total > SIZE_MAX - items[i].scnt)
         return;
-      total += counts[i];
+      total += items[i].scnt;
+      single_idx = i;
       ++files_with_spans;
     }
   }
@@ -741,12 +720,9 @@ static void sample_syntax_(SampleApp *app,
   if (!total)
     return;
   if (files_with_spans == 1u && total_diags == 0u) {
-    for (i = 0; i < app->file_count; ++i)
-      if (counts[i] > 0 && spans[i]) {
-        input->decorations = spans[i];
-        input->decoration_count = counts[i];
-        return;
-      }
+    input->decorations = items[single_idx].spans;
+    input->decoration_count = items[single_idx].scnt;
+    return;
   }
   if (total <= SIZE_MAX / sizeof(TimuiBorlandDecoration)) {
     TimuiBorlandDecoration *combined =
@@ -755,14 +731,15 @@ static void sample_syntax_(SampleApp *app,
     if (combined) {
       size_t offset = 0;
       for (i = 0; i < app->file_count; ++i) {
-        if (counts[i] > 0 && spans[i]) {
-          memcpy(combined + offset, spans[i], counts[i] * sizeof *combined);
-          offset += counts[i];
+        if (items[i].scnt > 0 && items[i].spans) {
+          memcpy(combined + offset, items[i].spans,
+                 items[i].scnt * sizeof *combined);
+          offset += items[i].scnt;
         }
-        if (diag_counts[i] > 0 && diags[i]) {
-          memcpy(combined + offset, diags[i],
-                 diag_counts[i] * sizeof *combined);
-          offset += diag_counts[i];
+        if (items[i].dcnt > 0 && items[i].diags) {
+          memcpy(combined + offset, items[i].diags,
+                 items[i].dcnt * sizeof *combined);
+          offset += items[i].dcnt;
         }
       }
       input->decorations = combined;
@@ -934,8 +911,7 @@ static void sample_complete_handle_(SampleApp *app, TimuiFrame *frame) {
 static void sample_paint_outline_modal_(const SampleApp *app,
                                         TimuiCellBuffer *buffer,
                                         const TimuiBorlandWindowState *mw) {
-  /* Symbol Outline (AST) modal card selection highlight & signature info.
-   */
+  /* Symbol Outline (AST) modal card selection highlight & signature info. */
   if (app->outline.visible && app->outline.count > 0 && mw->rect.h >= 10 &&
       mw->rect.w >= 36) {
     int sel_row = (int)app->outline.selected;

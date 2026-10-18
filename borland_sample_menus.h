@@ -93,26 +93,21 @@ static void sample_menu_config_(const SampleApp *app,
       {5, window, sizeof window / sizeof window[0]},
       {6, help, sizeof help / sizeof help[0]},
       {7, compile, sizeof compile / sizeof compile[0]}};
-#define SAMPLE_SYS_SUBMENUS_                                                   \
-  {2, file, sizeof file / sizeof file[0]},                                     \
-      {3, edit, sizeof edit / sizeof edit[0]},                                 \
-      {4, search_sys, sizeof search_sys / sizeof search_sys[0]},               \
-      {5, window, sizeof window / sizeof window[0]},                           \
-      {6, help_sys, sizeof help_sys / sizeof help_sys[0]},                     \
-      {7, compile_sys, sizeof compile_sys / sizeof compile_sys[0]}, {          \
-    8, sys, sizeof sys / sizeof sys[0]                                         \
-  }
-
-  static const TimuiBorlandMenuDefinition menus_sys_unicode[] = {
+  static TimuiBorlandMenuDefinition menus_sys[] = {
       {1, root_sys_unicode,
        sizeof root_sys_unicode / sizeof root_sys_unicode[0]},
-      SAMPLE_SYS_SUBMENUS_};
-  static const TimuiBorlandMenuDefinition menus_sys_ascii[] = {
-      {1, root_sys_ascii, sizeof root_sys_ascii / sizeof root_sys_ascii[0]},
-      SAMPLE_SYS_SUBMENUS_};
+      {2, file, sizeof file / sizeof file[0]},
+      {3, edit, sizeof edit / sizeof edit[0]},
+      {4, search_sys, sizeof search_sys / sizeof search_sys[0]},
+      {5, window, sizeof window / sizeof window[0]},
+      {6, help_sys, sizeof help_sys / sizeof help_sys[0]},
+      {7, compile_sys, sizeof compile_sys / sizeof compile_sys[0]},
+      {8, sys, sizeof sys / sizeof sys[0]}};
   if (app && (app->tty_session || app->run_supported)) {
-    config->menus = app->args.ascii ? menus_sys_ascii : menus_sys_unicode;
-    config->menu_count = sizeof menus_sys_unicode / sizeof menus_sys_unicode[0];
+    menus_sys[0].entries =
+        (app && app->args.ascii) ? root_sys_ascii : root_sys_unicode;
+    config->menus = menus_sys;
+    config->menu_count = sizeof menus_sys / sizeof menus_sys[0];
   } else {
     config->menus = menus;
     config->menu_count = sizeof menus / sizeof menus[0];
@@ -120,7 +115,6 @@ static void sample_menu_config_(const SampleApp *app,
   config->menu_root_id = 1;
   config->menu_bar = true;
 #undef SAMPLE_ROOT_ITEMS_
-#undef SAMPLE_SYS_SUBMENUS_
 }
 
 #endif

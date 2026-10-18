@@ -34,15 +34,17 @@ static inline int borland_sample_number_(const char *text, uint64_t limit,
 }
 
 static inline int borland_sample_lang_valid_(const char *lang) {
+  static const char *const valid[] = {
+      "c",    "c11", "C",   "C11",    "haskell", "hs", "Haskell", "scheme",
+      "chez", "ss",  "scm", "Scheme", "prolog",  "pl", "Prolog"};
+  size_t i;
   if (!lang || !lang[0])
     return 0;
-  return !strcmp(lang, "c") || !strcmp(lang, "c11") || !strcmp(lang, "C") ||
-         !strcmp(lang, "C11") || !strcmp(lang, "haskell") ||
-         !strcmp(lang, "hs") || !strcmp(lang, "Haskell") ||
-         !strcmp(lang, "scheme") || !strcmp(lang, "chez") ||
-         !strcmp(lang, "ss") || !strcmp(lang, "scm") ||
-         !strcmp(lang, "Scheme") || !strcmp(lang, "prolog") ||
-         !strcmp(lang, "pl") || !strcmp(lang, "Prolog");
+  for (i = 0; i < sizeof(valid) / sizeof(valid[0]); ++i) {
+    if (!strcmp(lang, valid[i]))
+      return 1;
+  }
+  return 0;
 }
 
 /* Argument/path borrows last through main. Invalid syntax never changes out.

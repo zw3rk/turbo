@@ -454,8 +454,7 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
       "      pass\n"
       "headers = {'Content-Type': 'application/json'}\n"
       "if mode == 'anthropic':\n"
-      "  headers['x-api-key'] = k\n"
-      "  headers['anthropic-version'] = '2023-06-01'\n"
+      "  headers.update({'x-api-key': k, 'anthropic-version': '2023-06-01'})\n"
       "  body = {'model': mod, 'max_tokens': 4096, 'messages': [{'role': "
       "'user', 'content': prompt}]}\n"
       "else:\n"
@@ -551,10 +550,10 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
       prompt, options, now_ms);
 }
 
-/* Validates $CC with turbo_c_command_parse (rejecting shell metacharacters) and
- * runs compiler + debugger --batch inside a private TemporaryDirectory without
- * a shell. Never executes the compiled binary directly if the debugger is
- * unavailable. */
+/* Validates cc (or $CC if NULL) with turbo_c_command_parse (rejecting shell
+ * metacharacters) and runs compiler + debugger --batch inside a private
+ * TemporaryDirectory without a shell. Never executes the compiled binary
+ * directly if the debugger is unavailable. */
 static inline TurboCResult
 turbo_c_debug_step_start_lang(TurboCJob *job, const char *cc,
                               const char *debugger_bin, const char *source_path,
@@ -562,29 +561,26 @@ turbo_c_debug_step_start_lang(TurboCJob *job, const char *cc,
                               TurboCJobOptions options, uint64_t now_ms) {
   static const char py_dbg[] =
       "import os, sys, re, shutil, tempfile, subprocess\n"
-      "dbg_bin, src, line, steps, step_cmd = sys.argv[1], sys.argv[2], "
-      "sys.argv[3], int(sys.argv[4]), sys.argv[5]\n"
-      "cc_argv = sys.argv[6:]\n"
+      "dbg_bin, src, line, steps, step_cmd = sys.argv[1:6]\n"
       "if not shutil.which(dbg_bin):\n"
       "  print(f'Debugger error: {dbg_bin} not found in PATH')\n"
       "  sys.exit(1)\n"
       "with tempfile.TemporaryDirectory(prefix='timui-dbg-') as tmp:\n"
       "  bin_path = os.path.join(tmp, 'a.out')\n"
-      "  c = subprocess.run(cc_argv + [src, '-o', bin_path], "
+      "  c = subprocess.run(sys.argv[6:] + [src, '-o', bin_path], "
       "stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)\n"
       "  if c.returncode != 0:\n"
       "    sys.stdout.write(c.stdout)\n"
       "    sys.exit(c.returncode)\n"
-      "  cmd = [dbg_bin, '--batch', '-o', f'b {line}', '-o', 'r']\n"
-      "  for _ in range(max(0, steps)):\n"
-      "    cmd.extend(['-o', step_cmd])\n"
-      "  cmd.extend(['-o', 'frame variable', '-o', 'bt 3', bin_path])\n"
+      "  cmd = [dbg_bin, '--batch', '-o', f'b {line}', '-o', 'r'] + "
+      "['-o', step_cmd] * max(0, int(steps)) + ['-o', 'frame variable', '-o', "
+      "'bt 3', bin_path]\n"
       "  r = subprocess.run(cmd, stdout=subprocess.PIPE, "
       "stderr=subprocess.STDOUT, text=True)\n"
       "  pat = re.compile(r'(frame #|stop reason|\\([a-zA-Z0-9_ *]+\\) "
       "[a-zA-Z0-9_]+ =|->|Process .* exited)')\n"
-      "  matched = [ln for ln in r.stdout.splitlines() if pat.search(ln)]\n"
-      "  for ln in matched[:12]:\n"
+      "  for ln in [ln for ln in r.stdout.splitlines() if "
+      "pat.search(ln)][:12]:\n"
       "    print(ln)\n";
   const char *dbg = debugger_bin && debugger_bin[0] ? debugger_bin : "lldb";
   TurboCCommand command;

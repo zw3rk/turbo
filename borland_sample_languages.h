@@ -86,27 +86,19 @@ sample_haskell_outline_parse_(const TimuiBorlandTextSnapshot *snap,
     /* Track nested {- ... -} across line */
     size_t p = 0;
     while (p < len) {
-      if (comment_depth == 0) {
-        if (p + 1 < len && line[p] == '-' && line[p + 1] == '-')
-          break;
-        if (p + 1 < len && line[p] == '{' && line[p + 1] == '-') {
-          comment_depth++;
-          p += 2;
-          continue;
-        }
+      if (comment_depth == 0 && p + 1 < len && line[p] == '-' &&
+          line[p + 1] == '-')
+        break;
+      if (p + 1 < len && line[p] == '{' && line[p + 1] == '-') {
+        comment_depth++;
+        p += 2;
+      } else if (comment_depth > 0 && p + 1 < len && line[p] == '-' &&
+                 line[p + 1] == '}') {
+        comment_depth--;
+        p += 2;
       } else {
-        if (p + 1 < len && line[p] == '{' && line[p + 1] == '-') {
-          comment_depth++;
-          p += 2;
-          continue;
-        }
-        if (p + 1 < len && line[p] == '-' && line[p + 1] == '}') {
-          comment_depth--;
-          p += 2;
-          continue;
-        }
+        p++;
       }
-      p++;
     }
 
     if (comment_depth > 0 || len == 0 || line[0] == ' ' || line[0] == '\t' ||
@@ -364,17 +356,7 @@ static size_t sample_syntax_scheme_lex_(const TimuiBorlandTextSnapshot *s,
       off = sample_lex_quoted_(s->bytes.ptr, s->length, off, '"');
       role = TIMUI_BORLAND_SYNTAX_STRING;
     } else if (c == '#' && off + 1 < s->length &&
-               (s->bytes.ptr[off + 1] == 't' || s->bytes.ptr[off + 1] == 'f' ||
-                s->bytes.ptr[off + 1] == 'T' || s->bytes.ptr[off + 1] == 'F')) {
-      off += 2;
-      while (off < s->length && sample_scheme_is_ident_char_(s->bytes.ptr[off]))
-        off++;
-      role = TIMUI_BORLAND_SYNTAX_NUMBER;
-    } else if (c == '#' && off + 1 < s->length &&
-               (s->bytes.ptr[off + 1] == 'b' || s->bytes.ptr[off + 1] == 'o' ||
-                s->bytes.ptr[off + 1] == 'd' || s->bytes.ptr[off + 1] == 'x' ||
-                s->bytes.ptr[off + 1] == 'B' || s->bytes.ptr[off + 1] == 'O' ||
-                s->bytes.ptr[off + 1] == 'D' || s->bytes.ptr[off + 1] == 'X')) {
+               strchr("tfTFbodxBODX", s->bytes.ptr[off + 1]) != NULL) {
       off += 2;
       while (off < s->length && sample_scheme_is_ident_char_(s->bytes.ptr[off]))
         off++;
@@ -393,15 +375,8 @@ static size_t sample_syntax_scheme_lex_(const TimuiBorlandTextSnapshot *s,
               (s->bytes.ptr[off] >= 'A' && s->bytes.ptr[off] <= 'F')))
         off++;
       role = TIMUI_BORLAND_SYNTAX_NUMBER;
-    } else if (c == '+' || c == '-') {
-      off++;
-      while (off < s->length &&
-             (sample_scheme_is_ident_char_(s->bytes.ptr[off]) ||
-              (unsigned char)s->bytes.ptr[off] >= 128))
-        off++;
-      if (sample_scheme_is_keyword_(s->bytes.ptr + begin, off - begin))
-        role = TIMUI_BORLAND_SYNTAX_KEYWORD;
-    } else if (sample_scheme_is_ident_start_((char)c) || c >= 128) {
+    } else if (c == '+' || c == '-' || sample_scheme_is_ident_start_((char)c) ||
+               c >= 128) {
       off++;
       while (off < s->length &&
              (sample_scheme_is_ident_char_(s->bytes.ptr[off]) ||
@@ -470,27 +445,18 @@ static size_t sample_scheme_outline_parse_(const TimuiBorlandTextSnapshot *snap,
 
     /* Update #| ... |# comment depth */
     while (p < len) {
-      if (comment_depth == 0) {
-        if (line[p] == ';')
-          break;
-        if (p + 1 < len && line[p] == '#' && line[p + 1] == '|') {
-          comment_depth++;
-          p += 2;
-          continue;
-        }
+      if (comment_depth == 0 && line[p] == ';')
+        break;
+      if (p + 1 < len && line[p] == '#' && line[p + 1] == '|') {
+        comment_depth++;
+        p += 2;
+      } else if (comment_depth > 0 && p + 1 < len && line[p] == '|' &&
+                 line[p + 1] == '#') {
+        comment_depth--;
+        p += 2;
       } else {
-        if (p + 1 < len && line[p] == '#' && line[p + 1] == '|') {
-          comment_depth++;
-          p += 2;
-          continue;
-        }
-        if (p + 1 < len && line[p] == '|' && line[p + 1] == '#') {
-          comment_depth--;
-          p += 2;
-          continue;
-        }
+        p++;
       }
-      p++;
     }
 
     if (comment_depth > 0)
@@ -672,20 +638,15 @@ static size_t sample_syntax_prolog_lex_(const TimuiBorlandTextSnapshot *s,
         }
       }
       role = TIMUI_BORLAND_SYNTAX_NUMBER;
-    } else if ((c >= 'A' && c <= 'Z') || c == '_') {
+    } else if (sample_prolog_is_ident_start_((char)c) || c >= 128) {
       off++;
       while (off < s->length &&
              (sample_prolog_is_ident_char_(s->bytes.ptr[off]) ||
               (unsigned char)s->bytes.ptr[off] >= 128))
         off++;
-      role = TIMUI_BORLAND_SYNTAX_TYPE;
-    } else if (c >= 'a' && c <= 'z') {
-      off++;
-      while (off < s->length &&
-             (sample_prolog_is_ident_char_(s->bytes.ptr[off]) ||
-              (unsigned char)s->bytes.ptr[off] >= 128))
-        off++;
-      if (sample_prolog_is_keyword_(s->bytes.ptr + begin, off - begin))
+      if ((c >= 'A' && c <= 'Z') || c == '_')
+        role = TIMUI_BORLAND_SYNTAX_TYPE;
+      else if (sample_prolog_is_keyword_(s->bytes.ptr + begin, off - begin))
         role = TIMUI_BORLAND_SYNTAX_KEYWORD;
     } else {
       off = sample_lex_utf8_step_(s->bytes.ptr, s->length, off);
@@ -721,22 +682,19 @@ static size_t sample_prolog_outline_parse_(const TimuiBorlandTextSnapshot *snap,
     /* Update block comment state */
     size_t p = 0;
     while (p < len) {
-      if (!in_block_comment) {
-        if (line[p] == '%')
-          break;
-        if (p + 1 < len && line[p] == '/' && line[p + 1] == '*') {
-          in_block_comment = true;
-          p += 2;
-          continue;
-        }
+      if (!in_block_comment && line[p] == '%')
+        break;
+      if (!in_block_comment && p + 1 < len && line[p] == '/' &&
+          line[p + 1] == '*') {
+        in_block_comment = true;
+        p += 2;
+      } else if (in_block_comment && p + 1 < len && line[p] == '*' &&
+                 line[p + 1] == '/') {
+        in_block_comment = false;
+        p += 2;
       } else {
-        if (p + 1 < len && line[p] == '*' && line[p + 1] == '/') {
-          in_block_comment = false;
-          p += 2;
-          continue;
-        }
+        p++;
       }
-      p++;
     }
 
     if (in_block_comment || len == 0 || line[0] == ' ' || line[0] == '\t' ||
@@ -978,6 +936,20 @@ static inline const SampleLanguageProfile *
 sample_language_for_path_(const char *path, bool turbo) {
   return sample_workbench_language_for_path_(
       turbo ? &sample_profile_turbo_c_ : &sample_profile_editor_, NULL, path);
+}
+
+static inline const char *
+sample_lang_compiler_(const SampleLanguageProfile *lang) {
+  if (lang && lang->compiler_env && strcmp(lang->compiler_env, "CC") != 0) {
+    const char *env_cc = getenv(lang->compiler_env);
+    return env_cc ? env_cc : lang->compiler_bin;
+  }
+  return NULL;
+}
+
+static inline const char *
+sample_lang_cflags_(const SampleLanguageProfile *lang) {
+  return getenv(lang && lang->cflags_env ? lang->cflags_env : "CFLAGS");
 }
 
 #endif /* TIMUI_BORLAND_SAMPLE_LANGUAGES_H */

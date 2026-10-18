@@ -5,6 +5,7 @@
 #define TIMUI_BORLAND_SAMPLE_HELP_H
 static int sample_help_(SampleApp *app, SampleModel *model,
                         const TimuiBorlandWorkbenchAction *action) {
+  const SampleWorkbenchProfile *prof = sample_app_profile_(app);
   static const uint64_t ids[] = {SAMPLE_HELP,
                                  TIMUI_BORLAND_COMMAND_SAVE,
                                  SAMPLE_OPEN,
@@ -24,7 +25,8 @@ static int sample_help_(SampleApp *app, SampleModel *model,
   int n;
   if (app->help_visible)
     return sample_close_(app, model, action);
-  for (i = 0; i < sizeof ids / sizeof ids[0] + (app->turbo ? 3u : 0u); ++i) {
+  for (i = 0; i < sizeof ids / sizeof ids[0] + (prof->has_toolchain ? 3u : 0u);
+       ++i) {
     uint64_t id = i < sizeof ids / sizeof ids[0]         ? ids[i]
                   : i == sizeof ids / sizeof ids[0]      ? SAMPLE_COMPILE
                   : i == sizeof ids / sizeof ids[0] + 1u ? SAMPLE_RUN
@@ -53,10 +55,12 @@ static int sample_help_(SampleApp *app, SampleModel *model,
       "Alt-A Ask Ed (OpenCode deepseek-v4.1-flash-free).\n"
       "Alt-F/S/C/W/H or F10 opens menus; [x]/Alt-F3/Esc closes dialogs.\n"
       "Use arrows/PgUp/PgDn to scroll this Help.\n",
-      app->turbo ? "Run uses terminal input; Ctrl-C stops the program.\n"
-                   "Enter returns from its user screen to the IDE.\n"
-                 : "Ctrl-F9 Run: unavailable in the editor.\n",
-      app->turbo ? "Alt-F9 also invokes Make (single-file CC build).\n" : "");
+      prof->has_toolchain
+          ? "Run uses terminal input; Ctrl-C stops the program.\n"
+            "Enter returns from its user screen to the IDE.\n"
+          : "Ctrl-F9 Run: unavailable in the editor.\n",
+      prof->has_toolchain ? "Alt-F9 also invokes Make (single-file CC build).\n"
+                          : "");
   if (n < 0 || (size_t)n >= sizeof text - at)
     return 0;
   at += (size_t)n;
@@ -98,7 +102,7 @@ static int sample_help_(SampleApp *app, SampleModel *model,
         "  Alt-0       Workspace dock       Alt-M       Messages dock\n"
         "  Alt-E       Ed AI dock           Alt-A       Ask Ed\n"
         "%s",
-        app->turbo ? "Build & Run program" : "Run (Turbo C only)",
+        prof->has_toolchain ? "Build & Run program" : "Run (Turbo C only)",
         app->args.emacs_keys
             ? "\n"
               "  --- Emacs Keys (--keys emacs) "
@@ -120,6 +124,7 @@ static int sample_help_(SampleApp *app, SampleModel *model,
 }
 static int sample_about_(SampleApp *app, SampleModel *model,
                          const TimuiBorlandWorkbenchAction *action) {
+  const SampleWorkbenchProfile *prof = sample_app_profile_(app);
   static const char turbo_text[] = "                 Turbo C IDE\n"
                                    "             Version 0.4.0 (2026)\n"
                                    "       Copyright (c) 2026 zw3rk pte. ltd.\n"
@@ -129,12 +134,14 @@ static int sample_about_(SampleApp *app, SampleModel *model,
       "             Version 0.4.0 (2026)\n"
       "       Copyright (c) 2026 zw3rk pte. ltd.\n"
       "      License: APL2 (Apache License 2.0)\n";
-  const char *body = app->turbo ? turbo_text : editor_text;
+  const char *body = prof->has_toolchain ? turbo_text : editor_text;
   if (app->about_visible)
     return sample_close_(app, model, action);
+  const char *about_title = prof->about_title     ? prof->about_title
+                            : prof->has_toolchain ? "About Turbo C"
+                                                  : "About Text Editor";
   if (!sample_dialog_(app, model, action,
-                      app->turbo ? SAMPLE_SPAN("About Turbo C")
-                                 : SAMPLE_SPAN("About Text Editor"),
+                      (TimuiBorlandSpan){about_title, strlen(about_title)},
                       false, (TimuiBorlandSpan){body, strlen(body)}, true))
     return 0;
   app->about_visible = app->modal && app->path_document != NULL;

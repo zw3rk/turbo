@@ -23,7 +23,10 @@ int main(void) {
                           {"sample", "--frames", "184467440737095516160", NULL},
                           {"sample", "--demo", NULL, NULL},
                           {"sample", "one", "two", NULL},
-                          {"sample", "--unknown", NULL, NULL}};
+                          {"sample", "--unknown", NULL, NULL},
+                          {"sample", "--lang", NULL, NULL},
+                          {"sample", "--lang", "cobol", NULL},
+                          {"sample", "--lang=fortran", NULL, NULL}};
   BorlandSampleArgs parsed, saved;
   char output[128], small[5] = "!!!!";
   const char tool[] =
@@ -58,6 +61,52 @@ int main(void) {
     CHECK(parsed.read_only && !parsed.demo && !strcmp(parsed.path, "source.c"));
     saved = parsed;
     CHECK(borland_sample_parse_args(4, refused, "untitled.c", &parsed) ==
+          TURBO_C_INVALID_ARGUMENT);
+    CHECK(!memcmp(&parsed, &saved, sizeof parsed));
+  }
+  {
+    const char *scheme_args[] = {"sample", "--lang", "scheme", "source.ss"};
+    const char *prolog_args[] = {"sample", "--lang=prolog", "source.pl"};
+    const char *haskell_args[] = {"sample", "--lang", "haskell", "source.hs"};
+    const char *c11_args[] = {"sample", "--lang", "c11", "source.c"};
+    const char *missing_args[] = {"sample", "--lang", NULL};
+    const char *cobol_args[] = {"sample", "--lang", "cobol", NULL};
+    const char *fortran_args[] = {"sample", "--lang=fortran", NULL};
+
+    CHECK(borland_sample_parse_args(4, scheme_args, "untitled.c", &parsed) ==
+          TURBO_C_OK);
+    CHECK(parsed.lang && !strcmp(parsed.lang, "scheme"));
+    CHECK(!strcmp(parsed.path, "source.ss"));
+
+    CHECK(borland_sample_parse_args(3, prolog_args, "untitled.c", &parsed) ==
+          TURBO_C_OK);
+    CHECK(parsed.lang && !strcmp(parsed.lang, "prolog"));
+    CHECK(!strcmp(parsed.path, "source.pl"));
+
+    CHECK(borland_sample_parse_args(4, haskell_args, "untitled.c", &parsed) ==
+          TURBO_C_OK);
+    CHECK(parsed.lang && !strcmp(parsed.lang, "haskell"));
+    CHECK(!strcmp(parsed.path, "source.hs"));
+
+    CHECK(borland_sample_parse_args(4, c11_args, "untitled.c", &parsed) ==
+          TURBO_C_OK);
+    CHECK(parsed.lang && !strcmp(parsed.lang, "c11"));
+    CHECK(!strcmp(parsed.path, "source.c"));
+
+    saved = parsed;
+    CHECK(borland_sample_parse_args(2, missing_args, "untitled.c", &parsed) ==
+          TURBO_C_INVALID_ARGUMENT);
+    CHECK(!memcmp(&parsed, &saved, sizeof parsed));
+
+    CHECK(borland_sample_parse_args(3, missing_args, "untitled.c", &parsed) ==
+          TURBO_C_INVALID_ARGUMENT);
+    CHECK(!memcmp(&parsed, &saved, sizeof parsed));
+
+    CHECK(borland_sample_parse_args(3, cobol_args, "untitled.c", &parsed) ==
+          TURBO_C_INVALID_ARGUMENT);
+    CHECK(!memcmp(&parsed, &saved, sizeof parsed));
+
+    CHECK(borland_sample_parse_args(2, fortran_args, "untitled.c", &parsed) ==
           TURBO_C_INVALID_ARGUMENT);
     CHECK(!memcmp(&parsed, &saved, sizeof parsed));
   }

@@ -22,11 +22,14 @@ ARGS = None
 
 
 class Samples(unittest.TestCase):
+    def bin_path(self, name):
+        return Path(ARGS.build).resolve() / name
+
     @contextlib.contextmanager
     def interactive(self, name, path, env=None, args=()):
         master, slave = pty.openpty()
         child = subprocess.Popen(
-            [str(Path(ARGS.build).resolve() / name), str(path), *args],
+            [str(self.bin_path(name)), str(path), *args],
             stdin=slave, stdout=slave, stderr=subprocess.PIPE,
             env=env, start_new_session=True,
         )
@@ -762,6 +765,38 @@ class Samples(unittest.TestCase):
                 os.write(fd, b"\x1bx")
                 self.assertTrue(wait(lambda: p.poll() is not None))
                 self.assertEqual(p.returncode, 0)
+
+            # 4. --lang CLI Override on a .txt File + language-specific compiler toolchain (SCHEME)
+            notes_file = Path(d) / "notes.txt"
+            notes_file.write_text("(define (cube x) (* x x x))\n(cube 3)\n")
+            fake_scheme = Path(d) / "fake_scheme"
+            fake_scheme.write_text("#!/bin/sh\necho 'SCHEME_BUILD_OK:' \"$@\"\nexit 0\n")
+            fake_scheme.chmod(0o755)
+            env = os.environ.copy()
+            env["SCHEME"] = str(fake_scheme)
+            with self.interactive("turbo_c", notes_file, env=env, args=("--lang", "scheme")) as (p, fd, wire, wait):
+                fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+                self.assertTrue(wait(lambda: b"cube" in wire and b"define" in wire))
+                # Pressing Alt-O (\x1bo) opens the Symbol Outline containing cube even on a .txt file
+                wire.clear()
+                os.write(fd, b"\x1bo")
+                self.assertTrue(wait(lambda: b"Symbol Outline" in wire and b"cube" in wire))
+                wire.clear()
+                os.write(fd, b"\x1b")
+                self.assertTrue(wait(lambda: b"notes.txt" in wire))
+                # Pressing F9 (\x1b[20~) invokes the Scheme profile's compiler ($SCHEME)
+                wire.clear()
+                os.write(fd, b"\x1b[20~")
+                self.assertTrue(wait(lambda: b"SCHEME_BUILD_OK:" in wire))
+                wire.clear()
+                os.write(fd, b"\x1bx")
+                self.assertTrue(wait(lambda: p.poll() is not None))
+                self.assertEqual(p.returncode, 0)
+
+            # 5. Invalid --lang CLI Rejection
+            res = self.run_app("turbo_c", "--lang", "cobol")
+            self.assertEqual(res.returncode, 1)
+            self.assertIn(b"Invalid arguments", res.stderr)
 
 
 if __name__ == "__main__":

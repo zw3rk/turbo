@@ -17,5 +17,7 @@ int main(void) {
 }
 #else
 #include "borland_sample.h"
-int main(int argc, char **argv) { return borland_sample_run(argc, argv, true); }
+int main(int argc, char **argv) {
+  return borland_sample_run_profile(argc, argv, &sample_profile_turbo_c_);
+}
 #endif

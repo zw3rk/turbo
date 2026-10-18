@@ -509,9 +509,17 @@ static int sample_save_(SampleApp *app,
       }
       executable = app->run_executable;
     }
+    const SampleLanguageProfile *lang = sample_app_language_(app, file->path);
+    const char *cc = NULL;
+    const char *cflags =
+        getenv(lang && lang->cflags_env ? lang->cflags_env : "CFLAGS");
+    if (lang && lang->compiler_env && strcmp(lang->compiler_env, "CC") != 0) {
+      const char *env_cc = getenv(lang->compiler_env);
+      cc = env_cc ? env_cc : lang->compiler_bin;
+    }
     if (n < 0 || (size_t)n >= sizeof output ||
-        turbo_c_job_start(&app->job, NULL, getenv("CFLAGS"), file->path,
-                          executable, options, timui_now_ms()) != TURBO_C_OK) {
+        turbo_c_job_start(&app->job, cc, cflags, file->path, executable,
+                          options, timui_now_ms()) != TURBO_C_OK) {
       if (run)
         sample_run_artifact_remove_(app);
       sample_message_(
@@ -559,20 +567,20 @@ static int sample_save_(SampleApp *app,
       }
     }
     if (action->request.command_id == SAMPLE_DBG_RUN_CURSOR) {
-      app->dbg_steps = 0;
+      app->dbg.steps = 0;
     } else {
-      if (app->dbg_breakpoint_count > 0)
-        stop_line = app->dbg_breakpoints[0];
-      ++app->dbg_steps;
+      if (app->dbg.breakpoint_count > 0)
+        stop_line = app->dbg.breakpoints[0];
+      ++app->dbg.steps;
     }
-    if (app->dbg_job.state != TURBO_C_JOB_IDLE)
-      (void)turbo_c_job_cancel(&app->dbg_job, timui_now_ms());
-    if (app->dbg_job.state == TURBO_C_JOB_DONE)
-      (void)turbo_c_job_release(&app->dbg_job);
-    if (turbo_c_debug_step_start(&app->dbg_job, file->path, stop_line,
-                                 app->dbg_steps, step_into, options,
+    if (app->dbg.job.state != TURBO_C_JOB_IDLE)
+      (void)turbo_c_job_cancel(&app->dbg.job, timui_now_ms());
+    if (app->dbg.job.state == TURBO_C_JOB_DONE)
+      (void)turbo_c_job_release(&app->dbg.job);
+    if (turbo_c_debug_step_start(&app->dbg.job, file->path, stop_line,
+                                 app->dbg.steps, step_into, options,
                                  timui_now_ms()) == TURBO_C_OK) {
-      app->dbg_active_line = stop_line > 0 ? stop_line + app->dbg_steps : 1u;
+      app->dbg.active_line = stop_line > 0 ? stop_line + app->dbg.steps : 1u;
       if (app->run_supported || app->tty_session)
         app->dock_bottom = true;
       sample_message_(app,
@@ -591,7 +599,6 @@ static int sample_save_(SampleApp *app,
 #include "borland_sample_save_as.h"
 #include "borland_sample_help.h"
 #include "borland_sample_search.h"
-#include "borland_sample_intelligence.h"
 
 static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
                                    const char *raw_query, size_t raw_len) {
@@ -607,8 +614,8 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
   if (!raw_query || !raw_len)
     return;
 
-  (void)borland_sample_printable(raw_query, raw_len, app->ed_query,
-                                 sizeof app->ed_query);
+  (void)borland_sample_printable(raw_query, raw_len, app->ed.query,
+                                 sizeof app->ed.query);
 
   if (model) {
     SampleFile *f = NULL;
@@ -622,8 +629,8 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
       timui_borland_text_snapshot(active_file->text, &doc_snap) ==
           TIMUI_BORLAND_OK) {
     SampleSymbol syms[24];
-    const SampleLanguageProfile *lang = sample_language_for_path_(
-        active_file ? active_file->path : NULL, app->turbo);
+    const SampleLanguageProfile *lang =
+        sample_app_language_(app, active_file ? active_file->path : NULL);
     size_t scount = (lang && lang->parse_outline)
                         ? lang->parse_outline(&doc_snap, syms, 24)
                         : 0;
@@ -648,37 +655,37 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
                    doc_ptr, (int)(app->tool_len > 600u ? 600u : app->tool_len),
                    app->tool_text,
                    (int)(app->messages_len > 400u ? 400u : app->messages_len),
-                   app->messages_text, app->ed_query);
+                   app->messages_text, app->ed.query);
   } else {
     (void)snprintf(prompt, sizeof prompt,
                    "File: %s\nAST Outline:\n%s```\n%.*s\n```\nQuestion: %s\n",
                    active_file ? active_file->path : "unnamed",
                    outline_buf[0] ? outline_buf : "  (none)\n", (int)doc_bytes,
-                   doc_ptr, app->ed_query);
+                   doc_ptr, app->ed.query);
   }
 
-  if (app->ed_job.state == TURBO_C_JOB_RUNNING ||
-      app->ed_job.state == TURBO_C_JOB_STOPPING) {
-    (void)turbo_c_job_cancel(&app->ed_job, timui_now_ms());
+  if (app->ed.job.state == TURBO_C_JOB_RUNNING ||
+      app->ed.job.state == TURBO_C_JOB_STOPPING) {
+    (void)turbo_c_job_cancel(&app->ed.job, timui_now_ms());
   }
-  if (app->ed_job.state == TURBO_C_JOB_DONE) {
-    (void)turbo_c_job_release(&app->ed_job);
+  if (app->ed.job.state == TURBO_C_JOB_DONE) {
+    (void)turbo_c_job_release(&app->ed.job);
   }
 
-  app->ed_used = true;
-  app->ed_len = 0;
-  app->ed_text[0] = 0;
+  app->ed.used = true;
+  app->ed.len = 0;
+  app->ed.text[0] = 0;
 
-  if (app->ed_job.state == TURBO_C_JOB_IDLE) {
+  if (app->ed.job.state == TURBO_C_JOB_IDLE) {
     TurboCJobOptions opt = {60000, 100, TURBO_C_OUTPUT_BYTES};
     TurboCResult res = turbo_c_ed_http_start(
-        &app->ed_job, app->ed_provider, app->ed_endpoint, app->ed_model,
-        app->ed_key_env, prompt, opt, timui_now_ms());
+        &app->ed.job, app->ed.provider, app->ed.endpoint, app->ed.model,
+        app->ed.key_env, prompt, opt, timui_now_ms());
     if (res != TURBO_C_OK) {
       static const char err_msg[] =
           "Failed to start Ed query. Check configuration or opencode.";
-      memcpy(app->ed_text, err_msg, sizeof(err_msg));
-      app->ed_len = sizeof(err_msg) - 1u;
+      memcpy(app->ed.text, err_msg, sizeof(err_msg));
+      app->ed.len = sizeof(err_msg) - 1u;
       sample_log_message_(app, "Ed: failed to start query");
       if (app->run_supported)
         app->dock_bottom = true;
@@ -693,8 +700,8 @@ static int sample_ask_ed_open_(SampleApp *app, SampleModel *model,
     app->dock_right = true;
     sample_dock_refit_(app, model, old_spec);
   }
-  app->ed_used = true;
-  app->ed_input_focused = true;
+  app->ed.used = true;
+  app->ed.input_focused = true;
   model->value.sidebar.focused = false;
   return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
 }
@@ -702,23 +709,23 @@ static int sample_ask_ed_open_(SampleApp *app, SampleModel *model,
 static int
 sample_configure_ed_open_(SampleApp *app, SampleModel *model,
                           const TimuiBorlandWorkbenchAction *action) {
-  (void)snprintf(app->ed_cfg_buf[0], sizeof app->ed_cfg_buf[0], "%s",
-                 app->ed_endpoint[0]
-                     ? app->ed_endpoint
+  (void)snprintf(app->ed.cfg_buf[0], sizeof app->ed.cfg_buf[0], "%s",
+                 app->ed.endpoint[0]
+                     ? app->ed.endpoint
                      : "https://opencode.ai/zen/go/v1/chat/completions");
-  (void)snprintf(app->ed_cfg_buf[1], sizeof app->ed_cfg_buf[1], "%s",
-                 app->ed_key_env[0] ? app->ed_key_env : "OPENCODE_API_KEY");
-  (void)snprintf(app->ed_cfg_buf[2], sizeof app->ed_cfg_buf[2], "%s",
-                 app->ed_model[0] ? app->ed_model
+  (void)snprintf(app->ed.cfg_buf[1], sizeof app->ed.cfg_buf[1], "%s",
+                 app->ed.key_env[0] ? app->ed.key_env : "OPENCODE_API_KEY");
+  (void)snprintf(app->ed.cfg_buf[2], sizeof app->ed.cfg_buf[2], "%s",
+                 app->ed.model[0] ? app->ed.model
                                   : "opencode/deepseek-v4.1-flash-free");
-  app->ed_cfg_len[0] = strlen(app->ed_cfg_buf[0]);
-  app->ed_cfg_len[1] = strlen(app->ed_cfg_buf[1]);
-  app->ed_cfg_len[2] = strlen(app->ed_cfg_buf[2]);
-  app->ed_config_field = 0;
+  app->ed.cfg_len[0] = strlen(app->ed.cfg_buf[0]);
+  app->ed.cfg_len[1] = strlen(app->ed.cfg_buf[1]);
+  app->ed.cfg_len[2] = strlen(app->ed.cfg_buf[2]);
+  app->ed.config_field = 0;
   if (!sample_dialog_(app, model, action, SAMPLE_SPAN("Configure Ed"), false,
                       (TimuiBorlandSpan){"", 0}, false))
     return 0;
-  app->ed_config_visible = true;
+  app->ed.config_visible = true;
   return 1;
 }
 
@@ -730,33 +737,33 @@ sample_configure_ed_submit_(SampleApp *app, SampleModel *model,
   sample_remove_modal_(app, model);
   if (sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK)
     return 0;
-  if (app->ed_cfg_buf[0][0])
-    (void)snprintf(app->ed_endpoint, sizeof app->ed_endpoint, "%s",
-                   app->ed_cfg_buf[0]);
-  if (app->ed_cfg_buf[1][0])
-    (void)snprintf(app->ed_key_env, sizeof app->ed_key_env, "%s",
-                   app->ed_cfg_buf[1]);
-  if (app->ed_cfg_buf[2][0])
-    (void)snprintf(app->ed_model, sizeof app->ed_model, "%s",
-                   app->ed_cfg_buf[2]);
-  if (!strncmp(app->ed_endpoint, "cli", 3) ||
-      !strcmp(app->ed_endpoint, "opencode"))
-    (void)snprintf(app->ed_provider, sizeof app->ed_provider, "%s", "opencode");
-  else if (strstr(app->ed_endpoint, "opencode.ai") != NULL)
-    (void)snprintf(app->ed_provider, sizeof app->ed_provider, "%s",
+  if (app->ed.cfg_buf[0][0])
+    (void)snprintf(app->ed.endpoint, sizeof app->ed.endpoint, "%s",
+                   app->ed.cfg_buf[0]);
+  if (app->ed.cfg_buf[1][0])
+    (void)snprintf(app->ed.key_env, sizeof app->ed.key_env, "%s",
+                   app->ed.cfg_buf[1]);
+  if (app->ed.cfg_buf[2][0])
+    (void)snprintf(app->ed.model, sizeof app->ed.model, "%s",
+                   app->ed.cfg_buf[2]);
+  if (!strncmp(app->ed.endpoint, "cli", 3) ||
+      !strcmp(app->ed.endpoint, "opencode"))
+    (void)snprintf(app->ed.provider, sizeof app->ed.provider, "%s", "opencode");
+  else if (strstr(app->ed.endpoint, "opencode.ai") != NULL)
+    (void)snprintf(app->ed.provider, sizeof app->ed.provider, "%s",
                    "opencode-go");
-  else if (strstr(app->ed_endpoint, "/v1/messages") != NULL &&
-           strstr(app->ed_endpoint, "/chat/completions") == NULL)
-    (void)snprintf(app->ed_provider, sizeof app->ed_provider, "%s",
+  else if (strstr(app->ed.endpoint, "/v1/messages") != NULL &&
+           strstr(app->ed.endpoint, "/chat/completions") == NULL)
+    (void)snprintf(app->ed.provider, sizeof app->ed.provider, "%s",
                    "anthropic");
   else
-    (void)snprintf(app->ed_provider, sizeof app->ed_provider, "%s", "openai");
+    (void)snprintf(app->ed.provider, sizeof app->ed.provider, "%s", "openai");
   if (app->run_supported)
     sample_ed_config_save_(app);
   sample_log_message_(app, "Ed configured");
   (void)timui_borland_text_destroy(&app->path_document);
   app->modal = false;
-  app->ed_config_visible = false;
+  app->ed.config_visible = false;
   app->path_id = 0;
   return 1;
 }
@@ -772,19 +779,18 @@ static int sample_complete_open_(SampleApp *app, SampleModel *model,
   if (!view || !file || !file->text ||
       timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  const SampleLanguageProfile *lang =
-      sample_language_for_path_(file->path, app->turbo);
+  const SampleLanguageProfile *lang = sample_app_language_(app, file->path);
   prefix_len =
       sample_intel_word_at_lang_(lang, &snap, view->state.cursor, true, prefix,
                                  sizeof prefix, &wstart, &wend);
-  app->complete_count = sample_complete_collect_lang_(
-      app, lang, &snap, prefix, prefix_len, app->complete_items,
-      app->complete_details, 16);
-  app->complete_prefix_len = prefix_len;
-  app->complete_word_start = wstart;
-  app->complete_selected = 0;
-  app->complete_visible = app->complete_count > 0;
-  if (!app->complete_visible)
+  app->complete.count = sample_complete_collect_lang_(
+      app, lang, &snap, prefix, prefix_len, app->complete.items,
+      app->complete.details, 16);
+  app->complete.prefix_len = prefix_len;
+  app->complete.word_start = wstart;
+  app->complete.selected = 0;
+  app->complete.visible = app->complete.count > 0;
+  if (!app->complete.visible)
     sample_message_(app, "Complete: no matching symbols", false);
   return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
 }
@@ -802,8 +808,7 @@ static int sample_goto_def_(SampleApp *app, SampleModel *model,
   if (!view || !file || !file->text ||
       timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  const SampleLanguageProfile *lang =
-      sample_language_for_path_(file->path, app->turbo);
+  const SampleLanguageProfile *lang = sample_app_language_(app, file->path);
   wlen = sample_intel_word_at_lang_(lang, &snap, view->state.cursor, false,
                                     word, sizeof word, NULL, NULL);
   if (!wlen) {
@@ -871,8 +876,7 @@ static int sample_hover_(SampleApp *app, SampleModel *model,
   if (!view || !file || !file->text ||
       timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  const SampleLanguageProfile *lang =
-      sample_language_for_path_(file->path, app->turbo);
+  const SampleLanguageProfile *lang = sample_app_language_(app, file->path);
   wlen = sample_intel_word_at_lang_(lang, &snap, view->state.cursor, false,
                                     word, sizeof word, NULL, NULL);
   if (!wlen) {
@@ -942,12 +946,11 @@ static int sample_outline_open_(SampleApp *app, SampleModel *model,
   if (!view || !file || !file->text ||
       timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  const SampleLanguageProfile *lang =
-      sample_language_for_path_(file->path, app->turbo);
+  const SampleLanguageProfile *lang = sample_app_language_(app, file->path);
   scount =
       (lang && lang->parse_outline) ? lang->parse_outline(&snap, syms, 32) : 0;
-  app->outline_count = scount;
-  app->outline_selected = 0;
+  app->outline.count = scount;
+  app->outline.selected = 0;
   body[0] = '\0';
   if (scount == 0) {
     (void)snprintf(body, sizeof body, "  (No top-level symbols found)\n");
@@ -955,13 +958,13 @@ static int sample_outline_open_(SampleApp *app, SampleModel *model,
   } else {
     for (i = 0; i < scount; ++i) {
       int n;
-      (void)snprintf(app->outline_names[i], sizeof app->outline_names[i], "%s",
+      (void)snprintf(app->outline.names[i], sizeof app->outline.names[i], "%s",
                      syms[i].name);
-      (void)snprintf(app->outline_sigs[i], sizeof app->outline_sigs[i],
+      (void)snprintf(app->outline.sigs[i], sizeof app->outline.sigs[i],
                      "[%s] %s", sample_symbol_kind_tag_(syms[i].kind),
                      syms[i].signature);
-      app->outline_lines[i] = syms[i].line;
-      app->outline_offsets[i] = syms[i].byte_offset;
+      app->outline.lines[i] = syms[i].line;
+      app->outline.offsets[i] = syms[i].byte_offset;
       n = snprintf(body + at, sizeof body - at, " L%-4zu %-7s %s\n",
                    syms[i].line + 1u, sample_symbol_kind_tag_(syms[i].kind),
                    syms[i].name);
@@ -973,21 +976,21 @@ static int sample_outline_open_(SampleApp *app, SampleModel *model,
                       SAMPLE_SPAN("Symbol Outline (AST): Up/Down/Enter"), false,
                       (TimuiBorlandSpan){body, at}, false))
     return 0;
-  app->outline_visible = true;
+  app->outline.visible = true;
   return 1;
 }
 
 static int sample_outline_submit_(SampleApp *app, SampleModel *model,
                                   const TimuiBorlandWorkbenchAction *action) {
-  size_t sel = app->outline_selected;
+  size_t sel = app->outline.selected;
   size_t target_offset = 0, target_line = 0;
   char sym_name[64];
-  bool valid = (app->outline_count > 0 && sel < app->outline_count);
+  bool valid = (app->outline.count > 0 && sel < app->outline.count);
   sym_name[0] = '\0';
   if (valid) {
-    target_offset = app->outline_offsets[sel];
-    target_line = app->outline_lines[sel];
-    (void)snprintf(sym_name, sizeof sym_name, "%s", app->outline_names[sel]);
+    target_offset = app->outline.offsets[sel];
+    target_line = app->outline.lines[sel];
+    (void)snprintf(sym_name, sizeof sym_name, "%s", app->outline.names[sel]);
   }
   sample_remove_modal_(app, model);
   if (valid) {
@@ -1010,7 +1013,7 @@ static int sample_outline_submit_(SampleApp *app, SampleModel *model,
     return 0;
   (void)timui_borland_text_destroy(&app->path_document);
   app->modal = false;
-  app->outline_visible = false;
+  app->outline.visible = false;
   app->path_id = 0;
   if (valid) {
     char msg[128];
@@ -1037,12 +1040,12 @@ sample_dbg_breakpoint_toggle_(SampleApp *app, SampleModel *model,
                                     &view->options, &pos) != TIMUI_BORLAND_OK)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   line_1based = pos.physical_row + 1u;
-  for (i = 0; i < app->dbg_breakpoint_count; ++i) {
-    if (app->dbg_breakpoints[i] == line_1based) {
-      memmove(app->dbg_breakpoints + i, app->dbg_breakpoints + i + 1u,
-              (app->dbg_breakpoint_count - i - 1u) *
-                  sizeof(*app->dbg_breakpoints));
-      --app->dbg_breakpoint_count;
+  for (i = 0; i < app->dbg.breakpoint_count; ++i) {
+    if (app->dbg.breakpoints[i] == line_1based) {
+      memmove(app->dbg.breakpoints + i, app->dbg.breakpoints + i + 1u,
+              (app->dbg.breakpoint_count - i - 1u) *
+                  sizeof(*app->dbg.breakpoints));
+      --app->dbg.breakpoint_count;
       (void)snprintf(msg, sizeof msg, "Breakpoint cleared at %s:%zu",
                      file->title, line_1based);
       sample_message_(app, msg, false);
@@ -1050,8 +1053,8 @@ sample_dbg_breakpoint_toggle_(SampleApp *app, SampleModel *model,
       return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
     }
   }
-  if (app->dbg_breakpoint_count < 16u) {
-    app->dbg_breakpoints[app->dbg_breakpoint_count++] = line_1based;
+  if (app->dbg.breakpoint_count < 16u) {
+    app->dbg.breakpoints[app->dbg.breakpoint_count++] = line_1based;
     (void)snprintf(msg, sizeof msg, "Breakpoint set at %s:%zu", file->title,
                    line_1based);
     sample_message_(app, msg, false);
@@ -1143,13 +1146,13 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
         ok = sample_dbg_breakpoint_toggle_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_OPEN_ACCEPT)
         ok = app->about_visible ? sample_close_(app, &model, &action)
-             : app->outline_visible
+             : app->outline.visible
                  ? sample_outline_submit_(app, &model, &action)
              : app->search.request
                  ? sample_search_submit_(app, &model, &action, true)
              : app->save_as.snapshot
                  ? sample_save_as_submit_(app, &model, &action)
-             : app->ed_config_visible
+             : app->ed.config_visible
                  ? sample_configure_ed_submit_(app, &model, &action)
                  : sample_accept_path_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_REOPEN)

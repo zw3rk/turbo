@@ -89,6 +89,37 @@ typedef enum {
   SAMPLE_RUN_RUNNING,
   SAMPLE_RUN_USER_SCREEN
 } SampleRunPhase;
+struct SampleLanguageProfile;
+struct SampleWorkbenchProfile;
+typedef struct {
+  bool used, input_focused, config_visible;
+  int config_field, caret_x, caret_y, cfg_caret_x, cfg_caret_y;
+  char input[1024];
+  size_t input_len;
+  TurboCJob job;
+  char query[256];
+  char text[TURBO_C_OUTPUT_BYTES + 1u];
+  size_t len;
+  char cfg_buf[3][256];
+  size_t cfg_len[3];
+  char provider[32], endpoint[256], model[128], key_env[64];
+} SampleEdState;
+typedef struct {
+  bool visible;
+  char items[16][64], details[16][64];
+  size_t count, selected, prefix_len, word_start;
+} SampleCompleteState;
+typedef struct {
+  bool visible;
+  size_t selected, count;
+  char names[32][64], sigs[32][128];
+  size_t lines[32], offsets[32];
+} SampleOutlineState;
+typedef struct {
+  size_t breakpoints[16], breakpoint_count, active_line;
+  int steps;
+  TurboCJob job;
+} SampleDebugState;
 typedef struct {
   TimuiBorlandContext context;
   TimuiBorlandStyleContext style;
@@ -126,15 +157,6 @@ typedef struct {
   uint64_t tool_id, tool_restore_window;
   size_t tool_len;
   bool tool_visible, tool_truncated;
-  bool ed_used;
-  bool ed_input_focused;
-  char ed_input[1024];
-  size_t ed_input_len;
-  int ed_caret_x, ed_caret_y;
-  TurboCJob ed_job;
-  char ed_query[256];
-  char ed_text[TURBO_C_OUTPUT_BYTES + 1u];
-  size_t ed_len;
   int compile_exit;
   TurboCJobOutcome compile_outcome;
   bool compile_finished;
@@ -150,32 +172,13 @@ typedef struct {
   uint64_t status_set_ms;
   char messages_text[4096];
   size_t messages_len;
-  bool ed_config_visible;
-  int ed_config_field, ed_cfg_caret_x, ed_cfg_caret_y;
-  char ed_cfg_buf[3][256];
-  size_t ed_cfg_len[3];
-  char ed_provider[32];
-  char ed_endpoint[256];
-  char ed_model[128];
-  char ed_key_env[64];
-  /* LSP / Auto-complete / Outline / Debugger (DAP) state */
-  bool complete_visible;
-  char complete_items[16][64];
-  char complete_details[16][64];
-  size_t complete_count, complete_selected, complete_prefix_len,
-      complete_word_start;
-  bool outline_visible;
-  size_t outline_selected, outline_count;
-  char outline_names[32][64];
-  char outline_sigs[32][128];
-  size_t outline_lines[32];
-  size_t outline_offsets[32];
-  size_t dbg_breakpoints[16];
-  size_t dbg_breakpoint_count;
-  size_t dbg_active_line;
-  int dbg_steps;
+  const struct SampleWorkbenchProfile *profile;
+  const struct SampleLanguageProfile *lang_override;
+  SampleEdState ed;
+  SampleCompleteState complete;
+  SampleOutlineState outline;
+  SampleDebugState dbg;
   TurboCJob lsp_job;
-  TurboCJob dbg_job;
   SampleDemo demo;
 } SampleApp;
 
@@ -310,8 +313,8 @@ sample_active_editor_view_(SampleApp *app, SampleModel *model,
   return NULL;
 }
 static void sample_reset_modal_flags_(SampleApp *app) {
-  app->modal = app->help_visible = app->about_visible = app->ed_config_visible =
-      app->outline_visible = app->complete_visible = false;
+  app->modal = app->help_visible = app->about_visible = app->ed.config_visible =
+      app->outline.visible = app->complete.visible = false;
   app->path_id = 0;
 }
 static void sample_message_(SampleApp *app, const char *message, bool failed) {
@@ -464,10 +467,13 @@ static int sample_add_view_(SampleApp *app, SampleModel *model,
 }
 static int sample_tool_title_(SampleApp *app, char *title, size_t capacity);
 #include "borland_sample_dock.h"
+#include "borland_sample_intelligence.h"
+
 static bool
 sample_enabled_(void *userdata,
                 const TimuiBorlandWorkbenchEnabledContext *context) {
   const SampleApp *app = (const SampleApp *)userdata;
+  const SampleWorkbenchProfile *prof = sample_app_profile_(app);
   uint64_t command = context->command_id;
   if (command == SAMPLE_HELP)
     return !app->modal || app->help_visible;
@@ -501,12 +507,12 @@ sample_enabled_(void *userdata,
   if (command == TIMUI_BORLAND_COMMAND_SAVE || command == SAMPLE_SAVE_AS)
     return context->writable;
   if (command == SAMPLE_COMPILE || command == SAMPLE_RUN)
-    return app->turbo && app->job.state == TURBO_C_JOB_IDLE &&
+    return prof->has_toolchain && app->job.state == TURBO_C_JOB_IDLE &&
            app->run_phase == SAMPLE_RUN_IDLE && context->writable &&
            (command != SAMPLE_RUN || app->run_supported);
   if (command == SAMPLE_DBG_STEP_OVER || command == SAMPLE_DBG_STEP_INTO ||
       command == SAMPLE_DBG_RUN_CURSOR)
-    return app->turbo && app->dbg_job.state == TURBO_C_JOB_IDLE &&
+    return prof->has_toolchain && app->dbg.job.state == TURBO_C_JOB_IDLE &&
            app->run_phase == SAMPLE_RUN_IDLE && context->writable;
   return true;
 }
@@ -543,19 +549,19 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
       TIMUI_BORLAND_WORKBENCH_OPTIONS_INIT(1, 1);
   TimuiBorlandWorkbenchEditorConfig config;
   TimuiBorlandFileEntry entries[SAMPLE_FILES];
-  if (!app->ed_provider[0]) {
+  if (!app->ed.provider[0]) {
     const char *p = getenv("TIMUI_ED_PROVIDER");
-    (void)snprintf(app->ed_provider, sizeof app->ed_provider, "%s",
+    (void)snprintf(app->ed.provider, sizeof app->ed.provider, "%s",
                    p && p[0] ? p : "opencode-go");
     const char *ep = getenv("TIMUI_ED_ENDPOINT");
     (void)snprintf(
-        app->ed_endpoint, sizeof app->ed_endpoint, "%s",
+        app->ed.endpoint, sizeof app->ed.endpoint, "%s",
         ep && ep[0] ? ep : "https://opencode.ai/zen/go/v1/chat/completions");
     const char *m = getenv("TIMUI_ED_MODEL");
-    (void)snprintf(app->ed_model, sizeof app->ed_model, "%s",
+    (void)snprintf(app->ed.model, sizeof app->ed.model, "%s",
                    m && m[0] ? m : "opencode/deepseek-v4.1-flash-free");
     const char *k = getenv("TIMUI_ED_KEY_ENV");
-    (void)snprintf(app->ed_key_env, sizeof app->ed_key_env, "%s",
+    (void)snprintf(app->ed.key_env, sizeof app->ed.key_env, "%s",
                    k && k[0] ? k : "OPENCODE_API_KEY");
     if (app->run_supported)
       sample_ed_config_load_(app);
@@ -745,9 +751,9 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
       {SAMPLE_DBG_STEP_INTO, 0, TIMUI_KEY_F7, 0, 0, false},
       {SAMPLE_DBG_RUN_CURSOR, 0, TIMUI_KEY_F4, 0, 0, false}};
   SampleFile *file = &app->files[0];
-  app->ed_job = TURBO_C_JOB_INIT;
+  app->ed.job = TURBO_C_JOB_INIT;
   app->lsp_job = TURBO_C_JOB_INIT;
-  app->dbg_job = TURBO_C_JOB_INIT;
+  app->dbg.job = TURBO_C_JOB_INIT;
   app->dock_left = true; /* the 0.4 default; the other docks start closed */
   memset(&model, 0, sizeof model);
   model.value.views = model.views;
@@ -920,11 +926,12 @@ static int sample_command_help_(SampleApp *app, TimuiFrame *frame,
                                       TIMUI_BORLAND_COMMAND_NEXT_WINDOW,
                                       TIMUI_BORLAND_COMMAND_MENU,
                                       SAMPLE_QUIT};
+  bool has_toolchain = sample_app_profile_(app)->has_toolchain;
   const uint64_t *ids = app->args.read_only ? readonly
-                        : app->turbo        ? turbo
+                        : has_toolchain     ? turbo
                                             : editor;
   size_t count = app->args.read_only ? sizeof readonly / sizeof readonly[0]
-                 : app->turbo        ? sizeof turbo / sizeof turbo[0]
+                 : has_toolchain     ? sizeof turbo / sizeof turbo[0]
                                      : sizeof editor / sizeof editor[0];
   TimuiTextSpan spans[32];
   TimuiTextBlockOptions options = {TIMUI_TEXT_WRAP_NONE, TIMUI_TEXT_ALIGN_START,
@@ -1187,11 +1194,11 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
         sample_complete_handle_(app, frame);
       } else if (app->about_visible) {
         sample_card_modal_handle_(app, frame, 0, NULL);
-      } else if (app->ed_config_visible) {
+      } else if (app->ed.config_visible) {
         sample_ed_config_handle_(app, frame);
-      } else if (app->outline_visible) {
-        sample_card_modal_handle_(app, frame, app->outline_count,
-                                  &app->outline_selected);
+      } else if (app->outline.visible) {
+        sample_card_modal_handle_(app, frame, app->outline.count,
+                                  &app->outline.selected);
       }
       result = timui_borland_workbench_reduce(app->workbench, frame, &input,
                                               &proposal);
@@ -1225,8 +1232,8 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
                    TIMUI_BORLAND_OK ||
                !sample_paint_(app, frame, root)))
       ok = 0;
-    if ((app->ed_input_focused && app->dock_right && !app->modal) ||
-        (app->modal && (app->ed_config_visible || app->outline_visible)))
+    if ((app->ed.input_focused && app->dock_right && !app->modal) ||
+        (app->modal && (app->ed.config_visible || app->outline.visible)))
       (void)timui_frame_cursor(frame, 0u, 0u, 0, 0, false);
   }
   ended = timui_end_result(frame);
@@ -1316,8 +1323,8 @@ static void sample_wait_(SampleApp *app) {
       milliseconds = (int)(deadline - now);
   }
   {
-    TurboCJob *const jobs[4] = {&app->job, &app->ed_job, &app->lsp_job,
-                                &app->dbg_job};
+    TurboCJob *const jobs[4] = {&app->job, &app->ed.job, &app->lsp_job,
+                                &app->dbg.job};
     size_t j;
     for (j = 0; j < 4u; ++j) {
       if (jobs[j]->state != TURBO_C_JOB_IDLE) {
@@ -1341,8 +1348,8 @@ static void sample_cleanup_(SampleApp *app) {
       "Cancelling Ed; waiting for process-group reap",
       "Cancelling LSP; waiting for process-group reap",
       "Cancelling debugger; waiting for process-group reap"};
-  TurboCJob *const jobs[4] = {&app->job, &app->ed_job, &app->lsp_job,
-                              &app->dbg_job};
+  TurboCJob *const jobs[4] = {&app->job, &app->ed.job, &app->lsp_job,
+                              &app->dbg.job};
   size_t i, j;
   uint64_t stopping = timui_now_ms();
   bool warned = false;
@@ -1404,7 +1411,8 @@ static void sample_cleanup_(SampleApp *app) {
   if (app->input_pipe[1] >= 0)
     (void)close(app->input_pipe[1]);
 }
-static int borland_sample_run(int argc, char **argv, bool turbo) {
+static int borland_sample_run_profile(int argc, char **argv,
+                                      const SampleWorkbenchProfile *profile) {
   SampleApp *app;
   BorlandSampleArgs args;
   struct sigaction previous[5];
@@ -1412,39 +1420,48 @@ static int borland_sample_run(int argc, char **argv, bool turbo) {
   TimuiConfig config = TIMUI_CONFIG_INIT;
   TimuiOutputOptions output = TIMUI_OUTPUT_OPTIONS_INIT;
   int result;
+  const char *lang_name;
+  if (!profile)
+    profile = &sample_profile_editor_;
   if (borland_sample_parse_args(argc, (const char *const *)argv,
-                                turbo ? "new.c" : "untitled.txt",
+                                profile->default_filename,
                                 &args) != TURBO_C_OK) {
     fprintf(stderr, "Invalid arguments; use --help\n");
     return 1;
   }
   if (args.help) {
-    printf("%s [PATH] [--ascii] [--read-only] [--frames N]\n"
-           "  --keys borland|emacs selects editing keys (default borland).\n"
-           "  --demo PATH edits, undoes, saves, reopens and closes the "
-           "selected file.\n"
-           "  --frames N captures bounded interactive frames without scripted "
-           "edits.\n"
-           "  --read-only disables file edits, Save and Compile; app dialogs "
-           "remain editable.\n"
-           "  --compile-timeout-ms N  --cancel-compile (Turbo demo only)\n"
-           "  Turbo: CC (default cc) and CFLAGS are literal argv, without "
-           "shell evaluation.\n"
-           "  Ed: TIMUI_ED_MODEL (default opencode/deepseek-v4.1-flash-free), "
-           "Alt-A "
-           "Ask Ed...\n",
-           turbo ? "turbo_c" : "borland_editor");
+    printf(
+        "%s [PATH] [--ascii] [--read-only] [--frames N]\n"
+        "  --keys borland|emacs selects editing keys (default borland).\n"
+        "  --lang c|haskell|scheme|prolog selects language syntax and tools.\n"
+        "  --demo PATH edits, undoes, saves, reopens and closes the "
+        "selected file.\n"
+        "  --frames N captures bounded interactive frames without scripted "
+        "edits.\n"
+        "  --read-only disables file edits, Save and Compile; app dialogs "
+        "remain editable.\n"
+        "  --compile-timeout-ms N  --cancel-compile (Turbo demo only)\n"
+        "  Turbo: CC (default cc) and CFLAGS are literal argv, without "
+        "shell evaluation.\n"
+        "  Ed: TIMUI_ED_MODEL (default opencode/deepseek-v4.1-flash-free), "
+        "Alt-A "
+        "Ask Ed...\n",
+        profile->prog_name);
     return 0;
   }
   app = (SampleApp *)calloc(1, sizeof *app);
   if (!app)
     return 1;
   app->args = args;
-  app->turbo = turbo;
+  app->profile = profile;
+  app->turbo = profile->has_toolchain;
+  lang_name = args.lang ? args.lang : getenv("TIMUI_LANG");
+  if (lang_name && lang_name[0])
+    app->lang_override = sample_language_by_name_(lang_name);
   app->job = TURBO_C_JOB_INIT;
-  app->ed_job = TURBO_C_JOB_INIT;
+  app->ed.job = TURBO_C_JOB_INIT;
   app->lsp_job = TURBO_C_JOB_INIT;
-  app->dbg_job = TURBO_C_JOB_INIT;
+  app->dbg.job = TURBO_C_JOB_INIT;
   app->run = TURBO_C_RUN_INIT;
   app->input_pipe[0] = app->input_pipe[1] = -1;
   app->demo.started = timui_now_ms();
@@ -1464,7 +1481,7 @@ static int borland_sample_run(int argc, char **argv, bool turbo) {
     app->failed = true;
     goto finish;
   }
-  config.title = turbo ? "Turbo C" : "Borland Editor";
+  config.title = profile->title;
   config.input_fd = app->input_pipe[0] >= 0 ? app->input_pipe[0] : STDIN_FILENO;
   app->tty_session = !args.demo && !args.frames && isatty(config.input_fd) &&
                      isatty(config.output_fd);
@@ -1563,7 +1580,7 @@ finish:
            app->demo.open, app->demo.edit, app->demo.undo, app->demo.redo,
            app->demo.save, app->demo.reopen, app->demo.close, app->demo.shared,
            app->demo.tiny);
-    if (turbo && app->compile_finished) {
+    if (profile->has_toolchain && app->compile_finished) {
       if (app->compile_outcome == TURBO_C_JOB_CANCELLED)
         printf("compile=cancelled\n");
       else if (app->compile_outcome == TURBO_C_JOB_TIMED_OUT)
@@ -1583,5 +1600,10 @@ finish:
   result = app->failed ? 1 : 0;
   free(app);
   return result;
+}
+
+static inline int borland_sample_run(int argc, char **argv, bool turbo) {
+  return borland_sample_run_profile(
+      argc, argv, turbo ? &sample_profile_turbo_c_ : &sample_profile_editor_);
 }
 #endif

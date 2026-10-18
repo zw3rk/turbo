@@ -8,6 +8,7 @@
 #include "turbo_c_adapter.h"
 typedef struct {
   const char *path;
+  const char *lang;
   uint64_t frames, compile_timeout_ms;
   int demo, ascii, cancel_compile, help, read_only, emacs_keys;
 } BorlandSampleArgs;
@@ -30,6 +31,16 @@ static inline int borland_sample_number_(const char *text, uint64_t limit,
     return 0;
   *out = n;
   return 1;
+}
+
+static inline int borland_sample_lang_valid_(const char *lang) {
+  if (!lang || !lang[0])
+    return 0;
+  return !strcmp(lang, "c") || !strcmp(lang, "c11") ||
+         !strcmp(lang, "haskell") || !strcmp(lang, "hs") ||
+         !strcmp(lang, "scheme") || !strcmp(lang, "chez") ||
+         !strcmp(lang, "ss") || !strcmp(lang, "scm") ||
+         !strcmp(lang, "prolog") || !strcmp(lang, "pl");
 }
 
 /* Argument/path borrows last through main. Invalid syntax never changes out.
@@ -73,7 +84,15 @@ static inline TurboCResult borland_sample_parse_args(int argc,
         return TURBO_C_INVALID_ARGUMENT;
     } else if (!literal_path && !strcmp(arg, "--cancel-compile"))
       value.cancel_compile = 1;
-    else if (!literal_path && !strcmp(arg, "--frames")) {
+    else if (!literal_path && !strcmp(arg, "--lang")) {
+      if (++i >= argc || !borland_sample_lang_valid_(argv[i]))
+        return TURBO_C_INVALID_ARGUMENT;
+      value.lang = argv[i];
+    } else if (!literal_path && !strncmp(arg, "--lang=", 7)) {
+      if (!borland_sample_lang_valid_(arg + 7))
+        return TURBO_C_INVALID_ARGUMENT;
+      value.lang = arg + 7;
+    } else if (!literal_path && !strcmp(arg, "--frames")) {
       if (++i >= argc ||
           !borland_sample_number_(argv[i], 100000, &value.frames))
         return TURBO_C_INVALID_ARGUMENT;

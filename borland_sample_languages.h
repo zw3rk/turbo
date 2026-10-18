@@ -26,19 +26,16 @@ static bool sample_haskell_is_ident_char_(char c) {
 static size_t
 sample_haskell_outline_parse_(const TimuiBorlandTextSnapshot *snap,
                               SampleSymbol *out, size_t cap) {
-  size_t count = 0, line_idx;
+  size_t count = 0;
   int comment_depth = 0;
+  SampleLineIter it = {snap, 0, 0, 0, 0, 0, NULL};
   if (!snap || !snap->bytes.ptr || !out || !cap)
     return 0;
-  for (line_idx = 0; line_idx < snap->line_count && count < cap; ++line_idx) {
-    size_t lstart = 0, lend = 0, ldend = 0;
-    const char *line;
-    size_t len;
-    if (timui_borland_text_line(snap, line_idx, &lstart, &lend, &ldend) !=
-        TIMUI_BORLAND_OK)
-      continue;
-    line = snap->bytes.ptr + lstart;
-    len = lend - lstart;
+  while (count < cap && sample_line_next_(&it)) {
+    const char *line = it.line;
+    size_t len = it.len;
+    size_t line_idx = it.line_idx;
+    size_t lstart = it.lstart;
 
     /* Track nested {- ... -} across line */
     size_t p = 0;
@@ -207,6 +204,10 @@ static const SampleLanguageProfile sample_language_haskell_ = {
     "Haskell",
     "haskell",
     "haskell-language-server-wrapper",
+    "GHC",
+    "ghc",
+    "GHCFLAGS",
+    NULL,
     sample_haskell_extensions_,
     sample_haskell_is_ident_start_,
     sample_haskell_is_ident_char_,
@@ -262,46 +263,46 @@ static bool sample_scheme_is_ident_char_(char c) {
   }
 }
 
+static const char *const sample_scheme_keywords_[] = {
+    "define",
+    "define-syntax",
+    "define-record-type",
+    "lambda",
+    "case-lambda",
+    "let",
+    "let*",
+    "letrec",
+    "letrec*",
+    "let-values",
+    "let*-values",
+    "if",
+    "cond",
+    "case",
+    "and",
+    "or",
+    "begin",
+    "set!",
+    "quote",
+    "quasiquote",
+    "unquote",
+    "unquote-splicing",
+    "syntax-rules",
+    "syntax-case",
+    "library",
+    "import",
+    "export",
+    "call/cc",
+    "call-with-current-continuation",
+    "values",
+    "call-with-values",
+    "dynamic-wind",
+    "else",
+    "=>"};
+
 static bool sample_scheme_is_keyword_(const char *s, size_t len) {
-  static const char *const kw[] = {"define",
-                                   "define-syntax",
-                                   "define-record-type",
-                                   "lambda",
-                                   "case-lambda",
-                                   "let",
-                                   "let*",
-                                   "letrec",
-                                   "letrec*",
-                                   "let-values",
-                                   "let*-values",
-                                   "if",
-                                   "cond",
-                                   "case",
-                                   "and",
-                                   "or",
-                                   "begin",
-                                   "set!",
-                                   "quote",
-                                   "quasiquote",
-                                   "unquote",
-                                   "unquote-splicing",
-                                   "syntax-rules",
-                                   "syntax-case",
-                                   "library",
-                                   "import",
-                                   "export",
-                                   "call/cc",
-                                   "call-with-current-continuation",
-                                   "values",
-                                   "call-with-values",
-                                   "dynamic-wind",
-                                   "else",
-                                   "=>"};
-  for (size_t i = 0; i < sizeof(kw) / sizeof(kw[0]); ++i) {
-    if (strlen(kw[i]) == len && !memcmp(s, kw[i], len))
-      return true;
-  }
-  return false;
+  return sample_kw_match_(s, len, sample_scheme_keywords_,
+                          sizeof(sample_scheme_keywords_) /
+                              sizeof(sample_scheme_keywords_[0]));
 }
 
 static size_t sample_syntax_scheme_lex_(const TimuiBorlandTextSnapshot *s,
@@ -462,19 +463,17 @@ static TimuiBorlandResult sample_syntax_scheme_(
 
 static size_t sample_scheme_outline_parse_(const TimuiBorlandTextSnapshot *snap,
                                            SampleSymbol *out, size_t cap) {
-  size_t count = 0, line_idx;
+  size_t count = 0;
   int comment_depth = 0;
+  SampleLineIter it = {snap, 0, 0, 0, 0, 0, NULL};
   if (!snap || !snap->bytes.ptr || !out || !cap)
     return 0;
-  for (line_idx = 0; line_idx < snap->line_count && count < cap; ++line_idx) {
-    size_t lstart = 0, lend = 0, ldend = 0;
-    const char *line;
-    size_t len, p = 0;
-    if (timui_borland_text_line(snap, line_idx, &lstart, &lend, &ldend) !=
-        TIMUI_BORLAND_OK)
-      continue;
-    line = snap->bytes.ptr + lstart;
-    len = lend - lstart;
+  while (count < cap && sample_line_next_(&it)) {
+    const char *line = it.line;
+    size_t len = it.len;
+    size_t line_idx = it.line_idx;
+    size_t lstart = it.lstart;
+    size_t p = 0;
 
     /* Update #| ... |# comment depth */
     while (p < len) {
@@ -622,46 +621,14 @@ static const SampleStdDoc sample_scheme_docs_[] = {
     {"newline", "(newline [port]) — Write newline to port"},
     {"format", "(format fmt obj ...) — Chez Scheme formatted string"}};
 
-static const char *const sample_scheme_keywords_[] = {
-    "define",
-    "define-syntax",
-    "define-record-type",
-    "lambda",
-    "case-lambda",
-    "let",
-    "let*",
-    "letrec",
-    "letrec*",
-    "let-values",
-    "let*-values",
-    "if",
-    "cond",
-    "case",
-    "and",
-    "or",
-    "begin",
-    "set!",
-    "quote",
-    "quasiquote",
-    "unquote",
-    "unquote-splicing",
-    "syntax-rules",
-    "syntax-case",
-    "library",
-    "import",
-    "export",
-    "call/cc",
-    "call-with-current-continuation",
-    "values",
-    "call-with-values",
-    "dynamic-wind",
-    "else",
-    "=>"};
-
 static const SampleLanguageProfile sample_language_scheme_ = {
     "Scheme",
     "scheme",
     "scheme-langserver",
+    "SCHEME",
+    "scheme",
+    "SCHEMEFLAGS",
+    NULL,
     sample_scheme_extensions_,
     sample_scheme_is_ident_start_,
     sample_scheme_is_ident_char_,
@@ -686,19 +653,17 @@ static bool sample_prolog_is_ident_char_(char c) {
   return sample_prolog_is_ident_start_(c) || (c >= '0' && c <= '9');
 }
 
+static const char *const sample_prolog_keywords_[] = {
+    "module", "use_module", "dynamic", "discontiguous", "multifile", "is",
+    "mod",    "div",        "rem",     "true",          "fail",      "false",
+    "halt",   "repeat",     "findall", "bagof",         "setof",     "maplist",
+    "member", "append",     "length",  "write",         "writeln",   "format",
+    "nl",     "consult",    "trace",   "spy",           "nospy"};
+
 static bool sample_prolog_is_keyword_(const char *s, size_t len) {
-  static const char *const kw[] = {
-      "module",  "use_module", "dynamic", "discontiguous", "multifile",
-      "is",      "mod",        "div",     "rem",           "true",
-      "fail",    "false",      "halt",    "repeat",        "findall",
-      "bagof",   "setof",      "maplist", "member",        "append",
-      "length",  "write",      "writeln", "format",        "nl",
-      "consult", "trace",      "spy",     "nospy"};
-  for (size_t i = 0; i < sizeof(kw) / sizeof(kw[0]); ++i) {
-    if (strlen(kw[i]) == len && !memcmp(s, kw[i], len))
-      return true;
-  }
-  return false;
+  return sample_kw_match_(s, len, sample_prolog_keywords_,
+                          sizeof(sample_prolog_keywords_) /
+                              sizeof(sample_prolog_keywords_[0]));
 }
 
 static size_t sample_syntax_prolog_lex_(const TimuiBorlandTextSnapshot *s,
@@ -814,19 +779,16 @@ static TimuiBorlandResult sample_syntax_prolog_(
 
 static size_t sample_prolog_outline_parse_(const TimuiBorlandTextSnapshot *snap,
                                            SampleSymbol *out, size_t cap) {
-  size_t count = 0, line_idx;
+  size_t count = 0;
   bool in_block_comment = false;
+  SampleLineIter it = {snap, 0, 0, 0, 0, 0, NULL};
   if (!snap || !snap->bytes.ptr || !out || !cap)
     return 0;
-  for (line_idx = 0; line_idx < snap->line_count && count < cap; ++line_idx) {
-    size_t lstart = 0, lend = 0, ldend = 0;
-    const char *line;
-    size_t len;
-    if (timui_borland_text_line(snap, line_idx, &lstart, &lend, &ldend) !=
-        TIMUI_BORLAND_OK)
-      continue;
-    line = snap->bytes.ptr + lstart;
-    len = lend - lstart;
+  while (count < cap && sample_line_next_(&it)) {
+    const char *line = it.line;
+    size_t len = it.len;
+    size_t line_idx = it.line_idx;
+    size_t lstart = it.lstart;
 
     /* Update block comment state */
     size_t p = 0;
@@ -932,17 +894,14 @@ static const SampleStdDoc sample_prolog_docs_[] = {
     {"consult", "consult(+File) — Load and compile Prolog source file"},
     {"trace", "trace/0 — Turn on the interactive Prolog debugger"}};
 
-static const char *const sample_prolog_keywords_[] = {
-    "module", "use_module", "dynamic", "discontiguous", "multifile", "is",
-    "mod",    "div",        "rem",     "true",          "fail",      "false",
-    "halt",   "repeat",     "findall", "bagof",         "setof",     "maplist",
-    "member", "append",     "length",  "write",         "writeln",   "format",
-    "nl",     "consult",    "trace",   "spy",           "nospy"};
-
 static const SampleLanguageProfile sample_language_prolog_ = {
     "Prolog",
     "prolog",
     "swipl",
+    "SWIPL",
+    "swipl",
+    "SWIPLFLAGS",
+    NULL,
     sample_prolog_extensions_,
     sample_prolog_is_ident_start_,
     sample_prolog_is_ident_char_,
@@ -956,6 +915,77 @@ static const SampleLanguageProfile sample_language_prolog_ = {
 /* =========================================================================
  * 4. LANGUAGE RESOLVER
  * ========================================================================= */
+
+static const SampleLanguageProfile *const sample_turbo_c_languages_[] = {
+    &sample_language_c11_, &sample_language_scheme_, &sample_language_prolog_};
+
+static const SampleLanguageProfile *const sample_all_languages_[] = {
+    &sample_language_c11_, &sample_language_haskell_, &sample_language_scheme_,
+    &sample_language_prolog_};
+
+static const SampleLanguageProfile *const sample_haskell_languages_[] = {
+    &sample_language_haskell_};
+
+static const SampleLanguageProfile *const sample_scheme_languages_[] = {
+    &sample_language_scheme_};
+
+static const SampleLanguageProfile *const sample_prolog_languages_[] = {
+    &sample_language_prolog_};
+
+static const SampleWorkbenchProfile sample_profile_turbo_c_ = {
+    "turbo_c",
+    "Turbo C",
+    "About Turbo C",
+    "          zw3rk Turbo C IDE (timui.h)\n",
+    "new.c",
+    sample_turbo_c_languages_,
+    sizeof(sample_turbo_c_languages_) / sizeof(sample_turbo_c_languages_[0]),
+    &sample_language_c11_,
+    true};
+
+static const SampleWorkbenchProfile sample_profile_editor_ = {
+    "borland_editor",
+    "Borland Editor",
+    "About Text Editor",
+    "          zw3rk Text Editor (timui.h)\n",
+    "untitled.txt",
+    sample_all_languages_,
+    sizeof(sample_all_languages_) / sizeof(sample_all_languages_[0]),
+    NULL,
+    false};
+
+static const SampleWorkbenchProfile sample_profile_haskell_ = {
+    "turbo_haskell",
+    "Turbo Haskell",
+    "About Turbo Haskell",
+    "        zw3rk Turbo Haskell IDE (timui.h)\n",
+    "Main.hs",
+    sample_haskell_languages_,
+    1u,
+    &sample_language_haskell_,
+    true};
+
+static const SampleWorkbenchProfile sample_profile_scheme_ = {
+    "turbo_scheme",
+    "Turbo Scheme",
+    "About Turbo Scheme",
+    "        zw3rk Turbo Scheme IDE (timui.h)\n",
+    "new.ss",
+    sample_scheme_languages_,
+    1u,
+    &sample_language_scheme_,
+    true};
+
+static const SampleWorkbenchProfile sample_profile_prolog_ = {
+    "turbo_prolog",
+    "Turbo Prolog",
+    "About Turbo Prolog",
+    "        zw3rk Turbo Prolog IDE (timui.h)\n",
+    "new.pl",
+    sample_prolog_languages_,
+    1u,
+    &sample_language_prolog_,
+    true};
 
 static inline bool sample_lang_has_suffix_(const char *path,
                                            const char *suffix) {
@@ -978,27 +1008,43 @@ sample_language_matches_path_(const SampleLanguageProfile *lang,
 }
 
 static inline const SampleLanguageProfile *
-sample_language_for_path_(const char *path, bool turbo) {
-  if (turbo) {
-    if (path) {
-      if (sample_language_matches_path_(&sample_language_scheme_, path))
-        return &sample_language_scheme_;
-      if (sample_language_matches_path_(&sample_language_prolog_, path))
-        return &sample_language_prolog_;
-    }
+sample_language_by_name_(const char *name) {
+  if (!name || !name[0])
+    return NULL;
+  if (!strcmp(name, "c") || !strcmp(name, "c11") || !strcmp(name, "C") ||
+      !strcmp(name, "C11"))
     return &sample_language_c11_;
-  }
-  if (path) {
-    if (sample_language_matches_path_(&sample_language_c11_, path))
-      return &sample_language_c11_;
-    if (sample_language_matches_path_(&sample_language_haskell_, path))
-      return &sample_language_haskell_;
-    if (sample_language_matches_path_(&sample_language_scheme_, path))
-      return &sample_language_scheme_;
-    if (sample_language_matches_path_(&sample_language_prolog_, path))
-      return &sample_language_prolog_;
-  }
+  if (!strcmp(name, "haskell") || !strcmp(name, "hs") ||
+      !strcmp(name, "Haskell"))
+    return &sample_language_haskell_;
+  if (!strcmp(name, "scheme") || !strcmp(name, "chez") || !strcmp(name, "ss") ||
+      !strcmp(name, "scm") || !strcmp(name, "Scheme"))
+    return &sample_language_scheme_;
+  if (!strcmp(name, "prolog") || !strcmp(name, "pl") || !strcmp(name, "Prolog"))
+    return &sample_language_prolog_;
   return NULL;
+}
+
+static inline const SampleLanguageProfile *
+sample_workbench_language_for_path_(const SampleWorkbenchProfile *profile,
+                                    const SampleLanguageProfile *override_lang,
+                                    const char *path) {
+  if (override_lang)
+    return override_lang;
+  if (profile && path) {
+    size_t i;
+    for (i = 0; i < profile->language_count; ++i) {
+      if (sample_language_matches_path_(profile->languages[i], path))
+        return profile->languages[i];
+    }
+  }
+  return profile ? profile->default_language : NULL;
+}
+
+static inline const SampleLanguageProfile *
+sample_language_for_path_(const char *path, bool turbo) {
+  return sample_workbench_language_for_path_(
+      turbo ? &sample_profile_turbo_c_ : &sample_profile_editor_, NULL, path);
 }
 
 #endif /* TIMUI_BORLAND_SAMPLE_LANGUAGES_H */

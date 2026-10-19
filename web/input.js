@@ -148,7 +148,7 @@ export { MAX_PENDING_BYTES, RELEASE_RESERVE_BYTES, MAX_PASTE_BYTES,
 
 export function createTerminalInput({
   canvas, textarea, sendBytes, report = () => {}, hitTest,
-  isReady = () => true, onEscape = () => false,
+  isReady = () => true,
 }) {
   if (!canvas || !textarea || typeof sendBytes !== "function" || typeof hitTest !== "function") {
     throw new TypeError("canvas, textarea, sendBytes, and hitTest are required");
@@ -228,15 +228,6 @@ export function createTerminalInput({
     ignoreCompositionInput = null;
     ignorePasteInput = null;
     handledBeforeInput = null;
-    if (event.key === "Escape") {
-      let restored = false;
-      try { restored = Boolean(onEscape()); } catch { /* Preserve ordinary Escape input. */ }
-      if (restored) {
-        event.preventDefault();
-        textarea.focus();
-        return;
-      }
-    }
     /* Let native paste produce the real clipboard event, including Cmd/Ctrl-V. */
     if (((event.key || "").toLowerCase() === "v" && event.ctrlKey && !event.metaKey) ||
         (event.key === "Insert" && event.shiftKey)) return;

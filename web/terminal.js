@@ -107,6 +107,7 @@ async function getInputFactory() {
 
 function stopSession() {
   live = false;
+  composingInput = false;
   stopping = true;
   if (animation) cancelAnimationFrame(animation);
   animation = 0;

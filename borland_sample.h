@@ -179,6 +179,13 @@ typedef struct {
   size_t turn_count;
   int scroll_y, max_scroll_y;
   bool show_borders, scroll_to_latest;
+  bool sel_active, sel_dragging;
+  int sel_start_x, sel_start_y, sel_end_x, sel_end_y;
+  int chat_row_top, chat_row_count;
+  int chat_row_x[128];
+  char chat_rows[128][256];
+  char copied[4096];
+  size_t copied_len;
 } SampleEdState;
 
 typedef struct {

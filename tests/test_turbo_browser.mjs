@@ -223,6 +223,13 @@ async function normalSmoke(browser) {
     await checkBrowserInput(page);
 
     const largeText = `/* PASTE_BEGIN */\n${"paste-row\n".repeat(1600)}/* PASTE_END */`;
+    await textarea.focus(); await page.keyboard.press("Control+End");
+    await waitFor(page, () => {
+      const input = window.__turboPreview?.probe().input;
+      return window.__turboPreview?.pendingBytes === 0 && input &&
+        Number(input.queued) === 0 && Number(input.ring) === 0 && Number(input.debt) === 0;
+    }, "editor input debt settles before the large paste");
+    const beforePaste = await page.evaluate(() => window.__turboPreview.probe());
     await page.evaluate(async text => navigator.clipboard.writeText(text), largeText);
     await textarea.focus(); await page.keyboard.press(pasteShortcut);
     await waitFor(page, () => window.__turboPreview?.probe().document.includes("PASTE_END"), "large real paste commits across input ticks");
@@ -231,6 +238,7 @@ async function normalSmoke(browser) {
       return input && Number(input.queued) === 0 && Number(input.ring) === 0 && Number(input.debt) === 0;
     }, "large paste debt drains");
     const afterPaste = await page.evaluate(() => window.__turboPreview.probe());
+    assert.equal(afterPaste.document, beforePaste.document + largeText, "the real clipboard paste appends every character exactly once");
     assert.ok(afterPaste.document.includes("PASTE_BEGIN") && afterPaste.document.includes("PASTE_END"));
     assert.equal((afterPaste.document.match(/PASTE_BEGIN/g) || []).length, 1);
     await assertIdle(afterPaste, "paste");

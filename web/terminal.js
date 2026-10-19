@@ -252,6 +252,7 @@ function syncWindowState() {
 
 function setWindowExpanded(expanded) {
   if (windowElement.classList.contains("is-maximized") === expanded) return false;
+  windowElement.classList.remove("titlebar-at-edge");
   windowElement.classList.toggle("is-maximized", expanded);
   syncWindowState();
   return true;
@@ -266,7 +267,7 @@ expandButton.addEventListener("click", () => {
 });
 windowElement.addEventListener("pointermove", event => {
   if (!windowElement.classList.contains("is-maximized")) return;
-  windowElement.classList.toggle("titlebar-at-edge", event.clientY <= 12);
+  windowElement.classList.toggle("titlebar-at-edge", event.clientY <= 28);
 });
 windowElement.addEventListener("pointerleave", () => windowElement.classList.remove("titlebar-at-edge"));
 syncWindowState();

@@ -264,7 +264,7 @@ async function checkPointerAndRecovery(page, baseline) {
   const otherPage = await page.context().newPage();
   let sourceSession;
   let otherSession;
-  let blurWatcher;
+  let blurObserverInstalled = false;
   let failed = false;
   try {
     await otherPage.goto("about:blank");
@@ -294,22 +294,23 @@ async function checkPointerAndRecovery(page, baseline) {
     await waitForCaptureActive(page, "pointer down before browser blur");
     capture = await probe(page);
     assert.notEqual(capture.input.capture_kind, 0, "pointer down starts a C workbench gesture capture");
-    blurWatcher = page.evaluate((timeout) => new Promise(resolve => {
-      const finish = (value) => {
-        clearTimeout(timer);
-        window.removeEventListener("blur", onBlur);
-        resolve(value);
+    await page.evaluate(() => {
+      window.__turboInputBlurObservation = null;
+      window.__turboInputBlurListener = (event) => {
+        window.__turboInputBlurObservation = {
+          blurred: true,
+          trusted: event.isTrusted,
+          focused: document.hasFocus(),
+          visibility: document.visibilityState,
+        };
       };
-      const onBlur = (event) => finish({ blurred: true, trusted: event.isTrusted });
-      const timer = setTimeout(() => finish({
-        blurred: false,
-        focused: document.hasFocus(),
-        visibility: document.visibilityState,
-      }), timeout);
-      window.addEventListener("blur", onBlur, { once: true });
-    }), timeoutMs);
+      window.addEventListener("blur", window.__turboInputBlurListener, { once: true });
+    });
+    blurObserverInstalled = true;
     await otherPage.bringToFront();
-    const blurResult = await blurWatcher;
+    await page.waitForFunction(() => window.__turboInputBlurObservation !== null,
+      null, { timeout: timeoutMs, polling: 50 });
+    const blurResult = await page.evaluate(() => window.__turboInputBlurObservation);
     assert.equal(blurResult.blurred, true,
       `switching to another page in the same browser context delivers the real blur event within the deadline; got ${JSON.stringify(blurResult)}`);
     assert.equal(blurResult.trusted, true, "the browser-generated blur event is trusted");
@@ -334,6 +335,13 @@ async function checkPointerAndRecovery(page, baseline) {
         cleanupError ??= error;
       }
     };
+    if (blurObserverInstalled) {
+      await clean(() => page.evaluate(() => {
+        window.removeEventListener("blur", window.__turboInputBlurListener);
+        delete window.__turboInputBlurListener;
+        delete window.__turboInputBlurObservation;
+      }), "trusted blur observer cleanup");
+    }
     if (sourceSession) {
       await clean(() => sourceSession.send("Emulation.setFocusEmulationEnabled", { enabled: true }),
         "source page focus emulation restore");

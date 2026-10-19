@@ -1813,8 +1813,8 @@ static int borland_sample_run_profile(int argc, char **argv,
     goto finish;
   }
   app->context_initialized = true;
-  if (timui_borland_scratch_init(&app->scratch, &app->context,
-                                 128u * 1024u) != TIMUI_BORLAND_OK) {
+  if (timui_borland_scratch_init(&app->scratch, &app->context, 128u * 1024u) !=
+      TIMUI_BORLAND_OK) {
     app->failed = true;
     goto finish;
   }

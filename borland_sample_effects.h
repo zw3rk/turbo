@@ -362,11 +362,12 @@ static int sample_save_(SampleApp *app,
     if (launch != TURBO_C_OK) {
       if (run)
         sample_run_artifact_remove_(app);
-      sample_message_(app,
-                      launch == TURBO_C_UNSUPPORTED
-                          ? "This preview has no toolchain."
-                          : "Compile refused: invalid compiler/flags or spawn failure",
-                      true);
+      sample_message_(
+          app,
+          launch == TURBO_C_UNSUPPORTED
+              ? "This preview has no toolchain."
+              : "Compile refused: invalid compiler/flags or spawn failure",
+          true);
       return 1;
     }
     /* Ordinary saved-file semantics, not a hermetic build. Later app-observed

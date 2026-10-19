@@ -1110,8 +1110,8 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
       sample_ed_push_turn_(app, SAMPLE_ED_ROLE_ASSISTANT, app->ed.text,
                            app->ed.len);
       sample_log_message_(app, res == TURBO_C_UNSUPPORTED
-                                  ? "This preview has no network helper."
-                                  : "Ed: failed to start query");
+                                   ? "This preview has no network helper."
+                                   : "Ed: failed to start query");
       if (res == TURBO_C_UNSUPPORTED)
         sample_message_(app, "This preview has no network helper.", true);
       if (app->run_supported)

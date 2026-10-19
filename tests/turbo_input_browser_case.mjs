@@ -42,6 +42,17 @@ async function waitForInputIdle(page, label) {
   });
 }
 
+async function waitForCaptureActive(page, label) {
+  await page.waitForFunction(() => {
+    const preview = window.__turboPreview;
+    const input = preview?.probe()?.input;
+    return preview?.ready && preview.pendingBytes === 0 && input?.capture_active === true &&
+      input.queued === false && input.ring === 0 && input.retry === false;
+  }, null, { timeout: timeoutMs, polling: "raf" }).catch((error) => {
+    throw new Error(`${label}: the C editor did not settle with an active gesture capture: ${error.message}`);
+  });
+}
+
 async function press(page, key) {
   const generation = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
   await page.keyboard.press(key);
@@ -252,10 +263,16 @@ async function checkPointerAndRecovery(page, baseline) {
   assert.ok(browser);
   const otherContext = await browser.newContext({ viewport: page.viewportSize() });
   const otherPage = await otherContext.newPage();
+  let sourceSession;
+  let otherSession;
   let blurWatcher;
   let failed = false;
   try {
     await otherPage.goto("about:blank");
+    sourceSession = await page.context().newCDPSession(page);
+    otherSession = await otherContext.newCDPSession(otherPage);
+    await sourceSession.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+    await otherSession.send("Emulation.setFocusEmulationEnabled", { enabled: false });
     await page.bringToFront();
     await editor.focus();
     await press(page, "Control+End");
@@ -271,14 +288,20 @@ async function checkPointerAndRecovery(page, baseline) {
       };
     });
     await page.mouse.move(start.x, start.y);
+    let capture = await probe(page);
+    assert.equal(capture.input.capture_kind, 0, "no C gesture capture is active before pointer down");
+    assert.equal(capture.input.capture_active, false, "the C workbench starts without a gesture capture");
     await page.mouse.down();
+    await waitForCaptureActive(page, "pointer down before browser blur");
+    capture = await probe(page);
+    assert.notEqual(capture.input.capture_kind, 0, "pointer down starts a C workbench gesture capture");
     blurWatcher = page.evaluate((timeout) => new Promise(resolve => {
       const finish = (value) => {
         clearTimeout(timer);
         window.removeEventListener("blur", onBlur);
         resolve(value);
       };
-      const onBlur = () => finish({ blurred: true });
+      const onBlur = (event) => finish({ blurred: true, trusted: event.isTrusted });
       const timer = setTimeout(() => finish({
         blurred: false,
         focused: document.hasFocus(),
@@ -290,18 +313,47 @@ async function checkPointerAndRecovery(page, baseline) {
     const blurResult = await blurWatcher;
     assert.equal(blurResult.blurred, true,
       `switching to an independent browser context delivers the real blur event within the deadline; got ${JSON.stringify(blurResult)}`);
+    assert.equal(blurResult.trusted, true, "the browser-generated blur event is trusted");
+    await waitForInputIdle(page, "trusted window blur release");
+    capture = await probe(page);
+    assert.equal(capture.input.capture_active, false,
+      "trusted browser blur releases the C workbench gesture capture before physical mouse-up");
+    assert.equal(capture.input.capture_kind, 0,
+      "the C workbench has no active gesture after trusted browser blur");
+    assert.equal(capture.input.debt, false,
+      "the C input pipeline has no debt after blur and before physical mouse-up");
     await page.bringToFront();
-    await waitForInputIdle(page, "window blur release");
   } catch (error) {
     failed = true;
     throw error;
   } finally {
-    await page.mouse.up().catch(() => {});
+    let cleanupError;
+    const clean = async (action, label) => {
+      try {
+        await closeWithin(action, label);
+      } catch (error) {
+        cleanupError ??= error;
+      }
+    };
+    if (sourceSession) {
+      await clean(() => sourceSession.send("Emulation.setFocusEmulationEnabled", { enabled: true }),
+        "source page focus emulation restore");
+    }
+    if (otherSession) {
+      await clean(() => otherSession.send("Emulation.setFocusEmulationEnabled", { enabled: true }),
+        "other page focus emulation restore");
+    }
+    await page.mouse.up().catch((error) => { cleanupError ??= error; });
+    if (otherSession) {
+      await clean(() => otherSession.detach(), "blur watcher CDP session");
+    }
+    if (sourceSession) await clean(() => sourceSession.detach(), "source page CDP session");
     try {
       await closeWithin(() => otherContext.close(), "blur watcher browser context");
     } catch (error) {
-      if (!failed) throw error;
+      cleanupError ??= error;
     }
+    if (!failed && cleanupError) throw cleanupError;
   }
   await page.bringToFront();
   await editor.focus();

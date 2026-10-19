@@ -320,31 +320,63 @@ async function normalSmoke(browser) {
     await page.keyboard.press("Escape");
     await saveQuitRestart(page, textarea, refusedEd.document);
 
-    // Grow a second real Wasm instance, then start and decode its packed frame
-    // from freshly reacquired HEAPU8 without involving the visible session.
+    // Keep a second real session and its packed snapshot live across heap
+    // growth, without involving the visible session.
     const growth = await page.evaluate(async () => {
       const mod = await globalThis.TurboC();
-      const oldHeap = mod.HEAPU8;
-      const allocation = mod._malloc(32 * 1024 * 1024);
-      if (!allocation) throw new Error("Could not allocate the heap-growth probe block.");
-      const grew = mod.HEAPU8.buffer !== oldHeap.buffer;
-      mod._free(allocation);
-      if (!grew) throw new Error("The real Turbo C module did not grow its WebAssembly heap.");
       const { readSnapshot } = await import("/turbo/render.js");
       const handle = mod._turbo_c_start(80, 22);
-      if (!handle) throw new Error("A second Turbo C session could not start after heap growth.");
+      if (!handle) throw new Error("A second Turbo C session could not start.");
+      let allocation = 0;
       try {
         let result = 1, pointer = 0;
         for (let i = 0; i < 12 && result === 1; i++) {
           result = mod._turbo_c_frame(handle);
           if (result === 0) pointer = mod._turbo_c_snapshot(handle);
         }
-        if (result !== 0 || !pointer) throw new Error(`A grown-heap frame failed (${result}).`);
+        if (result !== 0 || !pointer) throw new Error(`The pre-growth frame failed (${result}).`);
+        const initialFrame = readSnapshot(mod, pointer);
+        const readProbe = () => {
+          const probePointer = mod._turbo_c_probe(handle);
+          if (!probePointer) throw new Error("The real module could not probe its live session.");
+          const heap = mod.HEAPU8;
+          if (probePointer < 0 || probePointer >= heap.byteLength) throw new Error("The C probe pointer is outside WebAssembly memory.");
+          let end = probePointer;
+          while (end < heap.byteLength && heap[end] !== 0) end++;
+          if (end === heap.byteLength) throw new Error("The C probe was not NUL-terminated.");
+          return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(heap.slice(probePointer, end)));
+        };
+        const initialDocument = readProbe().document;
+        if (typeof initialDocument !== "string" || !initialDocument.includes("main")) throw new Error("The live session did not retain its hello C document.");
+
+        const oldHeap = mod.HEAPU8;
+        allocation = mod._malloc(32 * 1024 * 1024);
+        if (!allocation) throw new Error("Could not allocate the heap-growth probe block.");
+        const grew = mod.HEAPU8.buffer !== oldHeap.buffer;
+        if (!grew) throw new Error("The real Turbo C module did not grow its WebAssembly heap.");
+
+        // The old view is detached after growth. Both reads below reacquire the
+        // module's current heap and verify session-owned packed data survived.
+        const retainedFrame = readSnapshot(mod, pointer);
+        if (retainedFrame.generation !== initialFrame.generation) throw new Error("The published snapshot changed during heap growth.");
+        result = 1;
+        pointer = 0;
+        for (let i = 0; i < 12 && result === 1; i++) {
+          result = mod._turbo_c_frame(handle);
+          if (result === 0) pointer = mod._turbo_c_snapshot(handle);
+        }
+        if (result !== 0 || !pointer) throw new Error(`A post-growth frame failed (${result}).`);
         const frame = readSnapshot(mod, pointer);
-        return { grew, cols: frame.cols, rows: frame.rows, generation: frame.generation };
-      } finally { mod._turbo_c_stop(handle); }
+        const document = readProbe().document;
+        return { grew, cols: frame.cols, rows: frame.rows, generation: frame.generation, retainedGeneration: retainedFrame.generation, initialGeneration: initialFrame.generation, initialDocument, document };
+      } finally {
+        if (allocation) mod._free(allocation);
+        mod._turbo_c_stop(handle);
+      }
     });
-    assert.deepEqual([growth.grew, growth.cols, growth.rows], [true, 80, 22], "a fresh frame remains readable after real Wasm heap growth");
+    assert.deepEqual([growth.grew, growth.cols, growth.rows], [true, 80, 22], "a live session remains readable after real Wasm heap growth");
+    assert.equal(growth.retainedGeneration, growth.initialGeneration, "the pre-growth published snapshot remains valid through heap growth");
+    assert.equal(growth.document, growth.initialDocument, "the C session keeps its document intact through heap growth");
 
     // Back-forward cache may or may not be available in a headless build. If
     // used, persisted pageshow must re-open a live session and preserve MEMFS.
@@ -409,8 +441,8 @@ try {
   await normalSmoke(browser);
   await failureSmoke(browser, "js");
   await failureSmoke(browser, "wasm");
-  console.warn("Physical Escape-to-exit behavior is not qualified by the headless browser test; verify on a desktop browser.");
-  console.log("Turbo C real-module browser checks passed");
 } finally {
   await closeBrowser(browser, browserServer);
 }
+console.warn("Physical Escape-to-exit behavior is not qualified by the headless browser test; verify on a desktop browser.");
+console.log("Turbo C real-module browser checks passed");

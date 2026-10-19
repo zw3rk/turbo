@@ -477,13 +477,8 @@ static const char *const sample_haskell_extensions_[] = {".hs", ".lhs", NULL};
 static const char *const sample_haskell_aliases_[] = {
     BORLAND_SAMPLE_LANG_HASKELL_ALIASES, NULL};
 
-static bool sample_haskell_is_ident_start_(char c) {
-  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
-}
-
 static bool sample_haskell_is_ident_char_(char c) {
-  return sample_haskell_is_ident_start_(c) || (c >= '0' && c <= '9') ||
-         c == '\'';
+  return sample_intel_is_ident_start_(c) || (c >= '0' && c <= '9') || c == '\'';
 }
 
 static size_t
@@ -524,7 +519,7 @@ sample_haskell_outline_parse_(const TimuiBorlandTextSnapshot *snap,
       if (len > kl && !memcmp(line, kHaskellTypes[ti].kw, kl) &&
           (line[kl] == ' ' || line[kl] == '\t')) {
         size_t d = sample_skip_ws_(line, len, kl);
-        if (d < len && sample_haskell_is_ident_start_(line[d])) {
+        if (d < len && sample_intel_is_ident_start_(line[d])) {
           size_t id_start = d;
           d = sample_scan_ident_(line, len, d, sample_haskell_is_ident_char_);
           sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
@@ -553,7 +548,7 @@ sample_haskell_outline_parse_(const TimuiBorlandTextSnapshot *snap,
       if (arrow)
         d = (size_t)(arrow - line);
       d = sample_skip_ws_(line, len, d);
-      if (d < len && sample_haskell_is_ident_start_(line[d])) {
+      if (d < len && sample_intel_is_ident_start_(line[d])) {
         size_t id_start = d;
         d = sample_scan_ident_(line, len, d, sample_haskell_is_ident_char_);
         sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
@@ -564,7 +559,7 @@ sample_haskell_outline_parse_(const TimuiBorlandTextSnapshot *snap,
     }
 
     /* Function or value binding at column 0 */
-    if (sample_haskell_is_ident_start_(line[0])) {
+    if (sample_intel_is_ident_start_(line[0])) {
       size_t d =
           sample_scan_ident_(line, len, 0, sample_haskell_is_ident_char_);
       static const char *const ignored[] = {"module", "import", "instance",
@@ -624,7 +619,7 @@ static const SampleLanguageProfile sample_language_haskell_ = {
     NULL,
     sample_haskell_extensions_,
     sample_haskell_aliases_,
-    sample_haskell_is_ident_start_,
+    sample_intel_is_ident_start_,
     sample_haskell_is_ident_char_,
     timui_borland_syntax_haskell,
     sample_haskell_outline_parse_,
@@ -942,14 +937,6 @@ static const char *const sample_prolog_extensions_[] = {".pl", ".pro", NULL};
 static const char *const sample_prolog_aliases_[] = {
     BORLAND_SAMPLE_LANG_PROLOG_ALIASES, NULL};
 
-static bool sample_prolog_is_ident_start_(char c) {
-  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
-}
-
-static bool sample_prolog_is_ident_char_(char c) {
-  return sample_prolog_is_ident_start_(c) || (c >= '0' && c <= '9');
-}
-
 static const char *const sample_prolog_keywords_[] = {
     "module", "use_module", "dynamic", "discontiguous", "multifile", "is",
     "mod",    "div",        "rem",     "true",          "fail",      "false",
@@ -994,10 +981,10 @@ static size_t sample_syntax_prolog_lex_(const TimuiBorlandTextSnapshot *s,
     } else if (c >= '0' && c <= '9') {
       off = sample_lex_number_(s->bytes.ptr, s->length, off + 1, ".xXoObB_");
       role = TIMUI_BORLAND_SYNTAX_NUMBER;
-    } else if (sample_prolog_is_ident_start_((char)c) || c >= 128) {
+    } else if (sample_intel_is_ident_start_((char)c) || c >= 128) {
       off++;
       while (off < s->length &&
-             (sample_prolog_is_ident_char_(s->bytes.ptr[off]) ||
+             (sample_intel_is_ident_char_(s->bytes.ptr[off]) ||
               (unsigned char)s->bytes.ptr[off] >= 128))
         off++;
       if ((c >= 'A' && c <= 'Z') || c == '_')
@@ -1058,7 +1045,7 @@ static size_t sample_prolog_outline_parse_(const TimuiBorlandTextSnapshot *snap,
             while (d < len && line[d] != '\'')
               ++d;
           } else {
-            d = sample_scan_ident_(line, len, d, sample_prolog_is_ident_char_);
+            d = sample_scan_ident_(line, len, d, sample_intel_is_ident_char_);
           }
           if (d > id_start) {
             sample_symbol_push_(out, &count, cap, line + id_start, d - id_start,
@@ -1073,7 +1060,7 @@ static size_t sample_prolog_outline_parse_(const TimuiBorlandTextSnapshot *snap,
 
     /* Top-level predicate clause at column 0 */
     if (line[0] >= 'a' && line[0] <= 'z') {
-      size_t d = sample_scan_ident_(line, len, 0, sample_prolog_is_ident_char_);
+      size_t d = sample_scan_ident_(line, len, 0, sample_intel_is_ident_char_);
       size_t k = sample_skip_ws_(line, len, d);
       if (k < len && (line[k] == '(' || line[k] == '.' ||
                       (k + 1 < len && line[k] == ':' && line[k + 1] == '-'))) {
@@ -1115,8 +1102,8 @@ static const SampleLanguageProfile sample_language_prolog_ = {
     NULL,
     sample_prolog_extensions_,
     sample_prolog_aliases_,
-    sample_prolog_is_ident_start_,
-    sample_prolog_is_ident_char_,
+    sample_intel_is_ident_start_,
+    sample_intel_is_ident_char_,
     sample_syntax_prolog_,
     sample_prolog_outline_parse_,
     sample_prolog_docs_,

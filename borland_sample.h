@@ -730,6 +730,13 @@ static inline char sample_macos_option_key_(uint32_t cp) {
     return 't';
   case 0x221Au:
     return 'v';
+  case 0x00F8u:
+  case 0x00D8u:
+    return 'o';
+  case 0x00A9u:
+    return 'g';
+  case 0x02C6u:
+    return 'i';
   default:
     return 0;
   }

@@ -178,4 +178,90 @@ static inline size_t borland_sample_printable(const char *bytes, size_t length,
   out[used] = 0;
   return used;
 }
+
+/* Strips ANSI CSI/OSC escapes and CLI build headers, normalizes newlines, and
+ * copies UTF-8-valid printable text into dst without splitting codepoints. */
+static inline size_t borland_sample_ed_clean(const char *src, size_t len,
+                                             char *dst, size_t cap) {
+  size_t i = 0, j = 0, start = 0;
+  if (!dst || cap == 0)
+    return 0;
+  if (!src && len > 0) {
+    dst[0] = '\0';
+    return 0;
+  }
+  while (i < len && j + 1 < cap) {
+    unsigned char c = (unsigned char)src[i];
+    if (c == 0x1bu && i + 1 < len) {
+      if (src[i + 1] == '[') {
+        i += 2;
+        while (i < len && !((unsigned char)src[i] >= 0x40u &&
+                            (unsigned char)src[i] <= 0x7eu))
+          ++i;
+        if (i < len)
+          ++i;
+        continue;
+      }
+      if (src[i + 1] == ']') {
+        i += 2;
+        while (i < len && src[i] != '\a' &&
+               !(src[i] == 0x1bu && i + 1 < len && src[i + 1] == '\\'))
+          ++i;
+        if (i < len && src[i] == '\a')
+          ++i;
+        else if (i + 1 < len && src[i] == 0x1bu && src[i + 1] == '\\')
+          i += 2;
+        continue;
+      }
+    }
+    if (c == '\r') {
+      if (i + 1 < len && src[i + 1] == '\n') {
+        ++i;
+        continue;
+      }
+      dst[j++] = '\n';
+      ++i;
+      continue;
+    }
+    if (c == '\n' || c == '\t' || (c >= 0x20u && c < 0x7fu)) {
+      dst[j++] = (char)c;
+      ++i;
+      continue;
+    }
+    if (c >= 0x80u) {
+      uint32_t cp = 0;
+      int adv = timui_utf8_decode(src + i, len - i, &cp);
+      if (adv > 0 && cp >= 160u && cp != 0xFFFDu) {
+        if (j + (size_t)adv >= cap)
+          break;
+        memcpy(dst + j, src + i, (size_t)adv);
+        j += (size_t)adv;
+        i += (size_t)adv;
+        continue;
+      }
+      if (cp == 0xFFFDu) {
+        ++i;
+        continue;
+      }
+    }
+    dst[j++] = ' ';
+    ++i;
+  }
+  while (start < j && (dst[start] == '\n' || dst[start] == ' '))
+    ++start;
+  if (j - start >= 7 && !memcmp(dst + start, "> build", 7)) {
+    const char *nl = (const char *)memchr(dst + start, '\n', j - start);
+    start = nl ? (size_t)(nl - dst + 1) : j;
+    while (start < j && (dst[start] == '\n' || dst[start] == ' '))
+      ++start;
+  }
+  if (start > 0 && start < j)
+    memmove(dst, dst + start, j - start);
+  j -= start;
+  while (j > 0 &&
+         (dst[j - 1] == ' ' || dst[j - 1] == '\n' || dst[j - 1] == '\t'))
+    --j;
+  dst[j] = '\0';
+  return j;
+}
 #endif

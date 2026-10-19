@@ -79,7 +79,7 @@ static void sample_menu_config_(const SampleApp *app,
       {1, root_sys_unicode + 1, 6},
       {2, file, sizeof file / sizeof file[0]},
       {3, edit, sizeof edit / sizeof edit[0]},
-      {4, search_sys, 2},
+      {4, search_sys, sizeof search_sys / sizeof search_sys[0]},
       {5, window, sizeof window / sizeof window[0]},
       {6, help, sizeof help / sizeof help[0]},
       {7, compile_sys, 3}};

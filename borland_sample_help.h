@@ -24,7 +24,7 @@ static int sample_help_(SampleApp *app, SampleModel *model,
                                  SAMPLE_COMPILE,
                                  SAMPLE_RUN,
                                  SAMPLE_CANCEL};
-  char text[TURBO_C_PATH_BYTES + 1u];
+  char text[2048];
   size_t i, at = 0;
   int n;
   if (app->help_visible)

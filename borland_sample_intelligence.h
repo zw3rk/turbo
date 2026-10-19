@@ -91,7 +91,7 @@ static size_t sample_complete_collect_lang_(
     const TimuiBorlandTextSnapshot *snap, const char *prefix, size_t prefix_len,
     char items[][64], char details[][64], size_t max_items) {
   size_t count = 0, i;
-  SampleSymbol syms[64];
+  SampleSymbol syms[32];
   size_t sym_count;
   size_t (*parse_outline)(const TimuiBorlandTextSnapshot *, SampleSymbol *,
                           size_t) = lang ? lang->parse_outline : NULL;
@@ -109,7 +109,7 @@ static size_t sample_complete_collect_lang_(
 
   /* 1. Document symbols */
   if (parse_outline && snap) {
-    sym_count = parse_outline(snap, syms, 64);
+    sym_count = parse_outline(snap, syms, 32);
     for (i = 0; i < sym_count && count < max_items; ++i) {
       char detail[64];
       (void)snprintf(detail, sizeof detail, "[%s] L%zu",
@@ -781,12 +781,12 @@ static int sample_intel_cursor_context_(SampleApp *app, SampleModel *model,
       sizeof ctx->word, NULL, NULL);
   if (!wlen)
     return -1;
-  SampleSymbol syms[64];
   size_t scount =
-      ctx->lang ? ctx->lang->parse_outline(&ctx->snap, syms, 64) : 0;
+      ctx->lang ? ctx->lang->parse_outline(&ctx->snap, app->outline.symbols, 32)
+                : 0;
   for (size_t i = 0; i < scount; ++i) {
-    if (!strcmp(syms[i].name, ctx->word)) {
-      ctx->sym = syms[i];
+    if (!strcmp(app->outline.symbols[i].name, ctx->word)) {
+      ctx->sym = app->outline.symbols[i];
       ctx->has_sym = true;
       break;
     }
@@ -888,7 +888,7 @@ static int sample_outline_open_(SampleApp *app, SampleModel *model,
       sample_active_editor_view_(app, model, &file, NULL);
   TimuiBorlandTextSnapshot snap;
   size_t i, scount, at = 0;
-  char body[TURBO_C_PATH_BYTES + 1u];
+  char body[2048];
   if (!view || !file || !file->text ||
       timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;

@@ -704,8 +704,19 @@ class Samples(unittest.TestCase):
                 wire.clear()
                 os.write(fd, b"\x1b[B\x1b[H\x1b[C\x1b[C\x1b[C\x1b[C\x1bi")
                 self.assertTrue(wait(lambda: b"(call/cc proc)" in wire))
-                # Quit
-                os.write(fd, b"\x1bx")
+                # Verify completion popup and acceptance in borland_editor
+                wire.clear()
+                os.write(fd, b"\x1b[F\r  cal")
+                self.assertTrue(wait(lambda: b"cal" in wire))
+                wire.clear()
+                os.write(fd, b"\x1b[32;5u")
+                self.assertTrue(wait(lambda: b"Complete" in wire and b"call/cc" in wire))
+                wire.clear()
+                os.write(fd, b"\r")
+                self.assertTrue(wait(lambda: b"call/cc" in wire))
+                # Save with F2 (\x1bOQ) and quit with Alt-X (\x1bx)
+                wire.clear()
+                os.write(fd, b"\x1bOQ\x1bx")
                 self.assertTrue(wait(lambda: p.poll() is not None))
                 self.assertEqual(p.returncode, 0)
 

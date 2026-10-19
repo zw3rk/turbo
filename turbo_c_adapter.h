@@ -887,7 +887,7 @@ static inline void turbo_c_job_reset(TurboCJob *job, uint64_t now_ms) {
  * On the supported POSIX hosts, close errors refuse the save. Do not retry:
  * POSIX.1-2017 leaves descriptor state unspecified for EINTR/EIO, and a retry
  * could close a reused descriptor. Unlink the temp path without publishing it.
- * Single-owner fd close helper; retries forbidden by POSIX.1-2008 close(). */
+ * Per POSIX.1-2008 close(), never retry close(fd) after EINTR. */
 static inline TurboCResult
 turbo_c_save_snapshot(const char *path, const TurboCSaveSnapshot *snapshot,
                       TurboCSaveReceipt *receipt) {

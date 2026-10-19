@@ -121,6 +121,18 @@ int main(void) {
   CHECK(!memcmp(small, "\303\251\0!", 4));
   CHECK(borland_sample_printable(NULL, 0, output, sizeof output) == 0 &&
         !output[0]);
+  {
+    static const char ed_raw[] =
+        "> build cc\r\n\n\033[31;1mErr:\033[0m "
+        "\033]52;c;bad\acaf\303\251\302\200\377 ok  \n";
+    char out[128];
+    char small_ed[4];
+    CHECK(borland_sample_ed_clean(ed_raw, sizeof ed_raw - 1u, out,
+                                  sizeof out) == strlen("Err: café  ok") &&
+          strcmp(out, "Err: café  ok") == 0);
+    CHECK(borland_sample_ed_clean("\303\251\303\251", 4, small_ed, 4) == 2 &&
+          strcmp(small_ed, "\303\251") == 0);
+  }
   puts("sample policy: argv/printable controls/UTF8 budget PASS");
   return 0;
 }

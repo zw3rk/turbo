@@ -170,52 +170,6 @@ static inline bool sample_text_append_cp_(char *buf, size_t *len, size_t cap,
   return true;
 }
 
-static size_t sample_ed_clean_(const char *src, size_t len, char *dst,
-                               size_t cap) {
-  size_t i = 0, j = 0, start = 0;
-  if (!dst || cap == 0)
-    return 0;
-  while (i < len && j + 1 < cap) {
-    unsigned char c = (unsigned char)src[i];
-    if (c == 0x1bu && i + 1 < len && src[i + 1] == '[') {
-      i += 2;
-      while (i < len && !((unsigned char)src[i] >= 0x40u &&
-                          (unsigned char)src[i] <= 0x7eu))
-        ++i;
-      if (i < len)
-        ++i;
-      continue;
-    }
-    if (c == '\r') {
-      if (i + 1 < len && src[i + 1] == '\n') {
-        ++i;
-        continue;
-      }
-      dst[j++] = '\n';
-    } else if (c == '\n' || c == '\t' || (c >= 0x20u && c != 0x7fu)) {
-      dst[j++] = (char)c;
-    } else {
-      dst[j++] = ' ';
-    }
-    ++i;
-  }
-  while (start < j && (dst[start] == '\n' || dst[start] == ' '))
-    ++start;
-  if (j - start >= 7 && !memcmp(dst + start, "> build", 7)) {
-    const char *nl = (const char *)memchr(dst + start, '\n', j - start);
-    start = nl ? (size_t)(nl - dst + 1) : j;
-    while (start < j && (dst[start] == '\n' || dst[start] == ' '))
-      ++start;
-  }
-  if (start > 0 && start < j)
-    memmove(dst, dst + start, j - start);
-  j -= start;
-  while (j > 0 &&
-         (dst[j - 1] == ' ' || dst[j - 1] == '\n' || dst[j - 1] == '\t'))
-    --j;
-  dst[j] = '\0';
-  return j;
-}
 static size_t sample_ed_wrap_lines_(const char *text, size_t len,
                                     size_t max_cols, size_t *starts,
                                     size_t *lens, size_t max_lines) {
@@ -425,9 +379,9 @@ static int sample_dock_paint_(SampleApp *app, TimuiFrame *frame) {
         } else if (app->ed.len > 0) {
           size_t max_rows = (size_t)(history_bottom - history_top);
           size_t max_cols = (size_t)(pane.w - 2);
-          size_t starts[256], lens[256];
+          size_t starts[64], lens[64];
           size_t total = sample_ed_wrap_lines_(app->ed.text, app->ed.len,
-                                               max_cols, starts, lens, 256);
+                                               max_cols, starts, lens, 64);
           size_t visible = total > max_rows ? max_rows : total;
           size_t skip = total > max_rows ? total - max_rows : 0;
           size_t r;
@@ -648,8 +602,9 @@ static void sample_ed_poll_(SampleApp *app) {
   if (poll_res == TURBO_C_IO_ERROR)
     sample_log_message_(app, "Ed poll: I/O failure");
   if (app->ed.job.output_len > 0) {
-    app->ed.len = sample_ed_clean_(app->ed.job.output, app->ed.job.output_len,
-                                   app->ed.text, sizeof app->ed.text);
+    app->ed.len =
+        borland_sample_ed_clean(app->ed.job.output, app->ed.job.output_len,
+                                app->ed.text, sizeof app->ed.text);
     if (old != app->ed.len)
       timui_request_redraw(app->ui);
   }
@@ -721,15 +676,16 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
   if (active_file && active_file->text &&
       timui_borland_text_snapshot(active_file->text, &doc_snap) ==
           TIMUI_BORLAND_OK) {
-    SampleSymbol syms[24];
-    size_t scount = lang ? lang->parse_outline(&doc_snap, syms, 24) : 0;
+    size_t scount =
+        lang ? lang->parse_outline(&doc_snap, app->outline.symbols, 24) : 0;
     doc_ptr = doc_snap.bytes.ptr;
     doc_bytes = doc_snap.length > 1800u ? 1800u : doc_snap.length;
     for (i = 0; i < scount && outline_at + 80 < sizeof(outline_buf); ++i) {
       int n =
           snprintf(outline_buf + outline_at, sizeof(outline_buf) - outline_at,
-                   "  L%zu [%s] %s\n", syms[i].line + 1u,
-                   sample_symbol_kind_tag_(syms[i].kind), syms[i].signature);
+                   "  L%zu [%s] %s\n", app->outline.symbols[i].line + 1u,
+                   sample_symbol_kind_tag_(app->outline.symbols[i].kind),
+                   app->outline.symbols[i].signature);
       if (n > 0 && outline_at + (size_t)n < sizeof(outline_buf))
         outline_at += (size_t)n;
     }

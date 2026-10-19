@@ -36,7 +36,8 @@ enum {
   SAMPLE_DBG_BREAKPOINT,
   SAMPLE_DBG_STEP_OVER,
   SAMPLE_DBG_STEP_INTO,
-  SAMPLE_DBG_RUN_CURSOR
+  SAMPLE_DBG_RUN_CURSOR,
+  SAMPLE_CONSOLE = 24
 };
 typedef struct {
   uint64_t id, generation, save_serial;
@@ -164,6 +165,9 @@ typedef struct {
   int config_field;
   char input[1024];
   size_t input_len;
+  size_t input_cursor;
+  size_t cfg_cursor[3];
+  bool paste_active;
   TurboCJob job;
   char query[256];
   char text[TURBO_C_OUTPUT_BYTES + 1u];
@@ -174,6 +178,24 @@ typedef struct {
   SampleEdTurn turns[SAMPLE_ED_TURNS_CAP];
   size_t turn_count;
 } SampleEdState;
+
+typedef struct {
+  char sender[24];
+  char text[512];
+} SampleIrcLine;
+
+typedef struct {
+  bool visible;
+  bool seeded;
+  bool query_active;
+  char nick[24];
+  char channel[24];
+  char input[512];
+  size_t input_len;
+  size_t input_cursor;
+  SampleIrcLine lines[32];
+  size_t line_count;
+} SampleConsoleState;
 typedef struct {
   bool visible;
   char items[16][64], details[16][64];
@@ -244,6 +266,7 @@ typedef struct {
   const SampleWorkbenchProfile *profile;
   const SampleLanguageProfile *lang_override;
   SampleEdState ed;
+  SampleConsoleState console;
   SampleCompleteState complete;
   SampleOutlineState outline;
   SampleDebugState dbg;
@@ -711,6 +734,8 @@ static inline bool sample_modal_dismiss_key_(const TimuiEvent *ev) {
 
 static inline char sample_macos_option_key_(uint32_t cp) {
   switch (cp) {
+  case 0x0060u:
+    return '`';
   case 0x00E5u:
   case 0x00C5u:
     return 'a';
@@ -904,6 +929,8 @@ sample_enabled_(void *userdata,
     return !app->modal || app->help_visible;
   if (command == SAMPLE_ABOUT)
     return !app->modal || app->about_visible;
+  if (command == SAMPLE_CONSOLE)
+    return !app->modal;
   if (command == SAMPLE_OPEN_ACCEPT)
     return app->modal && !app->help_visible;
   if (command == SAMPLE_MODAL_CANCEL)
@@ -1221,6 +1248,7 @@ static void sample_paint_chrome_extras_(SampleApp *app,
     sample_paint_outline_modal_(app, buffer, mw);
   }
   sample_paint_intelligence_overlay_(app, &model, buffer);
+  sample_paint_console_(app, buffer);
 }
 static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root) {
   TimuiCellBuffer *buffer = timui_frame_buffer(frame);
@@ -1356,6 +1384,7 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
       app->retry = true;
     else if (!proposal) {
       if (!app->modal) {
+        sample_console_handle_(app, frame);
         sample_ed_input_handle_(app, frame);
         sample_complete_handle_(app, frame);
       } else if (app->about_visible) {
@@ -1398,7 +1427,8 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
                    TIMUI_BORLAND_OK ||
                !sample_paint_(app, frame, root)))
       ok = 0;
-    if ((app->ed.input_focused && app->dock_right && !app->modal) ||
+    if ((app->console.visible && !app->modal) ||
+        (app->ed.input_focused && app->dock_right && !app->modal) ||
         (app->modal && (app->ed.config_visible || app->outline.visible)))
       (void)timui_frame_cursor(frame, 0u, 0u, 0, 0, false);
   }

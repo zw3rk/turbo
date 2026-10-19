@@ -516,21 +516,31 @@ class Samples(unittest.TestCase):
                     wire.clear()
                     os.write(fd, b"c")
                     self.assertTrue(wait(lambda: b"ndpoint:" in wire and b"PI Key :" in wire and b"odel ID:" in wire))
-                    # Switch to Model ID field (Tab twice), clear with Ctrl-U, type model, press Enter
+                    # Switch to Model ID field (Tab twice), clear with Ctrl-U, test bracketed paste (Cmd-V) and Left/Right
                     wire.clear()
-                    os.write(fd, b"\t\t\x15opencode/deepseek-v4.1-flash-free")
+                    os.write(fd, b"\t\t\x15\x1b[200~opencode/deepseek-v4.1-flash-free\x1b[201~")
                     self.assertTrue(wait(lambda: b"deepseek-v4.1-flash-free" in wire))
+                    os.write(fd, b"\x1b[D\x1b[D\x1b[C\x1b[C")
                     wire.clear()
                     os.write(fd, b"\r")
                     self.assertTrue(wait(lambda: b"test.c" in wire))
                     # Open Ask Ed inline dock input
                     os.write(fd, b"\x1ba")
                     self.assertTrue(wait(lambda: b"Ask Ed" in wire))
-                    # Type a multi-word question that soft-wraps / auto-grows the input box
-                    os.write(fd, b"how does memory management and formatting work across multiple lines\r")
+                    # Type a multi-word question using bracketed paste (Cmd-V) and cursor movement that auto-grows input box
+                    os.write(fd, b"\x1b[200~how does memory management and formatting work across multiple lines\x1b[201~")
+                    self.assertTrue(wait(lambda: b"memory" in wire))
+                    os.write(fd, b"\x1b[D\x1b[D\x1b[C\x1b[C\r")
                     self.assertTrue(wait(lambda: b"looks" in wire and b"good" in wire))
                     self.assertTrue(wait(lambda: b">" in wire and b"memory" in wire))
-                    self.assertTrue(wait(lambda: b"[>You]" in wire and b"[Ed]" in wire))
+                    self.assertTrue(wait(lambda: b"\xe2\x97\xa4" in wire and b"\xe2\x97\xa5" in wire))
+                    # Test opening/closing the Drop-Down IRC Console (F12, \x1b[24~)
+                    wire.clear()
+                    os.write(fd, b"\x1b[24~")
+                    self.assertTrue(wait(lambda: b"#c11" in wire or b"IRC" in wire))
+                    wire.clear()
+                    os.write(fd, b"\x1b[24~")
+                    self.assertTrue(wait(lambda: b"test.c" in wire))
                     if name == "turbo_c":
                         os.write(fd, b"\xe2\x89\x88")  # macOS Option-X (≈)
                     else:

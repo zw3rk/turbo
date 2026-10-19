@@ -196,7 +196,10 @@ static void sample_menu_config_(const SampleApp *app,
                        SAMPLE_SPAN("F7"), 'T'),
       SAMPLE_SAVE_CMD_(SAMPLE_DBG_RUN_CURSOR, "Go to Cursor",
                        SAMPLE_SPAN("Save, build and run to cursor in debugger"),
-                       SAMPLE_SPAN("F4"), 'U')};
+                       SAMPLE_SPAN("F4"), 'U'),
+      SAMPLE_APP_CMD_(SAMPLE_CONSOLE, "Drop-Down ~I~RC Console",
+                      SAMPLE_SPAN("Toggle drop-down language IRC console"),
+                      SAMPLE_SPAN("F12"), 'I')};
 #undef SAMPLE_APP_CMD_
 #undef SAMPLE_SAVE_CMD_
   static const TimuiBorlandBinding bindings[] = {
@@ -219,6 +222,7 @@ static void sample_menu_config_(const SampleApp *app,
       {SAMPLE_OUTLINE, 0, TIMUI_KEY_UNKNOWN, 'o', TIMUI_MOD_ALT, false},
       {SAMPLE_GOTO_DEF, 0, TIMUI_KEY_UNKNOWN, 'g', TIMUI_MOD_ALT, false},
       {SAMPLE_HOVER, 0, TIMUI_KEY_UNKNOWN, 'i', TIMUI_MOD_ALT, false},
+      {SAMPLE_CONSOLE, 0, TIMUI_KEY_UNKNOWN, '`', TIMUI_MOD_ALT, false},
       {SAMPLE_DBG_BREAKPOINT, 0, TIMUI_KEY_F8, 0, TIMUI_MOD_CTRL, false},
       {SAMPLE_DBG_STEP_OVER, 0, TIMUI_KEY_F8, 0, 0, false},
       {SAMPLE_DBG_STEP_INTO, 0, TIMUI_KEY_F7, 0, 0, false},

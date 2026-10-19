@@ -478,6 +478,8 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
         ok = sample_ask_ed_open_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_CONFIGURE_ED)
         ok = sample_configure_ed_open_(app, &model, &action);
+      else if (action.request.command_id == SAMPLE_CONSOLE)
+        ok = sample_console_toggle_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_COMPLETE)
         ok = sample_complete_open_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_GOTO_DEF)

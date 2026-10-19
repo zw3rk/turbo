@@ -438,6 +438,35 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
   static const char py_ed_http[] =
       "import os, sys, json, urllib.request, urllib.error\n"
       "mode, ep, mod, key_spec, prompt = sys.argv[1:6]\n"
+      "sys_msg = 'You are Ed, a Socratic educational programming tutor inside "
+      "a retro Borland IDE. Explain concepts, diagnostics, types, and runtime "
+      "behavior concisely so the user learns why, rather than writing code "
+      "for them.'\n"
+      "if ep.startswith('simplex:') or mode == 'simplex':\n"
+      "  import shutil, subprocess\n"
+      "  target = ep[len('simplex:'):] if ep.startswith('simplex:') else ep\n"
+      "  if target.startswith('//'):\n"
+      "    target = target[2:]\n"
+      "  room = target if target else 'c11'\n"
+      "  room_tag = room if room.startswith('#') else ('#' + room)\n"
+      "  simplex_bin = shutil.which('simplex-chat')\n"
+      "  if not simplex_bin:\n"
+      "    print(f\"SimpleX Chat client 'simplex-chat' is not installed or "
+      "running locally. To connect to language chatroom '{room_tag}' for peer "
+      "learning, install simplex-chat (e.g. brew install simplex-chat or "
+      "nix-env -iA nixpkgs.simplex-chat) and start the simplex-chat "
+      "daemon.\")\n"
+      "    sys.exit(0)\n"
+      "  try:\n"
+      "    cmd = [simplex_bin, '-e', f'@{room} {prompt}']\n"
+      "    res = subprocess.run(cmd, stdout=subprocess.PIPE, "
+      "stderr=subprocess.PIPE, text=True, timeout=15)\n"
+      "    out = (res.stdout or res.stderr).strip()\n"
+      "    print(out if out else f'Sent message to {room_tag} via "
+      "simplex-chat.')\n"
+      "  except Exception as e:\n"
+      "    print(f'SimpleX Chat error: {e}')\n"
+      "  sys.exit(0)\n"
       "k = os.environ.get(key_spec, '') if key_spec else ''\n"
       "if not k and key_spec not in ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY', "
       "'OPENCODE_API_KEY'):\n"
@@ -453,14 +482,14 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
       "headers = {'Content-Type': 'application/json'}\n"
       "if mode == 'anthropic':\n"
       "  headers.update({'x-api-key': k, 'anthropic-version': '2023-06-01'})\n"
-      "  body = {'model': mod, 'max_tokens': 4096, 'messages': [{'role': "
-      "'user', 'content': prompt}]}\n"
+      "  body = {'model': mod, 'max_tokens': 4096, 'system': sys_msg, "
+      "'messages': [{'role': 'user', 'content': prompt}]}\n"
       "else:\n"
       "  headers['Authorization'] = 'Bearer ' + k\n"
       "  if mode == 'opencode-go':\n"
       "    headers['x-opencode-session'] = 'ses_timui_ed'\n"
-      "  body = {'model': mod, 'messages': [{'role': 'user', 'content': "
-      "prompt}]}\n"
+      "  body = {'model': mod, 'messages': [{'role': 'system', 'content': "
+      "sys_msg}, {'role': 'user', 'content': prompt}]}\n"
       "req = urllib.request.Request(ep, data=json.dumps(body).encode('utf-8'), "
       "headers=headers, method='POST')\n"
       "try:\n"
@@ -486,8 +515,12 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
       "  print(raw)\n";
   const char *bin = getenv("TIMUI_ED_BIN");
   const char *ep_in = endpoint && endpoint[0] ? endpoint : "";
-  const char *resolved_prov = provider && provider[0] ? provider : "opencode";
-  int is_http_ep, is_opencode_go, is_anthropic;
+  const char *env_prov = getenv("TIMUI_ED_PROVIDER");
+  const char *resolved_prov =
+      provider && provider[0]
+          ? provider
+          : (env_prov && env_prov[0] ? env_prov : "opencode");
+  int is_http_ep, is_opencode_go, is_anthropic, is_simplex;
 
   if (!prompt || !prompt[0])
     return TURBO_C_INVALID_ARGUMENT;
@@ -503,6 +536,10 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
                                 model, prompt, options, now_ms);
   }
 
+  is_simplex = !strncmp(ep_in, "simplex:", 8) ||
+               !strncmp(ep_in, "simplex://", 10) ||
+               !strcmp(resolved_prov, "simplex") ||
+               (env_prov && !strcmp(env_prov, "simplex"));
   is_http_ep = !strncmp(ep_in, "http://", 7) || !strncmp(ep_in, "https://", 8);
   is_opencode_go = !strcmp(resolved_prov, "opencode-go") ||
                    (model && !strncmp(model, "opencode-go/", 12)) ||
@@ -511,18 +548,21 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
                  (is_http_ep && strstr(ep_in, "/v1/messages") != NULL &&
                   strstr(ep_in, "/chat/completions") == NULL);
 
-  if (is_opencode_go || is_anthropic || is_http_ep ||
+  if (is_simplex || is_opencode_go || is_anthropic || is_http_ep ||
       !strcmp(resolved_prov, "openai")) {
-    const char *mode_str = is_opencode_go ? "opencode-go"
-                           : is_anthropic ? "anthropic"
-                                          : "openai";
+    const char *mode_str = is_simplex       ? "simplex"
+                           : is_opencode_go ? "opencode-go"
+                           : is_anthropic   ? "anthropic"
+                                            : "openai";
     const char *resolved_ep =
-        is_http_ep       ? ep_in
+        is_simplex       ? (ep_in && ep_in[0] ? ep_in : "simplex://c11")
+        : is_http_ep     ? ep_in
         : is_opencode_go ? "https://opencode.ai/zen/go/v1/chat/completions"
         : is_anthropic   ? "https://api.anthropic.com/v1/messages"
                          : "https://api.openai.com/v1/chat/completions";
     const char *resolved_mod =
-        is_opencode_go
+        is_simplex ? (model && model[0] ? model : "simplex")
+        : is_opencode_go
             ? (model && !strncmp(model, "opencode-go/", 12) ? model + 12
                : model && !strncmp(model, "opencode/", 9)   ? model + 9
                : model && model[0]                          ? model
@@ -531,6 +571,7 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
         : is_anthropic      ? "claude-3-5-sonnet-20241022"
                             : "gpt-4o";
     const char *resolved_key = api_key_env && api_key_env[0] ? api_key_env
+                               : is_simplex                  ? "SIMPLEX_TOKEN"
                                : is_opencode_go ? "OPENCODE_API_KEY"
                                : is_anthropic   ? "ANTHROPIC_API_KEY"
                                                 : "OPENAI_API_KEY";

@@ -55,6 +55,7 @@ static int sample_help_(SampleApp *app, SampleModel *model,
         "  F9 / Alt-F9 Compile / Make       Ctrl-F9     %s\n"
         "  Alt-0       Workspace dock       Alt-M       Messages dock\n"
         "  Alt-1       Ed AI dock           Alt-A       Ask Ed\n"
+        "  F12 / Alt-` Drop-Down IRC Console\n"
         "%s",
         prof->has_toolchain ? "Build & Run program"
                             : "Run (toolchain required)",
@@ -93,6 +94,7 @@ static int sample_help_(SampleApp *app, SampleModel *model,
         "Reopen: File menu. Cancel compiler: Compile menu.\n"
         "Alt-0 Workspace / Alt-1 Ed / Alt-M Messages toggle docks.\n"
         "Alt-A Ask Ed (OpenCode deepseek-v4.1-flash-free).\n"
+        "F12 / Alt-` Drop-Down IRC Console.\n"
         "Alt-F/S/C/W/H or F10 opens menus; [x]/Alt-F3/Esc closes dialogs.\n"
         "Use arrows/PgUp/PgDn to scroll this Help.\n",
         prof->has_toolchain

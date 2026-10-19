@@ -247,7 +247,6 @@ async function normalSmoke(browser) {
           documentTail: window.__turboPreview.probe().document.slice(-80),
           inputDebt: window.__turboPreview.probe().input.debt,
           snapshotGeneration: window.__turboPreview.snapshotGeneration,
-          keys: window.__localHoverKeys,
         }));
         throw new Error(`${error.message}; observed ${JSON.stringify(observed)}`);
       }
@@ -257,12 +256,6 @@ async function normalSmoke(browser) {
     await page.keyboard.insertText("\nputs");
     const knownDocument = `${lspBaseline.document}\nputs`;
     await waitForLocalHoverInput(knownDocument, "known local symbol reaches the C document");
-    await page.evaluate(() => {
-      window.__localHoverKeys = [];
-      document.querySelector("#editor-input").addEventListener("keydown", event => {
-        window.__localHoverKeys.push({ key: event.key, code: event.code, alt: event.altKey, target: event.target.id, prevented: event.defaultPrevented });
-      });
-    });
     const knownArrowGeneration = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
     await page.keyboard.press("ArrowLeft");
     await page.waitForFunction(generation => window.__turboPreview.snapshotGeneration > generation &&

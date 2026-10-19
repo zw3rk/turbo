@@ -9,6 +9,15 @@ async function probe(page) {
   return page.evaluate(() => window.__turboPreview.probe());
 }
 
+async function waitForSnapshotAfter(page, generation, label) {
+  await page.waitForFunction((previous) => {
+    const preview = window.__turboPreview;
+    return preview?.ready && preview.snapshotGeneration > previous;
+  }, generation, { timeout: timeoutMs, polling: "raf" }).catch((error) => {
+    throw new Error(`${label}: the C editor did not publish a fresh caret snapshot: ${error.message}`);
+  });
+}
+
 async function closeWithin(close, label) {
   let timer;
   try {
@@ -34,16 +43,21 @@ async function waitForInputIdle(page, label) {
 }
 
 async function press(page, key) {
+  const generation = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
   await page.keyboard.press(key);
   await waitForInputIdle(page, `input after ${key}`);
+  await waitForSnapshotAfter(page, generation, `input after ${key}`);
 }
 
 async function insert(page, text) {
+  const generation = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
   await page.keyboard.insertText(text);
   await waitForInputIdle(page, `input after text ${JSON.stringify(text)}`);
+  await waitForSnapshotAfter(page, generation, `input after text ${JSON.stringify(text)}`);
 }
 
 async function clickCell(page, x, y) {
+  const generation = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
   const point = await page.evaluate(({ x, y }) => {
     const canvas = document.querySelector("#terminal");
     const geometry = window.__turboPreview.geometry;
@@ -54,6 +68,8 @@ async function clickCell(page, x, y) {
     };
   }, { x, y });
   await page.mouse.click(point.x, point.y);
+  await waitForInputIdle(page, `canvas click at ${x},${y}`);
+  await waitForSnapshotAfter(page, generation, `canvas click at ${x},${y}`);
 }
 
 async function caretCell(page, { click = true } = {}) {
@@ -67,7 +83,12 @@ async function caretCell(page, { click = true } = {}) {
     const cellHeight = rect.height / geometry.rows;
     return { x: caret.left + cellWidth / 2, y: caret.top + cellHeight / 2 };
   });
-  if (click) await page.mouse.click(point.x, point.y);
+  if (click) {
+    const generation = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
+    await page.mouse.click(point.x, point.y);
+    await waitForInputIdle(page, "canvas caret click");
+    await waitForSnapshotAfter(page, generation, "canvas caret click");
+  }
   return point;
 }
 
@@ -139,7 +160,10 @@ async function checkPointerAndRecovery(page, baseline) {
   await press(page, "Control+End");
   const endCell = await caretCell(page, { click: false });
   await press(page, "ArrowLeft");
+  const generation = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
   await page.mouse.click(endCell.x, endCell.y);
+  await waitForInputIdle(page, "canvas click at the saved document-end cell");
+  await waitForSnapshotAfter(page, generation, "canvas click at the saved document-end cell");
   await insert(page, "P");
   let state = await probe(page);
   assert.equal(state.document, `${baseline}P`,
@@ -151,14 +175,16 @@ async function checkPointerAndRecovery(page, baseline) {
   const rect = await canvas.boundingBox();
   assert.ok(rect, "the actual terminal canvas is laid out");
   const beforeMenu = await probe(page);
-  await clickCell(page, 2, 0);
+  await clickCell(page, 5, 0);
   await press(page, "ArrowDown");
-  await press(page, "Enter");
-  await page.waitForFunction(() => window.__turboPreview?.probe().status === "Saved exact requested snapshot",
-    null, { timeout: timeoutMs });
-  state = await probe(page);
-  assert.equal(state.document, baseline, "the canvas File menu Save action preserves the C document");
-  assert.notEqual(state.status, beforeMenu.status,
+  await page.keyboard.press("Enter");
+  const saveReceipt = await page.waitForFunction(() => {
+    const current = window.__turboPreview?.probe();
+    return current?.status === "Saved exact requested snapshot" ? current : false;
+  }, null, { timeout: timeoutMs, polling: "raf" }).then(handle => handle.jsonValue());
+  await waitForInputIdle(page, "File menu save action");
+  assert.equal(saveReceipt.document, baseline, "the canvas File menu Save action preserves the C document");
+  assert.notEqual(saveReceipt.status, beforeMenu.status,
     "the pointer-opened File menu executes Save and reports its C save receipt");
 
   await editor.focus();
@@ -171,8 +197,10 @@ async function checkPointerAndRecovery(page, baseline) {
   const wheelGeometry = await page.evaluate(() => window.__turboPreview.geometry);
   const cellHeight = rect.height / wheelGeometry.rows;
   await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  const wheelGeneration = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
   await page.mouse.wheel(0, -100);
   await waitForInputIdle(page, "wheel input");
+  await waitForSnapshotAfter(page, wheelGeneration, "wheel input");
   await page.waitForFunction((expectedY) => {
     const caret = document.querySelector("#editor-input").getBoundingClientRect();
     return Math.abs(caret.top - expectedY) >= 1;
@@ -220,8 +248,10 @@ async function checkPointerAndRecovery(page, baseline) {
 
   /* Moving focus to another real browser page causes Chromium to blur this
    * page; no synthetic blur event is dispatched. */
-  const context = page.context();
-  const otherPage = await context.newPage();
+  const browser = page.context().browser();
+  assert.ok(browser);
+  const otherContext = await browser.newContext({ viewport: page.viewportSize() });
+  const otherPage = await otherContext.newPage();
   let blurWatcher;
   let failed = false;
   try {
@@ -248,12 +278,18 @@ async function checkPointerAndRecovery(page, baseline) {
         window.removeEventListener("blur", onBlur);
         resolve(value);
       };
-      const onBlur = () => finish(true);
-      const timer = setTimeout(() => finish(false), timeout);
+      const onBlur = () => finish({ blurred: true });
+      const timer = setTimeout(() => finish({
+        blurred: false,
+        focused: document.hasFocus(),
+        visibility: document.visibilityState,
+      }), timeout);
       window.addEventListener("blur", onBlur, { once: true });
     }), timeoutMs);
     await otherPage.bringToFront();
-    assert.equal(await blurWatcher, true, "switching pages delivers the real browser blur event within the deadline");
+    const blurResult = await blurWatcher;
+    assert.equal(blurResult.blurred, true,
+      `switching to an independent browser context delivers the real blur event within the deadline; got ${JSON.stringify(blurResult)}`);
     await page.bringToFront();
     await waitForInputIdle(page, "window blur release");
   } catch (error) {
@@ -262,7 +298,7 @@ async function checkPointerAndRecovery(page, baseline) {
   } finally {
     await page.mouse.up().catch(() => {});
     try {
-      await closeWithin(() => otherPage.close(), "blur watcher page");
+      await closeWithin(() => otherContext.close(), "blur watcher browser context");
     } catch (error) {
       if (!failed) throw error;
     }
@@ -301,7 +337,10 @@ async function checkDprContexts(page) {
       await press(dprPage, "Control+End");
       const endCell = await caretCell(dprPage, { click: false });
       await press(dprPage, "ArrowLeft");
+      const generation = await dprPage.evaluate(() => window.__turboPreview.snapshotGeneration);
       await dprPage.mouse.click(endCell.x, endCell.y);
+      await waitForInputIdle(dprPage, `DPR ${deviceScaleFactor} caret click`);
+      await waitForSnapshotAfter(dprPage, generation, `DPR ${deviceScaleFactor} caret click`);
       await insert(dprPage, "D");
       let state = await probe(dprPage);
       assert.equal(state.document, `${baseline}D`,

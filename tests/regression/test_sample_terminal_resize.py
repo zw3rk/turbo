@@ -158,13 +158,15 @@ class TerminalResize(unittest.TestCase):
                     self.settle(fd, wire)
                     previous = bytes(wire)
                     wire.clear()
-                    os.write(fd, b"\x1b[21~\r\r")
+                    # The Sys menu owns F10's initial selection in this
+                    # profile. Use File's Alt-F accelerator, then Open.
+                    os.write(fd, b"\x1bf\r")
                     title = "Open file: Enter accepts / Esc cancels"
                     self.assertTrue(self.wait(fd, wire, lambda:
                         title in "\n".join(self.screen(previous + wire, 305, 85))))
                     lines = self.screen(previous + wire, 305, 85)
                     # The new dialog uses the current terminal width and height.
-                    top, left = 1 + (85 - 3 - 5) // 2, (305 - 60) // 2
+                    top, left = (85 - 3 - 5) // 2, (305 - 60) // 2
                     self.assertEqual(lines[top][left], "╔")
                     os.write(fd, b"\x1b[27u\x1bOQ")
                     self.assertTrue(self.wait(fd, wire, lambda: path.read_bytes() == b"Zalpha\r\n"))

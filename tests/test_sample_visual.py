@@ -188,7 +188,7 @@ def main():
                     assert b"STDIN:EOF" in record and os.fsencode(path) in record, (name, record)
                 if rows >= 25:
                     grid = rendered.stdout
-                    assert b"File  Edit  Search  Compile  Window  Help" in grid, (name, grid)
+                    assert b"File  Edit  Search  LSP  Compile  Window  Help" in grid, (name, grid)
                     assert b"qa-source.c" in grid, (name, grid)
                     assert (b"RO Saved" if case in ("readonly", "help") else b"INS Saved") in grid, (name, grid)
                     if case == "readonly":

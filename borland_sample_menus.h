@@ -26,65 +26,61 @@ static void sample_menu_config_(const SampleApp *app,
       {0, 8, SAMPLE_SPAN("\342\211\241"), ' ', false}, SAMPLE_SYS_ROOT_ITEMS_};
   static const TimuiBorlandMenuEntry root_sys_ascii[] = {
       {0, 8, SAMPLE_SPAN("="), ' ', false}, SAMPLE_SYS_ROOT_ITEMS_};
+#define SAMPLE_ITEM_(id) {(id), 0, {NULL, 0}, 0, false}
+#define SAMPLE_SEP_                                                            \
+  {                                                                            \
+    0, 0, {NULL, 0}, 0, true                                                   \
+  }
   static const TimuiBorlandMenuEntry sys[] = {
-      {SAMPLE_ABOUT, 0, {NULL, 0}, 0, false},
-      {0, 0, {NULL, 0}, 0, true},
-      {SAMPLE_CONFIGURE_ED, 0, {NULL, 0}, 0, false},
-      {0, 0, {NULL, 0}, 0, true},
-      {SAMPLE_QUIT, 0, {NULL, 0}, 0, false}};
+      SAMPLE_ITEM_(SAMPLE_ABOUT), SAMPLE_SEP_,
+      SAMPLE_ITEM_(SAMPLE_CONFIGURE_ED), SAMPLE_SEP_,
+      SAMPLE_ITEM_(SAMPLE_QUIT)};
   static const TimuiBorlandMenuEntry file[] = {
-      {SAMPLE_OPEN, 0, {NULL, 0}, 0, false},
-      {TIMUI_BORLAND_COMMAND_SAVE, 0, {NULL, 0}, 0, false},
-      {SAMPLE_SAVE_AS, 0, {NULL, 0}, 0, false},
-      {SAMPLE_REOPEN, 0, {NULL, 0}, 0, false},
-      {TIMUI_BORLAND_COMMAND_CLOSE, 0, {NULL, 0}, 0, false},
-      {0, 0, {NULL, 0}, 0, true},
-      {SAMPLE_QUIT, 0, {NULL, 0}, 0, false}};
+      SAMPLE_ITEM_(SAMPLE_OPEN),
+      SAMPLE_ITEM_(TIMUI_BORLAND_COMMAND_SAVE),
+      SAMPLE_ITEM_(SAMPLE_SAVE_AS),
+      SAMPLE_ITEM_(SAMPLE_REOPEN),
+      SAMPLE_ITEM_(TIMUI_BORLAND_COMMAND_CLOSE),
+      SAMPLE_SEP_,
+      SAMPLE_ITEM_(SAMPLE_QUIT)};
   static const TimuiBorlandMenuEntry edit[] = {
-      {TIMUI_BORLAND_COMMAND_UNDO, 0, {NULL, 0}, 0, false},
-      {TIMUI_BORLAND_COMMAND_REDO, 0, {NULL, 0}, 0, false},
-      {0, 0, {NULL, 0}, 0, true},
-      {TIMUI_BORLAND_COMMAND_COPY, 0, {NULL, 0}, 0, false},
-      {TIMUI_BORLAND_COMMAND_CUT, 0, {NULL, 0}, 0, false},
-      {TIMUI_BORLAND_COMMAND_PASTE, 0, {NULL, 0}, 0, false}};
+      SAMPLE_ITEM_(TIMUI_BORLAND_COMMAND_UNDO),
+      SAMPLE_ITEM_(TIMUI_BORLAND_COMMAND_REDO),
+      SAMPLE_SEP_,
+      SAMPLE_ITEM_(TIMUI_BORLAND_COMMAND_COPY),
+      SAMPLE_ITEM_(TIMUI_BORLAND_COMMAND_CUT),
+      SAMPLE_ITEM_(TIMUI_BORLAND_COMMAND_PASTE)};
   static const TimuiBorlandMenuEntry search_sys[] = {
-      {TIMUI_BORLAND_COMMAND_FIND, 0, {NULL, 0}, 0, false},
-      {TIMUI_BORLAND_COMMAND_REPLACE, 0, {NULL, 0}, 0, false}};
+      SAMPLE_ITEM_(TIMUI_BORLAND_COMMAND_FIND),
+      SAMPLE_ITEM_(TIMUI_BORLAND_COMMAND_REPLACE)};
   static const TimuiBorlandMenuEntry lsp_sys[] = {
-      {SAMPLE_QUICK_FIX, 0, {NULL, 0}, 0, false},
-      {0, 0, {NULL, 0}, 0, true},
-      {SAMPLE_HOVER, 0, {NULL, 0}, 0, false},
-      {SAMPLE_GOTO_DEF, 0, {NULL, 0}, 0, false},
-      {SAMPLE_COMPLETE, 0, {NULL, 0}, 0, false},
-      {SAMPLE_OUTLINE, 0, {NULL, 0}, 0, false}};
+      SAMPLE_ITEM_(SAMPLE_QUICK_FIX), SAMPLE_SEP_,
+      SAMPLE_ITEM_(SAMPLE_HOVER),     SAMPLE_ITEM_(SAMPLE_GOTO_DEF),
+      SAMPLE_ITEM_(SAMPLE_COMPLETE),  SAMPLE_ITEM_(SAMPLE_OUTLINE)};
   static const TimuiBorlandMenuEntry window[] = {
-      {TIMUI_BORLAND_COMMAND_FILES, 0, {NULL, 0}, 0, false},
-      {TIMUI_BORLAND_COMMAND_NEXT_WINDOW, 0, {NULL, 0}, 0, false},
-      {TIMUI_BORLAND_COMMAND_PREVIOUS_WINDOW, 0, {NULL, 0}, 0, false},
-      {TIMUI_BORLAND_COMMAND_ZOOM, 0, {NULL, 0}, 0, false},
-      {0, 0, {NULL, 0}, 0, true},
-      {TIMUI_BORLAND_COMMAND_TILE, 0, {NULL, 0}, 0, false},
-      {TIMUI_BORLAND_COMMAND_CASCADE, 0, {NULL, 0}, 0, false},
-      {SAMPLE_STACK, 0, {NULL, 0}, 0, false},
-      {0, 0, {NULL, 0}, 0, true},
-      {SAMPLE_DOCK_LEFT, 0, {NULL, 0}, 0, false},
-      {SAMPLE_DOCK_RIGHT, 0, {NULL, 0}, 0, false},
-      {SAMPLE_DOCK_BOTTOM, 0, {NULL, 0}, 0, false}};
+      SAMPLE_ITEM_(TIMUI_BORLAND_COMMAND_FILES),
+      SAMPLE_ITEM_(TIMUI_BORLAND_COMMAND_NEXT_WINDOW),
+      SAMPLE_ITEM_(TIMUI_BORLAND_COMMAND_PREVIOUS_WINDOW),
+      SAMPLE_ITEM_(TIMUI_BORLAND_COMMAND_ZOOM),
+      SAMPLE_SEP_,
+      SAMPLE_ITEM_(TIMUI_BORLAND_COMMAND_TILE),
+      SAMPLE_ITEM_(TIMUI_BORLAND_COMMAND_CASCADE),
+      SAMPLE_ITEM_(SAMPLE_STACK),
+      SAMPLE_SEP_,
+      SAMPLE_ITEM_(SAMPLE_DOCK_LEFT),
+      SAMPLE_ITEM_(SAMPLE_DOCK_RIGHT),
+      SAMPLE_ITEM_(SAMPLE_DOCK_BOTTOM)};
   static const TimuiBorlandMenuEntry help[] = {
-      {SAMPLE_HELP, 0, {NULL, 0}, 0, false},
-      {SAMPLE_ASK_ED, 0, {NULL, 0}, 0, false},
-      {SAMPLE_CONFIGURE_ED, 0, {NULL, 0}, 0, false},
-      {0, 0, {NULL, 0}, 0, true},
-      {SAMPLE_ABOUT, 0, {NULL, 0}, 0, false}};
+      SAMPLE_ITEM_(SAMPLE_HELP), SAMPLE_ITEM_(SAMPLE_ASK_ED),
+      SAMPLE_ITEM_(SAMPLE_CONFIGURE_ED), SAMPLE_SEP_,
+      SAMPLE_ITEM_(SAMPLE_ABOUT)};
   static const TimuiBorlandMenuEntry compile_sys[] = {
-      {SAMPLE_COMPILE, 0, {NULL, 0}, 0, false},
-      {SAMPLE_RUN, 0, {NULL, 0}, 0, false},
-      {SAMPLE_CANCEL, 0, {NULL, 0}, 0, false},
-      {0, 0, {NULL, 0}, 0, true},
-      {SAMPLE_DBG_BREAKPOINT, 0, {NULL, 0}, 0, false},
-      {SAMPLE_DBG_STEP_OVER, 0, {NULL, 0}, 0, false},
-      {SAMPLE_DBG_STEP_INTO, 0, {NULL, 0}, 0, false},
-      {SAMPLE_DBG_RUN_CURSOR, 0, {NULL, 0}, 0, false}};
+      SAMPLE_ITEM_(SAMPLE_COMPILE),        SAMPLE_ITEM_(SAMPLE_RUN),
+      SAMPLE_ITEM_(SAMPLE_CANCEL),         SAMPLE_SEP_,
+      SAMPLE_ITEM_(SAMPLE_DBG_BREAKPOINT), SAMPLE_ITEM_(SAMPLE_DBG_STEP_OVER),
+      SAMPLE_ITEM_(SAMPLE_DBG_STEP_INTO),  SAMPLE_ITEM_(SAMPLE_DBG_RUN_CURSOR)};
+#undef SAMPLE_ITEM_
+#undef SAMPLE_SEP_
   static const TimuiBorlandMenuDefinition menus[] = {
       {1, root_classic, sizeof root_classic / sizeof root_classic[0]},
       {2, file, sizeof file / sizeof file[0]},
@@ -117,103 +113,94 @@ static void sample_menu_config_(const SampleApp *app,
   config->menu_bar = true;
 #undef SAMPLE_SYS_ROOT_ITEMS_
 
+#define SAMPLE_NO_KEY_ ((TimuiBorlandSpan){NULL, 0})
 #define SAMPLE_APP_CMD_(id, lbl, desc, key, acc)                               \
-  {{(id), SAMPLE_SPAN(lbl), (desc), (key), (acc)},                             \
+  {{(id), SAMPLE_SPAN(lbl), SAMPLE_SPAN(desc), (key), (acc)},                  \
    TIMUI_BORLAND_SEMANTIC_APPLICATION,                                         \
    TIMUI_BORLAND_EDITOR_NONE,                                                  \
    true}
 #define SAMPLE_SAVE_CMD_(id, lbl, desc, key, acc)                              \
   {                                                                            \
-    {(id), SAMPLE_SPAN(lbl), (desc), (key), (acc)},                            \
+    {(id), SAMPLE_SPAN(lbl), SAMPLE_SPAN(desc), (key), (acc)},                 \
         TIMUI_BORLAND_SEMANTIC_SAVE, TIMUI_BORLAND_EDITOR_NONE, false          \
   }
   static const TimuiBorlandWorkbenchCommand commands[] = {
-      SAMPLE_APP_CMD_(SAMPLE_OPEN, "Open file",
-                      SAMPLE_SPAN("Open a path in a new window"),
+      SAMPLE_APP_CMD_(SAMPLE_OPEN, "Open file", "Open a path in a new window",
                       SAMPLE_SPAN("F3"), 'O'),
       SAMPLE_APP_CMD_(SAMPLE_REOPEN, "Reopen file",
-                      SAMPLE_SPAN("Reload the current saved path"),
-                      ((TimuiBorlandSpan){NULL, 0}), 'R'),
-      SAMPLE_APP_CMD_(SAMPLE_QUIT, "Quit", SAMPLE_SPAN("Close the application"),
+                      "Reload the current saved path", SAMPLE_NO_KEY_, 'R'),
+      SAMPLE_APP_CMD_(SAMPLE_QUIT, "Quit", "Close the application",
                       SAMPLE_SPAN("Alt-X"), 'X'),
-      SAMPLE_SAVE_CMD_(SAMPLE_COMPILE, "Make",
-                       SAMPLE_SPAN("Save then compile and link"),
+      SAMPLE_SAVE_CMD_(SAMPLE_COMPILE, "Make", "Save then compile and link",
                        SAMPLE_SPAN("F9"), 'M'),
       SAMPLE_SAVE_CMD_(SAMPLE_RUN, "Run",
-                       SAMPLE_SPAN("Save, build and run with terminal input"),
+                       "Save, build and run with terminal input",
                        SAMPLE_SPAN("Ctrl-F9"), 'R'),
-      {{SAMPLE_CANCEL,
-        SAMPLE_SPAN("Cancel compiler"),
-        SAMPLE_SPAN("Cancel and reap the compiler group"),
-        {NULL, 0},
-        'C'},
+      {{SAMPLE_CANCEL, SAMPLE_SPAN("Cancel compiler"),
+        SAMPLE_SPAN("Cancel and reap the compiler group"), SAMPLE_NO_KEY_, 'C'},
        TIMUI_BORLAND_SEMANTIC_APPLICATION,
        TIMUI_BORLAND_EDITOR_NONE,
        false},
       SAMPLE_APP_CMD_(SAMPLE_OPEN_ACCEPT, "Accept path",
-                      SAMPLE_SPAN("Open the entered path"),
-                      SAMPLE_SPAN("Enter"), 'A'),
+                      "Open the entered path", SAMPLE_SPAN("Enter"), 'A'),
       SAMPLE_APP_CMD_(SAMPLE_MODAL_CANCEL, "Cancel path",
-                      SAMPLE_SPAN("Dismiss the path dialog"),
-                      SAMPLE_SPAN("Esc"), 'D'),
+                      "Dismiss the path dialog", SAMPLE_SPAN("Esc"), 'D'),
       SAMPLE_APP_CMD_(SAMPLE_HELP, "Help",
-                      SAMPLE_SPAN("Show sample commands and available keys"),
+                      "Show sample commands and available keys",
                       SAMPLE_SPAN("F1"), 'H'),
       SAMPLE_APP_CMD_(SAMPLE_SAVE_AS, "Save As...",
-                      SAMPLE_SPAN("Save the current buffer under another path"),
-                      ((TimuiBorlandSpan){NULL, 0}), 'A'),
-      SAMPLE_APP_CMD_(SAMPLE_STACK, "Stack",
-                      SAMPLE_SPAN("Overlap all windows in a stack"),
-                      ((TimuiBorlandSpan){NULL, 0}), 'S'),
+                      "Save the current buffer under another path",
+                      SAMPLE_NO_KEY_, 'A'),
+      SAMPLE_APP_CMD_(SAMPLE_STACK, "Stack", "Overlap all windows in a stack",
+                      SAMPLE_NO_KEY_, 'S'),
       SAMPLE_APP_CMD_(SAMPLE_DOCK_LEFT, "Workspace",
-                      SAMPLE_SPAN("Show or hide the Workspace dock"),
-                      SAMPLE_SPAN("Alt-0"), 'W'),
-      SAMPLE_APP_CMD_(SAMPLE_DOCK_RIGHT, "Ed",
-                      SAMPLE_SPAN("Show or hide the Ed dock"),
+                      "Show or hide the Workspace dock", SAMPLE_SPAN("Alt-0"),
+                      'W'),
+      SAMPLE_APP_CMD_(SAMPLE_DOCK_RIGHT, "Ed", "Show or hide the Ed dock",
                       SAMPLE_SPAN("Alt-1"), 'E'),
       SAMPLE_APP_CMD_(SAMPLE_DOCK_BOTTOM, "Messages",
-                      SAMPLE_SPAN("Show or hide the Message dock"),
-                      SAMPLE_SPAN("Alt-M"), 'M'),
+                      "Show or hide the Message dock", SAMPLE_SPAN("Alt-M"),
+                      'M'),
       SAMPLE_APP_CMD_(SAMPLE_ABOUT, "About...",
-                      SAMPLE_SPAN("Show version and copyright information"),
-                      ((TimuiBorlandSpan){NULL, 0}), 'A'),
+                      "Show version and copyright information", SAMPLE_NO_KEY_,
+                      'A'),
       SAMPLE_APP_CMD_(SAMPLE_ASK_ED, "Ask Ed...",
-                      SAMPLE_SPAN("Ask OpenCode Ed (deepseek-v4.1-flash-free)"),
+                      "Ask OpenCode Ed (deepseek-v4.1-flash-free)",
                       SAMPLE_SPAN("Alt-A"), 'K'),
-      SAMPLE_APP_CMD_(
-          SAMPLE_CONFIGURE_ED, "Configure Ed...",
-          SAMPLE_SPAN("Configure Ed AI provider, endpoint, and model"),
-          ((TimuiBorlandSpan){NULL, 0}), 'C'),
+      SAMPLE_APP_CMD_(SAMPLE_CONFIGURE_ED, "Configure Ed...",
+                      "Configure Ed AI provider, endpoint, and model",
+                      SAMPLE_NO_KEY_, 'C'),
       SAMPLE_APP_CMD_(SAMPLE_COMPLETE, "Complete Symbol",
-                      SAMPLE_SPAN("Show LSP / symbol auto-completion popup"),
+                      "Show LSP / symbol auto-completion popup",
                       SAMPLE_SPAN("Ctrl-Space"), 'L'),
       SAMPLE_APP_CMD_(SAMPLE_GOTO_DEF, "Go to Definition",
-                      SAMPLE_SPAN("Jump to symbol definition via AST / LSP"),
+                      "Jump to symbol definition via AST / LSP",
                       SAMPLE_SPAN("Alt-G"), 'G'),
       SAMPLE_APP_CMD_(SAMPLE_HOVER, "Hover Info",
-                      SAMPLE_SPAN("Show type and signature info at cursor"),
+                      "Show type and signature info at cursor",
                       SAMPLE_SPAN("Alt-I"), 'I'),
       SAMPLE_APP_CMD_(SAMPLE_OUTLINE, "Symbol Outline...",
-                      SAMPLE_SPAN("Browse AST functions, structs, and macros"),
+                      "Browse AST functions, structs, and macros",
                       SAMPLE_SPAN("Alt-O"), 'O'),
       SAMPLE_APP_CMD_(SAMPLE_DBG_BREAKPOINT, "Toggle Breakpoint",
-                      SAMPLE_SPAN("Toggle debugger breakpoint on current line"),
+                      "Toggle debugger breakpoint on current line",
                       SAMPLE_SPAN("Ctrl-F8"), 'B'),
       SAMPLE_SAVE_CMD_(SAMPLE_DBG_STEP_OVER, "Step Over",
-                       SAMPLE_SPAN("Save, build and step over in debugger"),
+                       "Save, build and step over in debugger",
                        SAMPLE_SPAN("F8"), 'S'),
       SAMPLE_SAVE_CMD_(SAMPLE_DBG_STEP_INTO, "Trace Into",
-                       SAMPLE_SPAN("Save, build and trace into in debugger"),
+                       "Save, build and trace into in debugger",
                        SAMPLE_SPAN("F7"), 'T'),
       SAMPLE_SAVE_CMD_(SAMPLE_DBG_RUN_CURSOR, "Go to Cursor",
-                       SAMPLE_SPAN("Save, build and run to cursor in debugger"),
+                       "Save, build and run to cursor in debugger",
                        SAMPLE_SPAN("F4"), 'U'),
       SAMPLE_APP_CMD_(SAMPLE_CONSOLE, "Drop-Down IRC Console",
-                      SAMPLE_SPAN("Toggle drop-down language IRC console"),
+                      "Toggle drop-down language IRC console",
                       SAMPLE_SPAN("F12"), 'I'),
       SAMPLE_APP_CMD_(SAMPLE_QUICK_FIX, "Quick Fix",
-                      SAMPLE_SPAN("Apply LSP codeAction quick-fix on line"),
+                      "Apply LSP codeAction quick-fix on line",
                       SAMPLE_SPAN("Alt-."), 'Q')};
+#undef SAMPLE_NO_KEY_
 #undef SAMPLE_APP_CMD_
 #undef SAMPLE_SAVE_CMD_
   static const TimuiBorlandBinding bindings[] = {

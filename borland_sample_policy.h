@@ -192,43 +192,30 @@ static inline size_t borland_sample_ed_clean(const char *src, size_t len,
   }
   while (i < len && j + 1 < cap) {
     unsigned char c = (unsigned char)src[i];
-    if (c == 0x1bu && i + 1 < len) {
-      if (src[i + 1] == '[') {
-        i += 2;
-        while (i < len && !((unsigned char)src[i] >= 0x40u &&
-                            (unsigned char)src[i] <= 0x7eu))
-          ++i;
-        if (i < len)
-          ++i;
-        continue;
-      }
-      if (src[i + 1] == ']') {
-        i += 2;
-        while (i < len && src[i] != '\a' &&
-               !(src[i] == 0x1bu && i + 1 < len && src[i + 1] == '\\'))
-          ++i;
-        if (i < len && src[i] == '\a')
-          ++i;
-        else if (i + 1 < len && src[i] == 0x1bu && src[i + 1] == '\\')
-          i += 2;
-        continue;
-      }
-    }
-    if (c == '\r') {
-      if (i + 1 < len && src[i + 1] == '\n') {
+    if (c == 0x1bu && i + 1 < len && src[i + 1] == '[') {
+      i += 2;
+      while (i < len &&
+             ((unsigned char)src[i] < 0x40u || (unsigned char)src[i] > 0x7eu))
         ++i;
-        continue;
-      }
-      dst[j++] = '\n';
+      if (i < len)
+        ++i;
+    } else if (c == 0x1bu && i + 1 < len && src[i + 1] == ']') {
+      i += 2;
+      while (i < len && src[i] != '\a' &&
+             !(src[i] == 0x1bu && i + 1 < len && src[i + 1] == '\\'))
+        ++i;
+      if (i < len && src[i] == '\a')
+        ++i;
+      else if (i + 1 < len && src[i] == 0x1bu && src[i + 1] == '\\')
+        i += 2;
+    } else if (c == '\r') {
+      if (!(i + 1 < len && src[i + 1] == '\n'))
+        dst[j++] = '\n';
       ++i;
-      continue;
-    }
-    if (c == '\n' || c == '\t' || (c >= 0x20u && c < 0x7fu)) {
+    } else if (c == '\n' || c == '\t' || (c >= 0x20u && c < 0x7fu)) {
       dst[j++] = (char)c;
       ++i;
-      continue;
-    }
-    if (c >= 0x80u) {
+    } else if (c >= 0x80u) {
       uint32_t cp = 0;
       int adv = timui_utf8_decode(src + i, len - i, &cp);
       if (adv > 0 && cp >= 160u && cp != 0xFFFDu) {
@@ -237,15 +224,15 @@ static inline size_t borland_sample_ed_clean(const char *src, size_t len,
         memcpy(dst + j, src + i, (size_t)adv);
         j += (size_t)adv;
         i += (size_t)adv;
-        continue;
-      }
-      if (cp == 0xFFFDu) {
+      } else {
+        if (cp != 0xFFFDu)
+          dst[j++] = ' ';
         ++i;
-        continue;
       }
+    } else {
+      dst[j++] = ' ';
+      ++i;
     }
-    dst[j++] = ' ';
-    ++i;
   }
   while (start < j && (dst[start] == '\n' || dst[start] == ' '))
     ++start;

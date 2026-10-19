@@ -190,10 +190,8 @@ turbo_c_run_start(TurboCRun *run, const char *executable, uint64_t now_ms) {
     execv(executable, argv);
     turbo_c_run_child_error_(errors[1], errno);
   }
-  (void)close(gate[0]);
-  gate[0] = -1;
-  (void)close(errors[1]);
-  errors[1] = -1;
+  turbo_c_close_fd_(&gate[0]);
+  turbo_c_close_fd_(&errors[1]);
   value.exec_fd = errors[0];
   errors[0] = -1;
   value.job.pid = child;
@@ -208,7 +206,7 @@ turbo_c_run_start(TurboCRun *run, const char *executable, uint64_t now_ms) {
     value.exec_error = value.job.error_number = error;
     turbo_c_stop_(&value.job, TURBO_C_JOB_IO_FAILED, now_ms);
   }
-  (void)close(gate[1]);
+  turbo_c_close_fd_(&gate[1]);
   *run = value;
   if (sigprocmask(SIG_SETMASK, &previous, NULL) < 0) {
     run->exec_error = run->job.error_number = errno;
@@ -222,7 +220,7 @@ failed:
   turbo_c_close_fds_(gate, 2);
   turbo_c_close_fds_(errors, 2);
   (void)turbo_c_run_restore_(&value);
-  turbo_c_close_fds_(&value.terminal_fd, 1);
+  turbo_c_close_fd_(&value.terminal_fd);
   errno = error;
   return TURBO_C_IO_ERROR;
 }
@@ -294,15 +292,13 @@ static inline TurboCResult turbo_c_run_poll(TurboCRun *run, uint64_t now_ms) {
       if (run->exec_used == sizeof(int)) {
         memcpy(&run->exec_error, run->exec_bytes, sizeof(int));
         run->job.error_number = run->exec_error;
-        (void)close(run->exec_fd);
-        run->exec_fd = -1;
+        turbo_c_close_fd_(&run->exec_fd);
       }
     } else if (!count ||
                (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
       if (count < 0 || run->exec_used)
         run->exec_error = run->job.error_number = count < 0 ? errno : EIO;
-      (void)close(run->exec_fd);
-      run->exec_fd = -1;
+      turbo_c_close_fd_(&run->exec_fd);
     }
   }
   memset(&info, 0, sizeof info);
@@ -325,10 +321,8 @@ static inline TurboCResult turbo_c_run_release(TurboCRun *run) {
       run->job.state == TURBO_C_JOB_STOPPING)
     return TURBO_C_BUSY;
   restored = turbo_c_run_restore_(run);
-  if (run->exec_fd >= 0)
-    (void)close(run->exec_fd);
-  if (run->terminal_fd >= 0)
-    (void)close(run->terminal_fd);
+  turbo_c_close_fd_(&run->exec_fd);
+  turbo_c_close_fd_(&run->terminal_fd);
   *run = TURBO_C_RUN_INIT;
   return restored;
 }

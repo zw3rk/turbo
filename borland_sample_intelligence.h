@@ -87,9 +87,9 @@ static void sample_complete_push_(const char *cand, size_t cand_len,
  * 3. Built-in language documentation (lang->builtin_docs)
  * 4. Language keywords (lang->keywords) */
 static size_t sample_complete_collect_lang_(
-    const SampleApp *app, const SampleLanguageProfile *lang,
-    const TimuiBorlandTextSnapshot *snap, const char *prefix, size_t prefix_len,
-    char items[][64], char details[][64], size_t max_items) {
+    const SampleLanguageProfile *lang, const TimuiBorlandTextSnapshot *snap,
+    const char *prefix, size_t prefix_len, char items[][64], char details[][64],
+    size_t max_items) {
   size_t count = 0, i;
   SampleSymbol syms[32];
   size_t sym_count;
@@ -156,7 +156,6 @@ static size_t sample_complete_collect_lang_(
                               items, details, &count, max_items);
     }
   }
-  (void)app;
   return count;
 }
 
@@ -249,46 +248,52 @@ static bool sample_parse_diag_line_(const char *line, size_t len,
   return false;
 }
 
+typedef struct {
+  const char *src;
+  size_t src_len, pos, line1, msg_len;
+  const char *msg;
+  bool is_err;
+} SampleDiagIter;
+
+static bool sample_diag_next_(SampleDiagIter *it) {
+  while (it->pos < it->src_len) {
+    size_t len = 0;
+    size_t next = sample_line_span_(it->src, it->src_len, it->pos, &len);
+    const char *line = it->src + it->pos;
+    it->pos = next;
+    if (sample_parse_diag_line_(line, len, &it->line1, &it->is_err, &it->msg,
+                                &it->msg_len))
+      return true;
+  }
+  return false;
+}
+
 static bool sample_find_diag_in_src_(const char *src, size_t src_len,
-                                     size_t query_line1, size_t *out_line1,
-                                     bool *out_is_err, char *out_buf,
-                                     size_t cap) {
-  size_t pos = 0, used = 0;
+                                     size_t query_line1, bool *out_is_err,
+                                     char *out_buf, size_t cap) {
+  SampleDiagIter it = {src, src_len, 0, 0, 0, NULL, false};
+  size_t used = 0;
   bool found = false;
   if (out_buf && cap > 0)
     out_buf[0] = '\0';
-  while (pos < src_len) {
-    size_t len = 0, dline = 0, mlen = 0;
-    size_t next_pos = sample_line_span_(src, src_len, pos, &len);
-    bool is_err = false;
-    const char *msg = NULL;
-    if (sample_parse_diag_line_(src + pos, len, &dline, &is_err, &msg, &mlen) &&
-        (query_line1 == 0 || dline == query_line1)) {
-      if (!found) {
-        found = true;
-        if (out_line1)
-          *out_line1 = dline;
-        if (out_is_err)
-          *out_is_err = is_err;
-        if (out_buf && cap > 0 && msg) {
-          int n = snprintf(out_buf, cap, "L%zu: %.*s", dline, (int)mlen, msg);
-          if (n > 0)
-            used = (size_t)n < cap ? (size_t)n : cap - 1u;
-        }
-        if (query_line1 == 0)
-          return true;
-      } else {
-        if (is_err && out_is_err)
-          *out_is_err = true;
-        if (out_buf && cap > used + 4u && msg) {
-          int n =
-              snprintf(out_buf + used, cap - used, " | %.*s", (int)mlen, msg);
-          if (n > 0)
-            used = used + (size_t)n < cap ? used + (size_t)n : cap - 1u;
-        }
-      }
+  while (sample_diag_next_(&it)) {
+    if (it.line1 != query_line1)
+      continue;
+    if (!found) {
+      found = true;
+      if (out_is_err)
+        *out_is_err = it.is_err;
+    } else if (it.is_err && out_is_err) {
+      *out_is_err = true;
     }
-    pos = next_pos;
+    if (out_buf && cap > (used ? used + 4u : 0u) && it.msg) {
+      int n = used ? snprintf(out_buf + used, cap - used, " | %.*s",
+                              (int)it.msg_len, it.msg)
+                   : snprintf(out_buf, cap, "L%zu: %.*s", it.line1,
+                              (int)it.msg_len, it.msg);
+      if (n > 0)
+        used = used + (size_t)n < cap ? used + (size_t)n : cap - 1u;
+    }
   }
   return found;
 }
@@ -300,10 +305,10 @@ static bool sample_find_diag_for_line_(const SampleApp *app, size_t query_line1,
     return false;
   if (app->lsp_diag_len > 0 &&
       sample_find_diag_in_src_(app->lsp_diag_text, app->lsp_diag_len,
-                               query_line1, NULL, out_is_err, out_buf, cap))
+                               query_line1, out_is_err, out_buf, cap))
     return true;
   if (app->tool_len > 0 &&
-      sample_find_diag_in_src_(app->tool_text, app->tool_len, query_line1, NULL,
+      sample_find_diag_in_src_(app->tool_text, app->tool_len, query_line1,
                                out_is_err, out_buf, cap))
     return true;
   return false;
@@ -334,28 +339,23 @@ static size_t sample_parse_diag_source_(const char *src, size_t src_len,
                                         const TimuiBorlandTextSnapshot *snap,
                                         TimuiBorlandDecoration *temp,
                                         size_t count, size_t cap) {
-  size_t pos = 0;
-  while (pos < src_len && count < cap) {
-    size_t len = 0, diag_line = 0;
-    size_t next_pos = sample_line_span_(src, src_len, pos, &len);
-    if (sample_parse_diag_line_(src + pos, len, &diag_line, NULL, NULL, NULL) &&
-        diag_line >= 1 && diag_line <= snap->line_count) {
-      size_t ls = 0, le = 0, lde = 0;
-      if (timui_borland_text_line(snap, diag_line - 1u, &ls, &le, &lde) ==
-              TIMUI_BORLAND_OK &&
-          le > ls) {
-        temp[count++] =
-            (TimuiBorlandDecoration){snap->document_id,
-                                     snap->generation,
-                                     snap->revision,
-                                     ls,
-                                     le,
-                                     TIMUI_BORLAND_DECORATION_DIAGNOSTIC,
-                                     TIMUI_BORLAND_SYNTAX_PLAIN,
-                                     TIMUI_ATTR_UNDERLINE | TIMUI_ATTR_BOLD};
-      }
+  SampleDiagIter it = {src, src_len, 0, 0, 0, NULL, false};
+  while (count < cap && sample_diag_next_(&it)) {
+    size_t ls = 0, le = 0, lde = 0;
+    if (it.line1 <= snap->line_count &&
+        timui_borland_text_line(snap, it.line1 - 1u, &ls, &le, &lde) ==
+            TIMUI_BORLAND_OK &&
+        le > ls) {
+      temp[count++] =
+          (TimuiBorlandDecoration){snap->document_id,
+                                   snap->generation,
+                                   snap->revision,
+                                   ls,
+                                   le,
+                                   TIMUI_BORLAND_DECORATION_DIAGNOSTIC,
+                                   TIMUI_BORLAND_SYNTAX_PLAIN,
+                                   TIMUI_ATTR_UNDERLINE | TIMUI_ATTR_BOLD};
     }
-    pos = next_pos;
   }
   return count;
 }
@@ -363,17 +363,14 @@ static size_t sample_parse_diag_source_(const char *src, size_t src_len,
 /* Parse compiler and live LSP diagnostic lines (`file:line:col:
  * error|warning:`) from `tool_text` and `lsp_diag_text` and append
  * `TIMUI_BORLAND_DECORATION_DIAGNOSTIC` spans for matching lines in `snap`. */
-static size_t
-sample_diagnostics_decorations_(const SampleApp *app, const SampleFile *file,
-                                const TimuiBorlandTextSnapshot *snap,
-                                TimuiBorlandScratch *scratch,
-                                const TimuiBorlandDecoration **out_spans) {
+static size_t sample_diagnostics_decorations_(
+    const SampleApp *app, const TimuiBorlandTextSnapshot *snap,
+    TimuiBorlandScratch *scratch, const TimuiBorlandDecoration **out_spans) {
   TimuiBorlandDecoration temp[32];
   size_t count = 0;
   if (out_spans)
     *out_spans = NULL;
-  if (!app || !file || !snap || !scratch ||
-      (!app->tool_len && !app->lsp_diag_len))
+  if (!app || !snap || !scratch || (!app->tool_len && !app->lsp_diag_len))
     return 0;
   if (app->tool_len > 0)
     count = sample_parse_diag_source_(app->tool_text, app->tool_len, snap, temp,
@@ -394,6 +391,76 @@ sample_diagnostics_decorations_(const SampleApp *app, const SampleFile *file,
   return count;
 }
 
+static size_t sample_clean_trimmed_(const char *src, size_t src_len, char *dst,
+                                    size_t cap) {
+  size_t n = borland_sample_printable(src, src_len, dst, cap);
+  while (n > 0 &&
+         (dst[n - 1] == '\n' || dst[n - 1] == '\r' || dst[n - 1] == ' '))
+    dst[--n] = '\0';
+  return n;
+}
+
+static void sample_editor_reveal_offset_(SampleApp *app,
+                                         TimuiBorlandWorkbenchEditorView *view,
+                                         const TimuiBorlandTextSnapshot *snap,
+                                         size_t offset) {
+  TimuiBorlandEditorState cand = view->state;
+  cand.cursor = cand.anchor = offset;
+  if (timui_borland_editor_reveal(&app->context, snap, &cand, &view->options,
+                                  &view->state) == TIMUI_BORLAND_OK &&
+      view->epoch < UINT64_MAX)
+    ++view->epoch;
+}
+
+static bool sample_editor_replace_span_and_reveal_(SampleApp *app,
+                                                   SampleModel *model,
+                                                   size_t sb, size_t eb,
+                                                   const char *nt,
+                                                   size_t nt_len) {
+  SampleFile *file = NULL;
+  TimuiBorlandWorkbenchEditorView *view =
+      sample_active_editor_view_(app, model, &file, NULL);
+  TimuiBorlandTextSnapshot snap, after;
+  if (!view || !file || !file->text || view->options.read_only ||
+      timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK)
+    return false;
+  if (eb == SIZE_MAX)
+    eb = view->state.cursor;
+  if (sb > eb || eb > snap.length ||
+      borland_sample_text_replace_span(file->text, snap.revision, sb, eb, nt,
+                                       nt_len) != TIMUI_BORLAND_OK ||
+      timui_borland_text_snapshot(file->text, &after) != TIMUI_BORLAND_OK)
+    return false;
+  uint64_t old_epoch = view->epoch;
+  sample_editor_reveal_offset_(app, view, &after, sb + nt_len);
+  if (view->epoch != old_epoch && model->value.workspace.epoch < UINT64_MAX) {
+    ++model->value.workspace.epoch;
+    (void)timui_borland_workbench_editor_replace(app->workbench, &model->value);
+  }
+  return true;
+}
+
+static bool sample_lsp_start_snap_(SampleApp *app,
+                                   const SampleLanguageProfile *lang,
+                                   const TimuiBorlandTextSnapshot *snap,
+                                   const char *mode, const char *path,
+                                   size_t line0, size_t utf16_col0,
+                                   uint64_t timeout_ms, uint64_t now_ms) {
+  char buf_copy[8192];
+  size_t copy_n;
+  TurboCJobOptions opt = {timeout_ms, 80, TURBO_C_OUTPUT_BYTES};
+  if (!lang || !lang->lsp_server_bin || !lang->lsp_language_id || !snap)
+    return false;
+  copy_n = snap->length < sizeof(buf_copy) - 1u ? snap->length
+                                                : sizeof(buf_copy) - 1u;
+  if (copy_n > 0 && snap->bytes.ptr)
+    memcpy(buf_copy, snap->bytes.ptr, copy_n);
+  buf_copy[copy_n] = '\0';
+  return turbo_c_lsp_query_start_lang_buf_(
+             &app->lsp_job, lang->lsp_server_bin, lang->lsp_language_id, mode,
+             path, line0, utf16_col0, buf_copy, opt, now_ms) == TURBO_C_OK;
+}
+
 static void sample_lsp_poll_(SampleApp *app) {
   if (app->lsp_job.state != TURBO_C_JOB_IDLE) {
     TurboCResult poll_res = turbo_c_job_poll(&app->lsp_job, timui_now_ms());
@@ -403,14 +470,9 @@ static void sample_lsp_poll_(SampleApp *app) {
     if (app->lsp_job.state == TURBO_C_JOB_DONE) {
       if (app->lsp_diag_mode) {
         app->lsp_diag_mode = false;
-        app->lsp_diag_len = borland_sample_printable(
+        app->lsp_diag_len = sample_clean_trimmed_(
             app->lsp_job.output, app->lsp_job.output_len, app->lsp_diag_text,
             sizeof(app->lsp_diag_text));
-        while (app->lsp_diag_len > 0 &&
-               (app->lsp_diag_text[app->lsp_diag_len - 1] == '\n' ||
-                app->lsp_diag_text[app->lsp_diag_len - 1] == '\r' ||
-                app->lsp_diag_text[app->lsp_diag_len - 1] == ' '))
-          app->lsp_diag_text[--app->lsp_diag_len] = '\0';
       } else if (app->lsp_job.output_len > 0) {
         if (app->lsp_job.output_len > 4 &&
             !memcmp(app->lsp_job.output, "FIX:", 4)) {
@@ -431,72 +493,36 @@ static void sample_lsp_poll_(SampleApp *app) {
               size_t tlen = p - tstart;
               if (p < rlen && raw[p] == '\n')
                 ++p;
-              const char *nt = raw + p;
-              size_t nt_len = rlen - p;
               SampleModel model;
-              SampleFile *file = NULL;
-              TimuiBorlandWorkbenchEditorView *view = NULL;
               if (sample_model_(app, &model) &&
-                  (view = sample_active_editor_view_(app, &model, &file,
-                                                     NULL)) != NULL &&
-                  file && file->text && !view->options.read_only) {
-                TimuiBorlandTextSnapshot snap, after;
-                if (timui_borland_text_snapshot(file->text, &snap) ==
-                        TIMUI_BORLAND_OK &&
-                    sb <= eb && eb <= snap.length &&
-                    borland_sample_text_replace_span(file->text, snap.revision,
-                                                     sb, eb, nt, nt_len) ==
-                        TIMUI_BORLAND_OK &&
-                    timui_borland_text_snapshot(file->text, &after) ==
-                        TIMUI_BORLAND_OK) {
-                  TimuiBorlandEditorState cand = view->state;
-                  cand.cursor = cand.anchor = sb + nt_len;
-                  if (timui_borland_editor_reveal(
-                          &app->context, &after, &cand, &view->options,
-                          &view->state) == TIMUI_BORLAND_OK &&
-                      view->epoch < UINT64_MAX &&
-                      model.value.workspace.epoch < UINT64_MAX) {
-                    ++view->epoch;
-                    ++model.value.workspace.epoch;
-                    (void)timui_borland_workbench_editor_replace(app->workbench,
-                                                                 &model.value);
-                  }
-                  app->lsp_diag_len = 0;
-                  app->lsp_diag_text[0] = '\0';
-                  app->lsp_diag_rev = 0;
-                  app->lsp_diag_due_ms = 0;
-                  char msg[192];
-                  (void)snprintf(msg, sizeof msg, "LSP: %.*s", (int)tlen,
-                                 raw + tstart);
-                  sample_msg_and_log_(app, msg, false);
-                }
+                  sample_editor_replace_span_and_reveal_(app, &model, sb, eb,
+                                                         raw + p, rlen - p)) {
+                app->lsp_diag_len = 0;
+                app->lsp_diag_text[0] = '\0';
+                app->lsp_diag_rev = 0;
+                app->lsp_diag_due_ms = 0;
+                char msg[192];
+                (void)snprintf(msg, sizeof msg, "LSP: %.*s", (int)tlen,
+                               raw + tstart);
+                sample_msg_and_log_(app, msg, false);
               }
             }
           }
         } else {
           char clean[512];
-          size_t clen = borland_sample_printable(app->lsp_job.output,
-                                                 app->lsp_job.output_len, clean,
-                                                 sizeof clean);
-          while (clen > 0 &&
-                 (clean[clen - 1] == '\n' || clean[clen - 1] == '\r' ||
-                  clean[clen - 1] == ' '))
-            clean[--clen] = '\0';
+          size_t clen = sample_clean_trimmed_(app->lsp_job.output,
+                                              app->lsp_job.output_len, clean,
+                                              sizeof clean);
           if (clen > 0) {
             if (!strncmp(clean, "DEF:", 4)) {
               char msg[256];
               (void)snprintf(msg, sizeof msg, "LSP definition: %s", clean + 4);
               sample_msg_and_log_(app, msg, false);
             } else {
-              char first_line[160];
-              size_t fl = 0;
-              while (fl < clen && fl + 1 < sizeof(first_line) &&
-                     clean[fl] != '\n')
-                ++fl;
-              memcpy(first_line, clean, fl);
-              first_line[fl] = '\0';
-              if (first_line[0])
-                sample_message_(app, first_line, false);
+              char first[160];
+              sample_first_line_(clean, clen, first, sizeof(first));
+              if (first[0])
+                sample_message_(app, first, false);
               sample_log_message_(app, clean);
             }
           }
@@ -524,23 +550,8 @@ static void sample_lsp_poll_(SampleApp *app) {
           const SampleLanguageProfile *lang =
               sample_app_language_(app, app->files[0].path);
           app->lsp_diag_rev = rev_tag;
-          if (lang && lang->lsp_server_bin && lang->lsp_language_id) {
-            char buf_copy[8192];
-            size_t copy_n = snap.length < sizeof(buf_copy) - 1u
-                                ? snap.length
-                                : sizeof(buf_copy) - 1u;
-            TurboCJobOptions opt = {4000, 80, TURBO_C_OUTPUT_BYTES};
-            if (copy_n > 0 && snap.bytes.ptr)
-              memcpy(buf_copy, snap.bytes.ptr, copy_n);
-            buf_copy[copy_n] = '\0';
-            app->lsp_diag_mode = true;
-            if (turbo_c_lsp_query_start_lang_buf_(
-                    &app->lsp_job, lang->lsp_server_bin, lang->lsp_language_id,
-                    "diag", app->files[0].path, 0, 0, buf_copy, opt,
-                    now) != TURBO_C_OK) {
-              app->lsp_diag_mode = false;
-            }
-          }
+          app->lsp_diag_mode = sample_lsp_start_snap_(
+              app, lang, &snap, "diag", app->files[0].path, 0, 0, 4000, now);
         }
       }
     }
@@ -606,8 +617,8 @@ static void sample_syntax_(SampleApp *app,
     }
     if ((app->run_supported || app->tty_session) &&
         (app->tool_len > 0 || app->lsp_diag_len > 0)) {
-      items[i].dcnt = sample_diagnostics_decorations_(
-          app, &app->files[i], &snap, &app->scratch, &items[i].diags);
+      items[i].dcnt = sample_diagnostics_decorations_(app, &snap, &app->scratch,
+                                                      &items[i].diags);
       total_diags += items[i].dcnt;
     }
     if (items[i].scnt > 0 && items[i].spans) {
@@ -686,13 +697,10 @@ static void sample_card_modal_handle_(SampleApp *app, TimuiFrame *frame,
       if (sample_modal_dismiss_key_(&ev))
         break;
       (void)timui_frame_event_claim(frame, events[i].token);
-      if (ev.as.key.key == TIMUI_KEY_DOWN) {
-        if (sample_list_step_(selected, item_count, 1))
-          timui_request_redraw(app->ui);
-      } else if (ev.as.key.key == TIMUI_KEY_UP) {
-        if (sample_list_step_(selected, item_count, -1))
-          timui_request_redraw(app->ui);
-      }
+      if ((ev.as.key.key == TIMUI_KEY_DOWN || ev.as.key.key == TIMUI_KEY_UP) &&
+          sample_list_step_(selected, item_count,
+                            ev.as.key.key == TIMUI_KEY_DOWN ? 1 : -1))
+        timui_request_redraw(app->ui);
     }
   }
 }
@@ -712,7 +720,7 @@ static bool sample_complete_trigger_(SampleApp *app, SampleModel *model) {
       sample_intel_word_at_lang_(lang, &snap, view->state.cursor, true, prefix,
                                  sizeof prefix, &wstart, &wend);
   app->complete.count = sample_complete_collect_lang_(
-      app, lang, &snap, prefix, prefix_len, app->complete.items,
+      lang, &snap, prefix, prefix_len, app->complete.items,
       app->complete.details, 16);
   app->complete.word_start = wstart;
   app->complete.selected = 0;
@@ -754,63 +762,31 @@ static void sample_complete_handle_(SampleApp *app, TimuiFrame *frame) {
     if (!app->complete.visible)
       continue;
     if (ev.kind == TIMUI_EVENT_KEY && ev.as.key.action != TIMUI_KEY_RELEASE) {
-      if (ev.as.key.key == TIMUI_KEY_DOWN) {
+      if (ev.as.key.key == TIMUI_KEY_DOWN || ev.as.key.key == TIMUI_KEY_UP) {
         (void)timui_frame_event_claim(frame, events[i].token);
-        if (sample_list_step_(&app->complete.selected, app->complete.count, 1))
+        if (sample_list_step_(&app->complete.selected, app->complete.count,
+                              ev.as.key.key == TIMUI_KEY_DOWN ? 1 : -1))
           timui_request_redraw(app->ui);
-      } else if (ev.as.key.key == TIMUI_KEY_UP) {
+        continue;
+      }
+      if (ev.as.key.key == TIMUI_KEY_ESCAPE) {
         (void)timui_frame_event_claim(frame, events[i].token);
-        if (sample_list_step_(&app->complete.selected, app->complete.count, -1))
-          timui_request_redraw(app->ui);
-      } else if (ev.as.key.key == TIMUI_KEY_ESCAPE) {
-        (void)timui_frame_event_claim(frame, events[i].token);
-        app->complete.visible = false;
-        timui_request_redraw(app->ui);
       } else if (ev.as.key.key == TIMUI_KEY_ENTER ||
                  ev.as.key.key == TIMUI_KEY_TAB ||
                  ev.as.key.codepoint == '\r' || ev.as.key.codepoint == '\n' ||
                  ev.as.key.codepoint == '\t') {
         SampleModel model;
-        SampleFile *file = NULL;
-        TimuiBorlandWorkbenchEditorView *view = NULL;
         (void)timui_frame_event_claim(frame, events[i].token);
         if (app->complete.selected < app->complete.count &&
             sample_model_(app, &model)) {
-          view = sample_active_editor_view_(app, &model, &file, NULL);
-          if (view && file && file->text && !view->options.read_only) {
-            TimuiBorlandTextSnapshot snap, after;
-            const char *chosen = app->complete.items[app->complete.selected];
-            size_t clen = strlen(chosen);
-            if (timui_borland_text_snapshot(file->text, &snap) ==
-                    TIMUI_BORLAND_OK &&
-                app->complete.word_start <= view->state.cursor &&
-                view->state.cursor <= snap.length &&
-                borland_sample_text_replace_span(
-                    file->text, snap.revision, app->complete.word_start,
-                    view->state.cursor, chosen, clen) == TIMUI_BORLAND_OK &&
-                timui_borland_text_snapshot(file->text, &after) ==
-                    TIMUI_BORLAND_OK) {
-              TimuiBorlandEditorState cand = view->state;
-              cand.cursor = cand.anchor = app->complete.word_start + clen;
-              if (timui_borland_editor_reveal(&app->context, &after, &cand,
-                                              &view->options, &view->state) ==
-                      TIMUI_BORLAND_OK &&
-                  view->epoch < UINT64_MAX &&
-                  model.value.workspace.epoch < UINT64_MAX) {
-                ++view->epoch;
-                ++model.value.workspace.epoch;
-                (void)timui_borland_workbench_editor_replace(app->workbench,
-                                                             &model.value);
-              }
-            }
-          }
+          const char *chosen = app->complete.items[app->complete.selected];
+          (void)sample_editor_replace_span_and_reveal_(
+              app, &model, app->complete.word_start, SIZE_MAX, chosen,
+              strlen(chosen));
         }
-        app->complete.visible = false;
-        timui_request_redraw(app->ui);
-      } else {
-        app->complete.visible = false;
-        timui_request_redraw(app->ui);
       }
+      app->complete.visible = false;
+      timui_request_redraw(app->ui);
     } else if (ev.kind == TIMUI_EVENT_TEXT ||
                (ev.kind == TIMUI_EVENT_MOUSE && ev.as.mouse.pressed)) {
       app->complete.visible = false;
@@ -891,37 +867,34 @@ static void sample_paint_intelligence_overlay_(SampleApp *app,
       int gy = content.y + r;
       int gx = content.x;
       const char *mark = NULL;
-      TimuiStyle st = {0};
+      uint32_t fg = 0;
       if (gy >= buffer->h || gx + 2 >= buffer->w || phys_line > snap.line_count)
         continue;
       if (app->dbg.active_line == phys_line) {
-        TimuiCell *gc = timui_cells_get(buffer, gx + 1, gy);
         mark = app->args.ascii ? ">" : "\342\226\266";
-        st = (TimuiStyle){0xffff55u, gc ? gc->bg : 0x0000aau, TIMUI_ATTR_BOLD};
-        gx = gx + 1;
+        fg = 0xffff55u;
+        ++gx;
       } else {
-        size_t b;
-        for (b = 0; b < app->dbg.breakpoint_count; ++b) {
+        for (size_t b = 0; b < app->dbg.breakpoint_count; ++b) {
           if (app->dbg.breakpoints[b] == phys_line) {
-            TimuiCell *gc = timui_cells_get(buffer, gx, gy);
             mark = app->args.ascii ? "B" : "\342\227\217";
-            st = (TimuiStyle){0xff5555u, gc ? gc->bg : 0x0000aau,
-                              TIMUI_ATTR_BOLD};
+            fg = 0xff5555u;
             break;
           }
         }
         if (!mark) {
           bool is_err = false;
           if (sample_find_diag_for_line_(app, phys_line, &is_err, NULL, 0)) {
-            TimuiCell *gc = timui_cells_get(buffer, gx, gy);
             mark = "!";
-            st = (TimuiStyle){is_err ? 0xff5555u : 0xffff55u,
-                              gc ? gc->bg : 0x0000aau, TIMUI_ATTR_BOLD};
+            fg = is_err ? 0xff5555u : 0xffff55u;
           }
         }
       }
-      if (mark)
+      if (mark) {
+        TimuiCell *gc = timui_cells_get(buffer, gx, gy);
+        TimuiStyle st = {fg, gc ? gc->bg : 0x0000aau, TIMUI_ATTR_BOLD};
         timui_draw_text(buffer, gx, gy, (TimuiStr){mark, strlen(mark)}, st);
+      }
     }
   }
 
@@ -986,18 +959,6 @@ static void sample_paint_intelligence_overlay_(SampleApp *app,
   }
 }
 
-static void sample_editor_reveal_offset_(SampleApp *app,
-                                         TimuiBorlandWorkbenchEditorView *view,
-                                         const TimuiBorlandTextSnapshot *snap,
-                                         size_t offset) {
-  TimuiBorlandEditorState cand = view->state;
-  cand.cursor = cand.anchor = offset;
-  if (timui_borland_editor_reveal(&app->context, snap, &cand, &view->options,
-                                  &view->state) == TIMUI_BORLAND_OK &&
-      view->epoch < UINT64_MAX)
-    ++view->epoch;
-}
-
 typedef struct {
   SampleFile *file;
   TimuiBorlandWorkbenchEditorView *view;
@@ -1041,17 +1002,9 @@ static bool sample_intel_lsp_fallback_(SampleApp *app,
                                        size_t cursor, const char *mode,
                                        const char *path) {
   size_t line0 = 0, utf16_col0 = 0;
-  char buf_copy[8192];
-  size_t copy_n;
   if (!lang || !lang->lsp_server_bin || !lang->lsp_language_id ||
       !sample_lsp_utf16_pos_(snap, cursor, &line0, &utf16_col0))
     return false;
-  copy_n = snap->length < sizeof(buf_copy) - 1u ? snap->length
-                                                : sizeof(buf_copy) - 1u;
-  if (copy_n > 0 && snap->bytes.ptr)
-    memcpy(buf_copy, snap->bytes.ptr, copy_n);
-  buf_copy[copy_n] = '\0';
-  TurboCJobOptions opt = {5000, 80, TURBO_C_OUTPUT_BYTES};
   if (app->lsp_job.state != TURBO_C_JOB_IDLE) {
     int tries = 0;
     (void)turbo_c_job_cancel(&app->lsp_job, timui_now_ms());
@@ -1067,12 +1020,28 @@ static bool sample_intel_lsp_fallback_(SampleApp *app,
   }
   turbo_c_job_reset(&app->lsp_job, timui_now_ms());
   app->lsp_diag_mode = false;
-  if (app->lsp_job.state == TURBO_C_JOB_IDLE &&
-      turbo_c_lsp_query_start_lang_buf_(
-          &app->lsp_job, lang->lsp_server_bin, lang->lsp_language_id, mode,
-          path, line0, utf16_col0, buf_copy, opt, timui_now_ms()) == TURBO_C_OK)
-    return true;
-  return false;
+  return app->lsp_job.state == TURBO_C_JOB_IDLE &&
+         sample_lsp_start_snap_(app, lang, snap, mode, path, line0, utf16_col0,
+                                5000, timui_now_ms());
+}
+
+static int sample_intel_lsp_or_msg_(SampleApp *app, SampleModel *model,
+                                    const TimuiBorlandWorkbenchAction *action,
+                                    const SampleIntelCursorContext *ctx,
+                                    const char *mode, const char *label,
+                                    const char *miss_pre,
+                                    const char *miss_post) {
+  char msg[128];
+  if (sample_intel_lsp_fallback_(app, ctx->lang, &ctx->snap,
+                                 ctx->view->state.cursor, mode,
+                                 ctx->file->path))
+    (void)snprintf(msg, sizeof msg, "%s: querying %s for '%s'...", label,
+                   ctx->lang->lsp_server_bin, ctx->word);
+  else
+    (void)snprintf(msg, sizeof msg, "%s: %s'%s'%s", label, miss_pre, ctx->word,
+                   miss_post);
+  sample_message_(app, msg, false);
+  return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
 }
 
 static int sample_goto_def_(SampleApp *app, SampleModel *model,
@@ -1093,16 +1062,9 @@ static int sample_goto_def_(SampleApp *app, SampleModel *model,
     sample_msg_and_log_(app, msg, false);
     return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
   }
-  char msg[128];
-  if (sample_intel_lsp_fallback_(app, ctx.lang, &ctx.snap,
-                                 ctx.view->state.cursor, "def", ctx.file->path))
-    (void)snprintf(msg, sizeof msg, "Go to Definition: querying %s for '%s'...",
-                   ctx.lang->lsp_server_bin, ctx.word);
-  else
-    (void)snprintf(msg, sizeof msg,
-                   "Go to Definition: '%s' not found in buffer", ctx.word);
-  sample_message_(app, msg, false);
-  return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
+  return sample_intel_lsp_or_msg_(app, model, action, &ctx, "def",
+                                  "Go to Definition", "",
+                                  " not found in buffer");
 }
 
 static int sample_hover_(SampleApp *app, SampleModel *model,
@@ -1139,33 +1101,21 @@ static int sample_hover_(SampleApp *app, SampleModel *model,
       }
     }
   }
-  char msg[128];
-  if (sample_intel_lsp_fallback_(app, ctx.lang, &ctx.snap,
-                                 ctx.view->state.cursor, "hover",
-                                 ctx.file->path))
-    (void)snprintf(msg, sizeof msg, "Hover: querying %s for '%s'...",
-                   ctx.lang->lsp_server_bin, ctx.word);
-  else
-    (void)snprintf(msg, sizeof msg, "Hover: no local doc for '%s'", ctx.word);
-  sample_message_(app, msg, false);
-  return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
+  return sample_intel_lsp_or_msg_(app, model, action, &ctx, "hover", "Hover",
+                                  "no local doc for ", "");
 }
 
 static int sample_quick_fix_(SampleApp *app, SampleModel *model,
                              const TimuiBorlandWorkbenchAction *action) {
-  SampleFile *file = NULL;
-  TimuiBorlandWorkbenchEditorView *view =
-      sample_active_editor_view_(app, model, &file, NULL);
-  TimuiBorlandTextSnapshot snap;
-  if (!view || !file || !file->text ||
-      timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK)
+  SampleIntelCursorContext ctx;
+  if (!sample_intel_cursor_context_(app, model, &ctx))
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  const SampleLanguageProfile *lang = sample_app_language_(app, file->path);
   char msg[128];
-  if (sample_intel_lsp_fallback_(app, lang, &snap, view->state.cursor, "fix",
-                                 file->path)) {
+  if (sample_intel_lsp_fallback_(app, ctx.lang, &ctx.snap,
+                                 ctx.view->state.cursor, "fix",
+                                 ctx.file->path)) {
     (void)snprintf(msg, sizeof msg, "Quick Fix: querying %s...",
-                   lang->lsp_server_bin);
+                   ctx.lang->lsp_server_bin);
     sample_message_(app, msg, false);
     return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
   }
@@ -1175,17 +1125,14 @@ static int sample_quick_fix_(SampleApp *app, SampleModel *model,
 
 static int sample_outline_open_(SampleApp *app, SampleModel *model,
                                 const TimuiBorlandWorkbenchAction *action) {
-  SampleFile *file = NULL;
-  TimuiBorlandWorkbenchEditorView *view =
-      sample_active_editor_view_(app, model, &file, NULL);
-  TimuiBorlandTextSnapshot snap;
+  SampleIntelCursorContext ctx;
   size_t i, scount, at = 0;
   char body[2048];
-  if (!view || !file || !file->text ||
-      timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK)
+  if (!sample_intel_cursor_context_(app, model, &ctx))
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  const SampleLanguageProfile *lang = sample_app_language_(app, file->path);
-  scount = lang ? lang->parse_outline(&snap, app->outline.symbols, 32) : 0;
+  scount = ctx.lang
+               ? ctx.lang->parse_outline(&ctx.snap, app->outline.symbols, 32)
+               : 0;
   app->outline.count = scount;
   app->outline.selected = 0;
   body[0] = '\0';
@@ -1270,8 +1217,7 @@ sample_dbg_breakpoint_toggle_(SampleApp *app, SampleModel *model,
       --app->dbg.breakpoint_count;
       (void)snprintf(msg, sizeof msg, "Breakpoint cleared at %s:%zu",
                      file->title, line_1based);
-      sample_message_(app, msg, false);
-      sample_log_message_(app, msg);
+      sample_msg_and_log_(app, msg, false);
       return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
     }
   }
@@ -1279,8 +1225,7 @@ sample_dbg_breakpoint_toggle_(SampleApp *app, SampleModel *model,
     app->dbg.breakpoints[app->dbg.breakpoint_count++] = line_1based;
     (void)snprintf(msg, sizeof msg, "Breakpoint set at %s:%zu", file->title,
                    line_1based);
-    sample_message_(app, msg, false);
-    sample_log_message_(app, msg);
+    sample_msg_and_log_(app, msg, false);
   }
   return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
 }

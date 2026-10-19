@@ -135,6 +135,7 @@ typedef struct SampleLanguageProfile {
   size_t builtin_doc_count;
   const char *const *keywords;
   size_t keyword_count;
+  const char *irc_channel;
 } SampleLanguageProfile;
 typedef struct SampleWorkbenchProfile {
   const char *prog_name;
@@ -170,7 +171,6 @@ typedef struct {
   size_t cfg_cursor[3];
   bool paste_active;
   TurboCJob job;
-  char query[1024];
   char text[TURBO_C_OUTPUT_BYTES + 1u];
   size_t len;
   char cfg_buf[3][256];
@@ -495,6 +495,17 @@ static inline bool sample_path_printable_(const char *s, size_t len) {
       return false;
   return true;
 }
+static bool sample_status_is_transient_(const char *s) {
+  return s && s[0] && strncmp(s, "Unsaved changes", 15) != 0;
+}
+static void sample_expire_status_(SampleApp *app, uint64_t now_ms) {
+  if (app->run_supported && !app->modal && !app->error[0] &&
+      sample_status_is_transient_(app->status) && app->status_set_ms > 0 &&
+      now_ms > app->status_set_ms + 5000u) {
+    app->status[0] = 0;
+    timui_request_redraw(app->ui);
+  }
+}
 static void sample_message_(SampleApp *app, const char *message, bool failed) {
   size_t n = strlen(message);
   if (n >= sizeof app->status)
@@ -503,7 +514,7 @@ static void sample_message_(SampleApp *app, const char *message, bool failed) {
   app->status[n] = 0;
   app->status_set_ms = timui_now_ms();
   if (app->run_supported && !app->modal &&
-      strncmp(app->status, "Unsaved changes", 15) != 0)
+      sample_status_is_transient_(app->status))
     sample_log_message_(app, app->status);
   if (failed) {
     memcpy(app->error, app->status, n + 1u);
@@ -757,59 +768,43 @@ static inline bool sample_modal_dismiss_key_(const TimuiEvent *ev) {
 }
 
 static inline char sample_macos_option_key_(uint32_t cp) {
-  switch (cp) {
-  case 0x0060u:
-    return '`';
-  case 0x00E5u:
-  case 0x00C5u:
-    return 'a';
-  case 0x2248u:
-    return 'x';
-  case 0x00BAu:
-    return '0';
-  case 0x00A1u:
-    return '1';
-  case 0x00B5u:
-    return 'm';
-  case 0x0192u:
-    return 'f';
-  case 0x2211u:
-    return 'w';
-  case 0x00B4u:
-    return 'e';
-  case 0x00DFu:
-    return 's';
-  case 0x00E7u:
-  case 0x00C7u:
-    return 'c';
-  case 0x02D9u:
-    return 'h';
-  case 0x02DCu:
-    return 'n';
-  case 0x222Bu:
-    return 'b';
-  case 0x2202u:
-    return 'd';
-  case 0x00AEu:
-    return 'r';
-  case 0x2020u:
-    return 't';
-  case 0x221Au:
-    return 'v';
-  case 0x00F8u:
-  case 0x00D8u:
-    return 'o';
-  case 0x00A9u:
-    return 'g';
-  case 0x02C6u:
-    return 'i';
-  case 0x00ACu:
-    return 'l';
-  case 0x2265u:
-    return '.';
-  default:
+  static const struct {
+    uint16_t cp;
+    char ch;
+  } kMap[] = {{0x0060u, '`'}, {0x00E5u, 'a'}, {0x00C5u, 'a'}, {0x2248u, 'x'},
+              {0x00BAu, '0'}, {0x00A1u, '1'}, {0x00B5u, 'm'}, {0x0192u, 'f'},
+              {0x2211u, 'w'}, {0x00B4u, 'e'}, {0x00DFu, 's'}, {0x00E7u, 'c'},
+              {0x00C7u, 'c'}, {0x02D9u, 'h'}, {0x02DCu, 'n'}, {0x222Bu, 'b'},
+              {0x2202u, 'd'}, {0x00AEu, 'r'}, {0x2020u, 't'}, {0x221Au, 'v'},
+              {0x00F8u, 'o'}, {0x00D8u, 'o'}, {0x00A9u, 'g'}, {0x02C6u, 'i'},
+              {0x00ACu, 'l'}, {0x2265u, '.'}};
+  for (size_t i = 0; i < sizeof(kMap) / sizeof(kMap[0]); ++i)
+    if (kMap[i].cp == cp)
+      return kMap[i].ch;
+  return 0;
+}
+
+static inline char sample_event_alt_char_(const TimuiEvent *ev,
+                                          bool *out_has_alt) {
+  if (out_has_alt)
+    *out_has_alt = false;
+  if (!ev ||
+      (ev->kind == TIMUI_EVENT_KEY && ev->as.key.action == TIMUI_KEY_RELEASE))
     return 0;
-  }
+  uint32_t cp = ev->kind == TIMUI_EVENT_KEY    ? ev->as.key.codepoint
+                : ev->kind == TIMUI_EVENT_TEXT ? ev->as.text.codepoint
+                                               : 0;
+  char opt = sample_macos_option_key_(cp);
+  bool has_alt = opt != 0 || (ev->kind == TIMUI_EVENT_KEY &&
+                              (ev->as.key.mods & TIMUI_MOD_ALT) != 0);
+  if (out_has_alt)
+    *out_has_alt = has_alt;
+  if (opt)
+    return opt;
+  if (has_alt &&
+      ((cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') || cp == '`'))
+    return (char)(cp == '`' ? '`' : (cp | 0x20u));
+  return 0;
 }
 
 static inline size_t sample_line_span_(const char *s, size_t len, size_t pos,
@@ -823,6 +818,16 @@ static inline size_t sample_line_span_(const char *s, size_t len, size_t pos,
   if (out_line_len)
     *out_line_len = l;
   return end < len ? end + 1u : len;
+}
+
+static inline void sample_first_line_(const char *src, size_t len, char *dst,
+                                      size_t cap) {
+  size_t flen = 0;
+  (void)sample_line_span_(src, len, 0, &flen);
+  if (flen >= cap)
+    flen = cap - 1u;
+  memcpy(dst, src, flen);
+  dst[flen] = '\0';
 }
 
 static TimuiRect sample_window_area_(const SampleApp *app);
@@ -1116,12 +1121,7 @@ static int sample_job_poll_(SampleApp *app) {
   sample_ed_poll_(app);
   sample_lsp_poll_(app);
   sample_dbg_poll_(app);
-  if (app->run_supported && !app->modal && !app->error[0] && app->status[0] &&
-      strncmp(app->status, "Unsaved changes", 15) != 0 &&
-      app->status_set_ms > 0 && timui_now_ms() > app->status_set_ms + 5000u) {
-    app->status[0] = 0;
-    timui_request_redraw(app->ui);
-  }
+  sample_expire_status_(app, timui_now_ms());
   if (app->job.state == TURBO_C_JOB_IDLE)
     return 1;
   TurboCResult poll_res = turbo_c_job_poll(&app->job, timui_now_ms());
@@ -1196,29 +1196,24 @@ static int sample_command_help_(SampleApp *app, TimuiFrame *frame,
                                    1};
   int at = 0;
   size_t i;
+#define SAMPLE_PUSH_SPAN(p, l)                                                 \
+  (spans[at++] =                                                               \
+       (TimuiTextSpan){{(p), (l)}, style, NULL, TIMUI_TEXT_SPAN_STYLE})
   if (app->args.read_only)
-    spans[at++] = (TimuiTextSpan){
-        {"Read-only: ", 11}, style, NULL, TIMUI_TEXT_SPAN_STYLE};
+    SAMPLE_PUSH_SPAN("Read-only: ", 11);
   for (i = 0; i < count; ++i) {
     TimuiBorlandCommand command;
     if (timui_borland_workbench_editor_command(app->workbench, ids[i],
                                                &command) != TIMUI_BORLAND_OK)
       return 0;
     if (command.shortcut.len) {
-      spans[at++] =
-          (TimuiTextSpan){{command.shortcut.ptr, command.shortcut.len},
-                          style,
-                          NULL,
-                          TIMUI_TEXT_SPAN_STYLE};
-      spans[at++] =
-          (TimuiTextSpan){{" ", 1}, style, NULL, TIMUI_TEXT_SPAN_STYLE};
+      SAMPLE_PUSH_SPAN(command.shortcut.ptr, command.shortcut.len);
+      SAMPLE_PUSH_SPAN(" ", 1);
     }
-    spans[at++] = (TimuiTextSpan){{command.label.ptr, command.label.len},
-                                  style,
-                                  NULL,
-                                  TIMUI_TEXT_SPAN_STYLE};
-    spans[at++] = (TimuiTextSpan){{" ", 1}, style, NULL, TIMUI_TEXT_SPAN_STYLE};
+    SAMPLE_PUSH_SPAN(command.label.ptr, command.label.len);
+    SAMPLE_PUSH_SPAN(" ", 1);
   }
+#undef SAMPLE_PUSH_SPAN
   (void)timui_text_block(frame, rect, spans, at, options);
   return 1;
 }
@@ -1268,15 +1263,7 @@ static void sample_paint_chrome_extras_(SampleApp *app,
           }
           if (clear) {
             TimuiStyle hst = {hc->fg, hc->bg, hc->attrs};
-            if (app->args.ascii) {
-              timui_draw_text(buffer, bx, lp.y, (TimuiStr){"[<-]", 4}, hst);
-            } else {
-              TimuiStyle ast = {0x00aaaau, hst.bg, TIMUI_ATTR_BOLD};
-              timui_draw_text(buffer, bx, lp.y, (TimuiStr){"[\342\206\220]", 5},
-                              hst);
-              timui_draw_text(buffer, bx + 1, lp.y,
-                              (TimuiStr){"\342\206\220", 3}, ast);
-            }
+            sample_draw_dock_btn_(buffer, bx, lp.y, true, app->args.ascii, hst);
           }
         }
         for (i = 0; i < app->file_count && (int)i + 1 < lp.h; ++i) {
@@ -1338,15 +1325,8 @@ static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root) {
     int help_ok = 1;
     char diag_buf[512];
     bool diag_err = false;
-    if (app->status[0]) {
-      timui_draw_fill(buffer, status, status_style.style);
-      timui_push_clip(frame, status);
-      timui_draw_text(buffer, status.x, status.y,
-                      (TimuiStr){app->status, strlen(app->status)},
-                      status_style.style);
-      timui_pop_clip(frame);
-    } else if (sample_cursor_line_diag_(app, diag_buf, sizeof diag_buf,
-                                        &diag_err)) {
+    if (!app->status[0] &&
+        sample_cursor_line_diag_(app, diag_buf, sizeof diag_buf, &diag_err)) {
       if (strstr(diag_buf, "(fix available)") != NULL) {
         size_t dl = strlen(diag_buf);
         if (dl + 19u < sizeof diag_buf)
@@ -1374,7 +1354,12 @@ static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root) {
     } else {
       timui_draw_fill(buffer, status, status_style.style);
       timui_push_clip(frame, status);
-      help_ok = sample_command_help_(app, frame, status, status_style.style);
+      if (app->status[0])
+        timui_draw_text(buffer, status.x, status.y,
+                        (TimuiStr){app->status, strlen(app->status)},
+                        status_style.style);
+      else
+        help_ok = sample_command_help_(app, frame, status, status_style.style);
       timui_pop_clip(frame);
     }
     if (!help_ok)
@@ -1433,10 +1418,6 @@ static uint64_t sample_revisions_(const SampleApp *app) {
       sum ^= snap.revision + (uint64_t)i * 0x9e3779b97f4a7c15ull;
   }
   return sum;
-}
-
-static bool sample_status_is_transient_(const char *s) {
-  return s && s[0] && strncmp(s, "Unsaved changes", 15) != 0;
 }
 
 /* Controlled frame wiring. The facade owns ordered routing, editor hit math,
@@ -1532,12 +1513,7 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
   if (ended != TIMUI_OK && ended != TIMUI_ERR_WOULD_BLOCK)
     ok = 0;
   timui_borland_workbench_proposal_release(&proposal);
-  if (app->run_supported && !app->modal && !app->error[0] &&
-      sample_status_is_transient_(app->status) && app->status_set_ms > 0 &&
-      now_ms > app->status_set_ms + 5000u) {
-    app->status[0] = 0;
-    timui_request_redraw(app->ui);
-  }
+  sample_expire_status_(app, now_ms);
   if (timui_borland_workbench_queue_pop(&queue, &proposal) ==
       TIMUI_BORLAND_OK) {
     uint64_t rev_before = sample_revisions_(app);
@@ -1730,7 +1706,9 @@ static int borland_sample_run_profile(int argc, char **argv,
   if (args.path == profile->default_filename)
     args.path = active_prof->default_filename;
   if (args.help) {
-    const SampleLanguageProfile *dl = active_prof->default_language;
+    const SampleLanguageProfile *dl = active_prof->default_language
+                                          ? active_prof->default_language
+                                          : &sample_language_c11_;
     printf(
         "%s [PATH] [--ascii] [--read-only] [--frames N]\n"
         "  --keys borland|emacs selects editing keys (default borland).\n"
@@ -1747,10 +1725,8 @@ static int borland_sample_run_profile(int argc, char **argv,
         "  Ed: TIMUI_ED_MODEL (default opencode/deepseek-v4.1-flash-free), "
         "Alt-A "
         "Ask Ed...\n",
-        active_prof->prog_name,
-        (dl && dl->compiler_env) ? dl->compiler_env : "CC",
-        (dl && dl->compiler_bin) ? dl->compiler_bin : "cc",
-        (dl && dl->cflags_env) ? dl->cflags_env : "CFLAGS");
+        active_prof->prog_name, dl->compiler_env, dl->compiler_bin,
+        dl->cflags_env);
     return 0;
   }
   app = (SampleApp *)calloc(1, sizeof *app);
@@ -1761,9 +1737,6 @@ static int borland_sample_run_profile(int argc, char **argv,
   app->profile = active_prof;
   app->turbo = app->profile->has_toolchain;
   app->job = TURBO_C_JOB_INIT;
-  app->ed.job = TURBO_C_JOB_INIT;
-  app->lsp_job = TURBO_C_JOB_INIT;
-  app->dbg.job = TURBO_C_JOB_INIT;
   app->run = TURBO_C_RUN_INIT;
   app->input_pipe[0] = app->input_pipe[1] = -1;
   app->demo.started = timui_now_ms();

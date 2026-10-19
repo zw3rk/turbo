@@ -96,26 +96,22 @@ static int sample_help_(SampleApp *app, SampleModel *model,
         "Alt-A Ask Ed (OpenCode deepseek-v4.1-flash-free).\n"
         "F12 / Alt-` Drop-Down IRC Console.\n"
         "Alt-F/S/C/W/H or F10 opens menus; [x]/Alt-F3/Esc closes dialogs.\n"
-        "Use arrows/PgUp/PgDn to scroll this Help.\n",
+        "Use arrows/PgUp/PgDn to scroll this Help.\n%s",
         prof->has_toolchain
             ? "Run uses terminal input; Ctrl-C stops the program.\n"
               "Enter returns from its user screen to the IDE.\n"
             : "Ctrl-F9 Run: unavailable in the editor.\n",
         prof->has_toolchain ? "Alt-F9 also invokes Make (single-file build).\n"
-                            : "");
+                            : "",
+        app->args.emacs_keys
+            ? "\nEmacs: Ctrl-A/E line start/end; Ctrl-B/F left/right.\n"
+              "Ctrl-P/N up/down; Ctrl-D delete; Ctrl-K kill line.\n"
+              "Ctrl-Y paste; Ctrl-W/Alt-W cut/copy; Alt-B/F words.\n"
+              "One clipboard; no kill ring.\n"
+            : "");
     if (n < 0 || (size_t)n >= sizeof text - at)
       return 0;
     at += (size_t)n;
-    if (app->args.emacs_keys) {
-      n = snprintf(text + at, sizeof text - at,
-                   "\nEmacs: Ctrl-A/E line start/end; Ctrl-B/F left/right.\n"
-                   "Ctrl-P/N up/down; Ctrl-D delete; Ctrl-K kill line.\n"
-                   "Ctrl-Y paste; Ctrl-W/Alt-W cut/copy; Alt-B/F words.\n"
-                   "One clipboard; no kill ring.\n");
-      if (n < 0 || (size_t)n >= sizeof text - at)
-        return 0;
-      at += (size_t)n;
-    }
   }
   if (!sample_dialog_(app, model, action,
                       app->run_supported ? SAMPLE_SPAN("Help")
@@ -125,33 +121,22 @@ static int sample_help_(SampleApp *app, SampleModel *model,
   app->help_visible = app->modal && app->path_document != NULL;
   return 1;
 }
-static const char *sample_about_headline_(const SampleApp *app) {
-  const SampleWorkbenchProfile *prof = sample_app_profile_(app);
-  if (prof && prof->about_headline && prof->about_headline[0])
-    return prof->about_headline;
-  return (prof && prof->has_toolchain) ? "Turbo C IDE" : "Text Editor";
-}
-
 static int sample_about_(SampleApp *app, SampleModel *model,
                          const TimuiBorlandWorkbenchAction *action) {
   const SampleWorkbenchProfile *prof = sample_app_profile_(app);
-  const char *hdr = sample_about_headline_(app);
   char body[256];
+  if (app->about_visible)
+    return sample_close_(app, model, action);
   (void)snprintf(body, sizeof body,
                  "                 %s\n"
                  "             Version 0.4.0 (2026)\n"
                  "       Copyright (c) 2026 zw3rk pte. ltd.\n"
                  "      License: APL2 (Apache License 2.0)\n",
-                 hdr);
-  if (app->about_visible)
-    return sample_close_(app, model, action);
-  const char *about_title = (prof && prof->about_title) ? prof->about_title
-                            : (prof && prof->has_toolchain)
-                                ? "About Turbo C"
-                                : "About Text Editor";
-  if (!sample_dialog_(app, model, action,
-                      (TimuiBorlandSpan){about_title, strlen(about_title)},
-                      false, (TimuiBorlandSpan){body, strlen(body)}, true))
+                 prof->about_headline);
+  if (!sample_dialog_(
+          app, model, action,
+          (TimuiBorlandSpan){prof->about_title, strlen(prof->about_title)},
+          false, (TimuiBorlandSpan){body, strlen(body)}, true))
     return 0;
   app->about_visible = app->modal && app->path_document != NULL;
   return 1;
@@ -204,7 +189,7 @@ static void sample_paint_help_and_about_(const SampleApp *app,
   }
   /* Static About card interior & clickable Apache-2.0 OSC 8 hyperlink. */
   if (app->about_visible && mw->rect.h >= 11 && mw->rect.w >= 40) {
-    const char *hdr = sample_about_headline_(app);
+    const char *hdr = sample_app_profile_(app)->about_headline;
     size_t hdr_len = strlen(hdr);
     static const char ver_txt[] = "Version 0.4.0 (2026)";
     static const char cpy_txt[] = "Copyright (c) 2026 zw3rk pte. ltd.";

@@ -154,12 +154,11 @@ static int sample_tool_open_(SampleApp *app) {
     if (sample_model_(app, &model)) {
       TimuiBorlandWorkbenchEditorView *tv =
           sample_view_by_document_(&model, app->tool_id);
+      TimuiBorlandWorkbenchEditorView *fv =
+          sample_view_by_id_(&model, model.value.workspace.focus);
       active = model.value.workspace.active_window;
-      for (view = 0; view < model.value.view_count; ++view) {
-        if (model.views[view].state.view_id == model.value.workspace.focus &&
-            model.views[view].state.document_id != app->tool_id)
-          app->tool_restore_window = model.value.workspace.active_window;
-      }
+      if (fv && fv->state.document_id != app->tool_id)
+        app->tool_restore_window = active;
       if (app->run_supported && tv && model.value.workspace.window_count > 1u) {
         TimuiBorlandWindowState *tw_ptr =
             sample_window_by_view_(&model, tv->state.view_id);

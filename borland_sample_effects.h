@@ -100,34 +100,22 @@ static int sample_open_path_(SampleApp *app, SampleModel *model,
                              const TimuiBorlandWorkbenchAction *action,
                              TimuiBorlandSpan path, bool from_modal) {
   SampleFile candidate, *existing = NULL;
-  if (from_modal) {
-    if (!app->modal || !app->path_document)
-      return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  } else {
-    if (app->modal)
-      return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  }
-  if (!path.ptr || !path.len || path.len > TURBO_C_PATH_BYTES ||
-      sample_source_views_(app, model) >= SAMPLE_VIEWS)
+  if ((from_modal ? (!app->modal || !app->path_document) : app->modal) ||
+      !path.ptr || !path.len || path.len > TURBO_C_PATH_BYTES ||
+      sample_source_views_(app, model) >= SAMPLE_VIEWS ||
+      (from_modal ? !sample_path_printable_(path.ptr, path.len)
+                  : memchr(path.ptr, 0, path.len) != NULL))
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  if (from_modal) {
-    if (!sample_path_printable_(path.ptr, path.len))
-      return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  } else {
-    if (memchr(path.ptr, 0, path.len))
-      return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  }
   memset(&candidate, 0, sizeof candidate);
   memcpy(candidate.path, path.ptr, path.len);
   candidate.path[path.len] = 0;
-  if (!from_modal && !turbo_c_path_valid_(candidate.path))
-    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   existing = sample_file_by_path_(app, candidate.path);
-  if (existing)
+  if (!from_modal && (!turbo_c_path_valid_(candidate.path) ||
+                      (!existing && app->file_count >= SAMPLE_FILES)))
+    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  if (existing) {
     candidate = *existing;
-  else {
-    if (!from_modal && app->file_count >= SAMPLE_FILES)
-      return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  } else {
     candidate.id = sample_id_(app);
     candidate.generation = 1;
     if (!candidate.id ||

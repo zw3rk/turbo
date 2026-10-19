@@ -216,14 +216,15 @@ static inline int turbo_c_pipe_fd_(int *fd, int nonblocking) {
   }
   return 0;
 }
-static inline void turbo_c_close_fds_(int *fds, size_t count) {
-  size_t i;
-  for (i = 0; i < count; ++i) {
-    if (fds[i] >= 0) {
-      (void)close(fds[i]);
-      fds[i] = -1;
-    }
+static inline void turbo_c_close_fd_(int *fd) {
+  if (fd && *fd >= 0) {
+    (void)close(*fd);
+    *fd = -1;
   }
+}
+static inline void turbo_c_close_fds_(int *fds, size_t count) {
+  for (size_t i = 0; i < count; ++i)
+    turbo_c_close_fd_(&fds[i]);
 }
 
 /* Shared nonblocking process-group spawner. Enforces IDLE ownership and full
@@ -254,12 +255,10 @@ static inline TurboCResult turbo_c_spawn_argv_(TurboCJob *job,
     error = errno;
     goto failed;
   }
-  error = posix_spawn_file_actions_init(&actions);
-  if (error)
+  if ((error = posix_spawn_file_actions_init(&actions)) != 0)
     goto failed;
   actions_ready = 1;
-  error = posix_spawnattr_init(&attr);
-  if (error)
+  if ((error = posix_spawnattr_init(&attr)) != 0)
     goto failed;
   attr_ready = 1;
   if (sigemptyset(&empty) || sigemptyset(&defaults) ||
@@ -268,42 +267,26 @@ static inline TurboCResult turbo_c_spawn_argv_(TurboCJob *job,
     error = errno;
     goto failed;
   }
-  error = posix_spawnattr_setpgroup(&attr, 0);
-  if (error)
-    goto failed;
-  error = posix_spawnattr_setsigmask(&attr, &empty);
-  if (error)
-    goto failed;
-  error = posix_spawnattr_setsigdefault(&attr, &defaults);
-  if (error)
-    goto failed;
-  error = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP |
-                                              POSIX_SPAWN_SETSIGMASK |
-                                              POSIX_SPAWN_SETSIGDEF);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null",
-                                           O_RDONLY, 0);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_addclose(&actions, fds[0]);
-  if (error)
-    goto failed;
-  error = posix_spawn_file_actions_addclose(&actions, fds[1]);
-  if (error)
-    goto failed;
-  error = posix_spawnp(&value.pid, argv[0], &actions, &attr, argv, environ);
-  if (error)
+  if ((error = posix_spawnattr_setpgroup(&attr, 0)) != 0 ||
+      (error = posix_spawnattr_setsigmask(&attr, &empty)) != 0 ||
+      (error = posix_spawnattr_setsigdefault(&attr, &defaults)) != 0 ||
+      (error = posix_spawnattr_setflags(
+           &attr, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK |
+                      POSIX_SPAWN_SETSIGDEF)) != 0 ||
+      (error = posix_spawn_file_actions_addopen(
+           &actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)) != 0 ||
+      (error = posix_spawn_file_actions_adddup2(&actions, fds[1],
+                                                STDOUT_FILENO)) != 0 ||
+      (error = posix_spawn_file_actions_adddup2(&actions, fds[1],
+                                                STDERR_FILENO)) != 0 ||
+      (error = posix_spawn_file_actions_addclose(&actions, fds[0])) != 0 ||
+      (error = posix_spawn_file_actions_addclose(&actions, fds[1])) != 0 ||
+      (error = posix_spawnp(&value.pid, argv[0], &actions, &attr, argv,
+                            environ)) != 0)
     goto failed;
   (void)posix_spawn_file_actions_destroy(&actions);
   (void)posix_spawnattr_destroy(&attr);
-  (void)close(fds[1]);
+  turbo_c_close_fd_(&fds[1]);
   value.pipe_fd = fds[0];
   value.state = TURBO_C_JOB_RUNNING;
   *job = value;
@@ -377,7 +360,7 @@ static inline TurboCResult turbo_c_ed_job_start(TurboCJob *job, const char *bin,
                                                 uint64_t now_ms) {
   static const char py_ed_cli[] =
       "import os, sys, tempfile, subprocess\n"
-      "bin_path, model, prompt = sys.argv[1], sys.argv[2], sys.argv[3]\n"
+      "bin_path, model, prompt = sys.argv[1:4]\n"
       "env = os.environ.copy()\n"
       "env['OPENCODE_CONFIG_CONTENT'] = "
       "'{\"snapshot\":false,\"lsp\":false,\"small_model\":\"opencode/"
@@ -387,12 +370,11 @@ static inline TurboCResult turbo_c_ed_job_start(TurboCJob *job, const char *bin,
       "false,\"todowrite\":false,\"webfetch\":false,\"websearch\":false,"
       "\"codesearch\":false,\"skill\":false}}}}'\n"
       "with tempfile.TemporaryDirectory(prefix='timui-ed-') as tmp:\n"
-      "  empty_dir = os.path.join(tmp, 'empty')\n"
-      "  os.makedirs(empty_dir, mode=0o700, exist_ok=True)\n"
-      "  env['XDG_CONFIG_HOME'] = empty_dir\n"
-      "  r = subprocess.run([bin_path, 'run', '--pure', '--dir', empty_dir, "
-      "'--title', 'Ed', '-m', model, prompt], env=env)\n"
-      "  sys.exit(r.returncode)\n";
+      "  ed = os.path.join(tmp, 'empty'); os.makedirs(ed, mode=0o700, "
+      "exist_ok=True)\n"
+      "  env['XDG_CONFIG_HOME'] = ed\n"
+      "  sys.exit(subprocess.run([bin_path, 'run', '--pure', '--dir', ed, "
+      "'--title', 'Ed', '-m', model, prompt], env=env).returncode)\n";
   int custom_bin = bin && bin[0] != '\0';
   const char *resolved_bin = custom_bin ? bin : "opencode";
   const char *resolved_model =
@@ -400,21 +382,14 @@ static inline TurboCResult turbo_c_ed_job_start(TurboCJob *job, const char *bin,
   if (!prompt || !prompt[0])
     return TURBO_C_INVALID_ARGUMENT;
   if (custom_bin) {
-    char *argv[8];
-    argv[0] = (char *)resolved_bin;
-    argv[1] = (char *)"run";
-    argv[2] = (char *)"--title";
-    argv[3] = (char *)"Ed";
-    argv[4] = (char *)"-m";
-    argv[5] = (char *)resolved_model;
-    argv[6] = (char *)prompt;
-    argv[7] = NULL;
+    char *argv[] = {(char *)resolved_bin, (char *)"run", (char *)"--title",
+                    (char *)"Ed",         (char *)"-m",  (char *)resolved_model,
+                    (char *)prompt,       NULL};
     return turbo_c_spawn_argv_(job, argv, options, now_ms);
-  } else {
-    char *py_args[] = {(char *)resolved_bin, (char *)resolved_model,
-                       (char *)prompt};
-    return turbo_c_spawn_python_(job, py_ed_cli, py_args, 3, options, now_ms);
   }
+  char *py_args[] = {(char *)resolved_bin, (char *)resolved_model,
+                     (char *)prompt};
+  return turbo_c_spawn_python_(job, py_ed_cli, py_args, 3, options, now_ms);
 }
 
 /* Performs HTTP LLM queries via Python's stdlib urllib.request with strictly
@@ -426,49 +401,35 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
                       const char *api_key_env, const char *prompt,
                       TurboCJobOptions options, uint64_t now_ms) {
   static const char py_ed_http[] =
-      "import os, sys, json, shutil, subprocess, urllib.request, "
-      "urllib.error\n"
+      "import os, sys, json, shutil, subprocess, urllib.request, urllib.error\n"
       "mode, ep, mod, key_spec, prompt = sys.argv[1:6]\n"
       "sys_msg = ('You are Ed, a Socratic educational programming tutor inside "
-      "a Borland-style retro terminal IDE (Turbo C / timui.h). Keep replies "
-      "very brief and concise (1-3 short sentences, suited for a narrow "
-      "terminal side-pane). Explain concepts so the user learns why rather "
-      "than writing code for them. IMPORTANT: This IDE has NO live background "
-      "LSP warning squiggles or as-you-type editor light-ups; diagnostics only "
-      "appear when the user explicitly runs Compile (Alt-F9) or Run (Ctrl-F9). "
-      "Never claim a warning lights up in the editor unless "
-      "CompilerDiagnostics in the prompt actually shows one. For C11 "
-      "(-std=c11), an empty int main(void) {} implicitly returns 0 and is "
-      "100% valid with zero warnings.')\n"
+      "a Borland-style retro terminal IDE (timui.h). Keep replies brief (1-3 "
+      "short sentences) and follow the IDE facts in the user prompt.')\n"
       "if ep.startswith('simplex:') or mode == 'simplex':\n"
-      "  target = (ep[8:] if ep.startswith('simplex:') else ep).lstrip('/')\n"
-      "  room = target or 'c11'\n"
+      "  room = (ep[8:] if ep.startswith('simplex:') else ep).lstrip('/') or "
+      "'c11'\n"
       "  tag = room if room.startswith('#') else ('#' + room)\n"
       "  sb = shutil.which('simplex-chat')\n"
       "  if not sb:\n"
       "    print(f\"SimpleX Chat client 'simplex-chat' is not installed or "
       "running locally. To connect to language chatroom '{tag}', install "
-      "simplex-chat and start the daemon.\")\n"
-      "    sys.exit(0)\n"
+      "simplex-chat and start the daemon.\"); sys.exit(0)\n"
       "  try:\n"
       "    r = subprocess.run([sb, '-e', f'@{room} {prompt}'], "
       "capture_output=True, text=True, timeout=15)\n"
       "    print((r.stdout or r.stderr).strip() or f'Sent to {tag}.')\n"
-      "  except Exception as e:\n"
-      "    print(f'SimpleX Chat error: {e}')\n"
+      "  except Exception as e: print(f'SimpleX Chat error: {e}')\n"
       "  sys.exit(0)\n"
       "k = os.environ.get(key_spec, '') if key_spec else ''\n"
       "if not k and key_spec not in ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY', "
-      "'OPENCODE_API_KEY'):\n"
-      "  k = key_spec\n"
+      "'OPENCODE_API_KEY'): k = key_spec\n"
       "if mode == 'opencode-go' and (not k or k in ('OPENCODE_API_KEY', "
       "'OPENAI_API_KEY')):\n"
       "  ap = os.path.expanduser('~/.local/share/opencode/auth.json')\n"
-      "  if os.path.isfile(ap):\n"
-      "    try:\n"
-      "      k = json.load(open(ap)).get('opencode', {}).get('key', '')\n"
-      "    except Exception:\n"
-      "      pass\n"
+      "  try: k = json.load(open(ap)).get('opencode', {}).get('key', '') if "
+      "os.path.isfile(ap) else k\n"
+      "  except Exception: pass\n"
       "headers = {'Content-Type': 'application/json', 'User-Agent': "
       "'opencode/1.19.0'}\n"
       "if mode == 'anthropic':\n"
@@ -481,7 +442,8 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
       "    headers.update({'x-opencode-session': 'ses_timui_ed', "
       "'x-opencode-client': 'cli'})\n"
       "  body = {'model': mod, 'messages': [{'role': 'system', 'content': "
-      "sys_msg}, {'role': 'user', 'content': prompt}]}\n"
+      "sys_msg}, "
+      "{'role': 'user', 'content': prompt}]}\n"
       "req = urllib.request.Request(ep, data=json.dumps(body).encode('utf-8'), "
       "headers=headers, method='POST')\n"
       "try:\n"
@@ -489,9 +451,7 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
       "    raw = resp.read().decode('utf-8', errors='replace')\n"
       "except urllib.error.HTTPError as e:\n"
       "  raw = e.read().decode('utf-8', errors='replace')\n"
-      "except Exception as e:\n"
-      "  print(str(e))\n"
-      "  sys.exit(1)\n"
+      "except Exception as e: print(str(e)); sys.exit(1)\n"
       "try:\n"
       "  d = json.loads(raw)\n"
       "  if mode == 'anthropic' and isinstance(d.get('content'), list) and "
@@ -503,8 +463,7 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
       "    err = d.get('error', {})\n"
       "    print(err.get('message', str(d)) if isinstance(err, dict) else "
       "str(err))\n"
-      "except Exception:\n"
-      "  print(raw)\n";
+      "except Exception: print(raw)\n";
   const char *bin = getenv("TIMUI_ED_BIN");
   const char *ep_in = endpoint && endpoint[0] ? endpoint : "";
   const char *env_prov = getenv("TIMUI_ED_PROVIDER");
@@ -536,10 +495,8 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
     return turbo_c_ed_job_start(job, NULL, model, prompt, options, now_ms);
   }
 
-  is_simplex = !strncmp(ep_in, "simplex:", 8) ||
-               !strncmp(ep_in, "simplex://", 10) ||
-               !strcmp(resolved_prov, "simplex") ||
-               (env_prov && !strcmp(env_prov, "simplex"));
+  is_simplex =
+      !strncmp(ep_in, "simplex:", 8) || !strcmp(resolved_prov, "simplex");
   is_http_ep = !strncmp(ep_in, "http://", 7) || !strncmp(ep_in, "https://", 8);
   is_opencode_go = !strcmp(resolved_prov, "opencode-go") ||
                    (model && !strncmp(model, "opencode-go/", 12)) ||
@@ -555,7 +512,7 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
                            : is_anthropic   ? "anthropic"
                                             : "openai";
     const char *resolved_ep =
-        is_simplex       ? (ep_in && ep_in[0] ? ep_in : "simplex://c11")
+        is_simplex       ? (ep_in[0] ? ep_in : "simplex://c11")
         : is_http_ep     ? ep_in
         : is_opencode_go ? "https://opencode.ai/zen/go/v1/chat/completions"
         : is_anthropic   ? "https://api.anthropic.com/v1/messages"
@@ -599,25 +556,22 @@ turbo_c_debug_step_start_lang(TurboCJob *job, const char *cc,
       "import os, sys, re, shutil, tempfile, subprocess\n"
       "dbg_bin, src, line, steps, step_cmd = sys.argv[1:6]\n"
       "if not shutil.which(dbg_bin):\n"
-      "  print(f'Debugger error: {dbg_bin} not found in PATH')\n"
-      "  sys.exit(1)\n"
+      "  print(f'Debugger error: {dbg_bin} not found in PATH'); sys.exit(1)\n"
       "with tempfile.TemporaryDirectory(prefix='timui-dbg-') as tmp:\n"
-      "  bin_path = os.path.join(tmp, 'a.out')\n"
-      "  c = subprocess.run(sys.argv[6:] + [src, '-o', bin_path], "
+      "  bp = os.path.join(tmp, 'a.out')\n"
+      "  c = subprocess.run(sys.argv[6:] + [src, '-o', bp], "
       "stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)\n"
-      "  if c.returncode != 0:\n"
-      "    sys.stdout.write(c.stdout)\n"
-      "    sys.exit(c.returncode)\n"
+      "  if c.returncode != 0: sys.stdout.write(c.stdout); "
+      "sys.exit(c.returncode)\n"
       "  cmd = [dbg_bin, '--batch', '-o', f'b {line}', '-o', 'r'] + "
       "['-o', step_cmd] * max(0, int(steps)) + ['-o', 'frame variable', '-o', "
-      "'bt 3', bin_path]\n"
+      "'bt 3', bp]\n"
       "  r = subprocess.run(cmd, stdout=subprocess.PIPE, "
       "stderr=subprocess.STDOUT, text=True)\n"
       "  pat = re.compile(r'(frame #|stop reason|\\([a-zA-Z0-9_ *]+\\) "
       "[a-zA-Z0-9_]+ =|->|Process .* exited)')\n"
-      "  for ln in [ln for ln in r.stdout.splitlines() if "
-      "pat.search(ln)][:12]:\n"
-      "    print(ln)\n";
+      "  for ln in [l for l in r.stdout.splitlines() if pat.search(l)][:12]: "
+      "print(ln)\n";
   const char *dbg = debugger_bin && debugger_bin[0] ? debugger_bin : "lldb";
   TurboCCommand command;
   TurboCResult r;
@@ -638,11 +592,11 @@ turbo_c_debug_step_start_lang(TurboCJob *job, const char *cc,
                  stop_line > 0 ? stop_line : 1u);
   (void)snprintf(steps_arg, sizeof steps_arg, "%d",
                  step_count > 0 ? step_count : 0);
-  py_args[0] = (char *)dbg;
-  py_args[1] = (char *)turbo_c_path_operand_(source_path, source_operand);
-  py_args[2] = line_arg;
-  py_args[3] = steps_arg;
-  py_args[4] = (char *)(step_into ? "thread step-in" : "thread step-over");
+  char *base_args[] = {
+      (char *)dbg, (char *)turbo_c_path_operand_(source_path, source_operand),
+      line_arg, steps_arg,
+      (char *)(step_into ? "thread step-in" : "thread step-over")};
+  memcpy(py_args, base_args, sizeof base_args);
   for (i = 0; i < command.argc; ++i)
     py_args[5u + i] = command.bytes + command.offsets[i];
   return turbo_c_spawn_python_(job, py_dbg, py_args, 5u + command.argc, options,
@@ -669,8 +623,8 @@ static inline TurboCResult turbo_c_lsp_query_start_lang_buf_(
     const char *buf_text, TurboCJobOptions options, uint64_t now_ms) {
   static const char py_lsp_a[] =
       "import sys, os, json, select, subprocess, urllib.parse\n"
-      "b_bin, lid, mode, path, ln0, col0 = sys.argv[1], sys.argv[2], "
-      "sys.argv[3], os.path.abspath(sys.argv[4]), int(sys.argv[5]), "
+      "b_bin, lid, mode = sys.argv[1:4]\n"
+      "path, ln0, col0 = os.path.abspath(sys.argv[4]), int(sys.argv[5]), "
       "int(sys.argv[6])\n"
       "ov = sys.argv[7] if len(sys.argv) > 7 and sys.argv[7] else None\n"
       "uri = 'file://' + urllib.parse.quote(path)\n"
@@ -685,8 +639,8 @@ static inline TurboCResult turbo_c_lsp_query_start_lang_buf_(
       "'-Wextra', '-pedantic', '-fsyntax-only', '-x', 'c', '-'], "
       "input=txt.encode('utf-8'), stdout=subprocess.PIPE, "
       "stderr=subprocess.STDOUT, timeout=3)\n"
-      "    for l in r.stdout.decode('utf-8', errors='replace').replace("
-      "'<stdin>:', path + ':').splitlines():\n"
+      "    for l in r.stdout.decode('utf-8', "
+      "errors='replace').replace('<stdin>:', path + ':').splitlines():\n"
       "      if ': error:' in l or ': warning:' in l or ': fatal error:' in l: "
       "print(l)\n"
       "  except Exception: pass\n"
@@ -694,9 +648,9 @@ static inline TurboCResult turbo_c_lsp_query_start_lang_buf_(
       "  cmd = [b_bin, '--log=error', '--background-index=false'] if "
       "os.path.basename(b_bin) == 'clangd' else [b_bin]\n"
       "  p = subprocess.Popen(cmd, stdin=subprocess.PIPE, "
-      "stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)\n"
-      "except Exception:\n"
-      "  cc_diag(); sys.exit(0 if mode == 'diag' else 1)\n"
+      "stdout=subprocess.PIPE, "
+      "stderr=subprocess.DEVNULL, bufsize=0)\n"
+      "except Exception: cc_diag(); sys.exit(0 if mode == 'diag' else 1)\n"
       "def send(m):\n"
       "  b = json.dumps(m).encode('utf-8')\n"
       "  p.stdin.write(f'Content-Length: {len(b)}\\r\\n\\r\\n'.encode('ascii') "
@@ -725,16 +679,18 @@ static inline TurboCResult turbo_c_lsp_query_start_lang_buf_(
       "iopt = {'fallbackFlags':['-std=c11','-Wall','-Wextra','-pedantic']} if "
       "lid == 'c' else {}\n"
       "send({'jsonrpc':'2.0','id':1,'method':'initialize','params':{"
-      "'processId':None,'rootUri':root,'initializationOptions':iopt,"
-      "'capabilities':{}}})\n"
+      "'processId':None,'rootUri':root,'initializationOptions':iopt,'"
+      "capabilities':{}}})\n"
       "recv(); send({'jsonrpc':'2.0','method':'initialized','params':{}})\n"
       "send({'jsonrpc':'2.0','method':'textDocument/didOpen','params':{"
       "'textDocument':{'uri':uri,'languageId':lid,'version':1,'text':txt}}})\n"
       "if mode not in ('diag', 'fix'):\n"
       "  m = 'textDocument/hover' if mode == 'hover' else "
       "'textDocument/definition'\n"
-      "  send({'jsonrpc':'2.0','id':2,'method':m,'params':{'textDocument':{"
-      "'uri':uri},'position':{'line':ln0,'character':col0}}})\n"
+      "  "
+      "send({'jsonrpc':'2.0','id':2,'method':m,'params':{'textDocument':{'uri':"
+      "uri},"
+      "'position':{'line':ln0,'character':col0}}})\n"
       "got = False\n"
       "for _ in range(20):\n"
       "  r = recv()\n"
@@ -750,13 +706,16 @@ static inline TurboCResult turbo_c_lsp_query_start_lang_buf_(
       "        print(f\"{path}:{st.get('line',0)+1}:{st.get('character',0)+1}: "
       "{sev}: {msg}\")\n"
       "      break\n"
-      "    rd = [d for d in ds if abs(d.get('range',{}).get('start',{}).get("
-      "'line',-99) - ln0) <= 1] or ds\n"
-      "    rg = rd[0]['range'] if rd else {'start':{'line':ln0,"
-      "'character':col0},'end':{'line':ln0,'character':col0}}\n"
-      "    send({'jsonrpc':'2.0','id':2,'method':'textDocument/codeAction',"
-      "'params':{'textDocument':{'uri':uri},'range':rg,'context':{"
-      "'diagnostics':rd}}})\n"
+      "    rd = [d for d in ds if "
+      "abs(d.get('range',{}).get('start',{}).get('line',-99) - ln0) <= 1] or "
+      "ds\n"
+      "    rg = rd[0]['range'] if rd else "
+      "{'start':{'line':ln0,'character':col0},"
+      "'end':{'line':ln0,'character':col0}}\n"
+      "    "
+      "send({'jsonrpc':'2.0','id':2,'method':'textDocument/"
+      "codeAction','params':{"
+      "'textDocument':{'uri':uri},'range':rg,'context':{'diagnostics':rd}}})\n"
       "  if mode != 'diag' and r.get('id') == 2:\n"
       "    res = r.get('result')\n"
       "    if mode == 'fix' and isinstance(res, list):\n"
@@ -771,8 +730,9 @@ static inline TurboCResult turbo_c_lsp_query_start_lang_buf_(
       "          sb = u16b(txt, rg['start']['line'], "
       "rg['start']['character'])\n"
       "          eb = u16b(txt, rg['end']['line'], rg['end']['character'])\n"
-      "          sys.stdout.write(f\"FIX:{sb}:{eb}:{t}\\n{e.get('newText',"
-      "'')}\"); sys.stdout.flush(); break\n"
+      "          "
+      "sys.stdout.write(f\"FIX:{sb}:{eb}:{t}\\n{e.get('newText','')}\"); "
+      "sys.stdout.flush(); break\n"
       "    elif mode == 'hover' and isinstance(res, dict):\n"
       "      c = res.get('contents', {})\n"
       "      v = c.get('value', '') if isinstance(c, dict) else str(c)\n"
@@ -862,14 +822,12 @@ static inline void turbo_c_drain_(TurboCJob *job) {
                                    : job->discarded_bytes + dropped;
       }
     } else if (!n) {
-      (void)close(job->pipe_fd);
-      job->pipe_fd = -1;
+      turbo_c_close_fd_(&job->pipe_fd);
       job->pipe_eof = 1;
     } else {
       if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
         job->error_number = errno;
-        (void)close(job->pipe_fd);
-        job->pipe_fd = -1;
+        turbo_c_close_fd_(&job->pipe_fd);
       }
       break;
     }
@@ -897,9 +855,7 @@ static inline TurboCResult turbo_c_job_poll(TurboCJob *job, uint64_t now_ms) {
     job->error_number = errno;
     /* External reaping breaches sole ownership. Stop using the unpinned PID. */
     if (errno == ECHILD) {
-      if (job->pipe_fd >= 0)
-        (void)close(job->pipe_fd);
-      job->pipe_fd = -1;
+      turbo_c_close_fd_(&job->pipe_fd);
       job->pid = 0;
       job->state = TURBO_C_JOB_DONE;
       job->outcome = TURBO_C_JOB_IO_FAILED;
@@ -928,8 +884,7 @@ static inline TurboCResult turbo_c_job_poll(TurboCJob *job, uint64_t now_ms) {
     job->kill_sent = 1;
   }
   if (job->kill_sent && now_ms >= job->drain_deadline_ms && job->pipe_fd >= 0) {
-    (void)close(job->pipe_fd);
-    job->pipe_fd = -1;
+    turbo_c_close_fd_(&job->pipe_fd);
     job->truncated = 1;
   }
   if (job->kill_sent && job->leader_exited && job->pipe_fd < 0) {
@@ -972,8 +927,7 @@ static inline TurboCResult turbo_c_job_release(TurboCJob *job) {
   if (job->state == TURBO_C_JOB_RUNNING || job->state == TURBO_C_JOB_STOPPING ||
       job->pid > 0)
     return TURBO_C_BUSY;
-  if (job->pipe_fd >= 0)
-    (void)close(job->pipe_fd);
+  turbo_c_close_fd_(&job->pipe_fd);
   *job = TURBO_C_JOB_INIT;
   return TURBO_C_OK;
 }
@@ -1005,7 +959,7 @@ static inline void turbo_c_job_reset(TurboCJob *job, uint64_t now_ms) {
  * On the supported POSIX hosts, close errors refuse the save. Do not retry:
  * POSIX.1-2017 leaves descriptor state unspecified for EINTR/EIO, and a retry
  * could close a reused descriptor. Unlink the temp path without publishing it.
- * Per POSIX.1-2008 close(), never retry close(fd) after EINTR. */
+ */
 static inline TurboCResult
 turbo_c_save_snapshot(const char *path, const TurboCSaveSnapshot *snapshot,
                       TurboCSaveReceipt *receipt) {
@@ -1026,7 +980,7 @@ turbo_c_save_snapshot(const char *path, const TurboCSaveSnapshot *snapshot,
     if (old < 0)
       return TURBO_C_IO_ERROR;
     if (fstat(old, &info) < 0 || !S_ISREG(info.st_mode)) {
-      (void)close(old);
+      turbo_c_close_fd_(&old);
       return TURBO_C_IO_ERROR;
     }
     mode = info.st_mode & 0777;
@@ -1073,8 +1027,7 @@ turbo_c_save_snapshot(const char *path, const TurboCSaveSnapshot *snapshot,
   return TURBO_C_OK;
 failed:
   saved_errno = errno;
-  if (fd >= 0)
-    (void)close(fd);
+  turbo_c_close_fd_(&fd);
   (void)unlink(temporary);
   errno = saved_errno;
   return TURBO_C_IO_ERROR;
@@ -1105,64 +1058,72 @@ static inline void turbo_c_remove_tree_(const char *path, unsigned depth) {
   (void)rmdir(path);
 }
 
-static inline bool turbo_c_clipboard_copy(const char *src, size_t len) {
-  int pfd[2];
+static inline pid_t turbo_c_clipboard_spawn_(int pfd[2], bool write_mode) {
   pid_t pid;
-  int st = 0;
-  if (!src || len == 0)
-    return false;
   if (pipe(pfd) < 0)
-    return false;
+    return -1;
   pid = fork();
   if (pid < 0) {
-    (void)close(pfd[0]);
-    (void)close(pfd[1]);
-    return false;
+    turbo_c_close_fds_(pfd, 2);
+    return -1;
   }
   if (pid == 0) {
-    int null_fd = open("/dev/null", O_WRONLY);
-    (void)close(pfd[1]);
-    (void)dup2(pfd[0], STDIN_FILENO);
+    int null_fd = open("/dev/null", write_mode ? O_WRONLY : O_RDWR);
+    (void)close(pfd[write_mode ? 1 : 0]);
+    (void)dup2(pfd[write_mode ? 0 : 1],
+               write_mode ? STDIN_FILENO : STDOUT_FILENO);
     if (null_fd >= 0) {
-      (void)dup2(null_fd, STDOUT_FILENO);
+      (void)dup2(null_fd, write_mode ? STDOUT_FILENO : STDIN_FILENO);
       (void)dup2(null_fd, STDERR_FILENO);
       if (null_fd > STDERR_FILENO)
         (void)close(null_fd);
     }
-    (void)close(pfd[0]);
-    {
-      char *const a0[] = {(char *)"pbcopy", NULL};
-      char *const a1[] = {(char *)"wl-copy", NULL};
-      char *const a2[] = {(char *)"xclip", (char *)"-selection",
-                          (char *)"clipboard", (char *)"-in", NULL};
-      char *const a3[] = {(char *)"xsel", (char *)"--clipboard",
-                          (char *)"--input", NULL};
-      (void)execvp(a0[0], a0);
-      (void)execvp(a1[0], a1);
-      (void)execvp(a2[0], a2);
-      (void)execvp(a3[0], a3);
-    }
+    (void)close(pfd[write_mode ? 0 : 1]);
+    char *const cmds[4][5] = {
+        {(char *)(write_mode ? "pbcopy" : "pbpaste"), NULL, NULL, NULL, NULL},
+        {(char *)(write_mode ? "wl-copy" : "wl-paste"),
+         (char *)(write_mode ? NULL : "--no-newline"), NULL, NULL, NULL},
+        {(char *)"xclip", (char *)"-selection", (char *)"clipboard",
+         (char *)(write_mode ? "-in" : "-out"), NULL},
+        {(char *)"xsel", (char *)"--clipboard",
+         (char *)(write_mode ? "--input" : "--output"), NULL, NULL}};
+    for (size_t i = 0; i < 4; ++i)
+      (void)execvp(cmds[i][0], cmds[i]);
     _exit(127);
   }
-  (void)close(pfd[0]);
-  {
-    size_t off = 0;
-    while (off < len) {
-      ssize_t w = write(pfd[1], src + off, len - off);
-      if (w < 0) {
-        if (errno == EINTR)
-          continue;
-        break;
-      }
-      if (w == 0)
-        break;
-      off += (size_t)w;
-    }
-  }
-  (void)close(pfd[1]);
+  (void)close(pfd[write_mode ? 0 : 1]);
+  return pid;
+}
+
+static inline bool turbo_c_clipboard_wait_(pid_t pid) {
+  int st = 0;
   while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
   }
   return WIFEXITED(st) && WEXITSTATUS(st) == 0;
+}
+
+static inline bool turbo_c_clipboard_copy(const char *src, size_t len) {
+  int pfd[2];
+  pid_t pid;
+  size_t off = 0;
+  if (!src || len == 0)
+    return false;
+  pid = turbo_c_clipboard_spawn_(pfd, true);
+  if (pid < 0)
+    return false;
+  while (off < len) {
+    ssize_t w = write(pfd[1], src + off, len - off);
+    if (w < 0) {
+      if (errno == EINTR)
+        continue;
+      break;
+    }
+    if (w == 0)
+      break;
+    off += (size_t)w;
+  }
+  (void)close(pfd[1]);
+  return turbo_c_clipboard_wait_(pid);
 }
 
 static inline size_t turbo_c_clipboard_paste(char *dst, size_t cap) {
@@ -1170,7 +1131,6 @@ static inline size_t turbo_c_clipboard_paste(char *dst, size_t cap) {
   int pfd[2];
   pid_t pid;
   size_t total = 0;
-  int st = 0;
   if (!dst || cap < 2)
     return 0;
   dst[0] = '\0';
@@ -1182,40 +1142,9 @@ static inline size_t turbo_c_clipboard_paste(char *dst, size_t cap) {
     dst[elen] = '\0';
     return elen;
   }
-  if (pipe(pfd) < 0)
+  pid = turbo_c_clipboard_spawn_(pfd, false);
+  if (pid < 0)
     return 0;
-  pid = fork();
-  if (pid < 0) {
-    (void)close(pfd[0]);
-    (void)close(pfd[1]);
-    return 0;
-  }
-  if (pid == 0) {
-    int null_fd = open("/dev/null", O_RDWR);
-    (void)close(pfd[0]);
-    (void)dup2(pfd[1], STDOUT_FILENO);
-    if (null_fd >= 0) {
-      (void)dup2(null_fd, STDIN_FILENO);
-      (void)dup2(null_fd, STDERR_FILENO);
-      if (null_fd > STDERR_FILENO)
-        (void)close(null_fd);
-    }
-    (void)close(pfd[1]);
-    {
-      char *const a0[] = {(char *)"pbpaste", NULL};
-      char *const a1[] = {(char *)"wl-paste", (char *)"--no-newline", NULL};
-      char *const a2[] = {(char *)"xclip", (char *)"-selection",
-                          (char *)"clipboard", (char *)"-out", NULL};
-      char *const a3[] = {(char *)"xsel", (char *)"--clipboard",
-                          (char *)"--output", NULL};
-      (void)execvp(a0[0], a0);
-      (void)execvp(a1[0], a1);
-      (void)execvp(a2[0], a2);
-      (void)execvp(a3[0], a3);
-    }
-    _exit(127);
-  }
-  (void)close(pfd[1]);
   while (total + 1u < cap) {
     ssize_t r = read(pfd[0], dst + total, (cap - 1u) - total);
     if (r < 0) {
@@ -1228,9 +1157,7 @@ static inline size_t turbo_c_clipboard_paste(char *dst, size_t cap) {
     total += (size_t)r;
   }
   (void)close(pfd[0]);
-  while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
-  }
-  if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+  if (!turbo_c_clipboard_wait_(pid)) {
     dst[0] = '\0';
     return 0;
   }

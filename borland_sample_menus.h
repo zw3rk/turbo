@@ -5,19 +5,27 @@
 #define TIMUI_BORLAND_SAMPLE_MENUS_H
 static void sample_menu_config_(const SampleApp *app,
                                 TimuiBorlandWorkbenchEditorConfig *config) {
-#define SAMPLE_ROOT_ITEMS_                                                     \
+#define SAMPLE_SYS_ROOT_ITEMS_                                                 \
   {0, 2, SAMPLE_SPAN("File"), 'f', false},                                     \
       {0, 3, SAMPLE_SPAN("Edit"), 'e', false},                                 \
       {0, 4, SAMPLE_SPAN("Search"), 's', false},                               \
+      {0, 9, SAMPLE_SPAN("LSP"), 'l', false},                                  \
       {0, 7, SAMPLE_SPAN("Compile"), 'c', false},                              \
       {0, 5, SAMPLE_SPAN("Window"), 'w', false}, {                             \
     0, 6, SAMPLE_SPAN("Help"), 'h', false                                      \
   }
 
+  static const TimuiBorlandMenuEntry root_classic[] = {
+      {0, 2, SAMPLE_SPAN("File"), 'f', false},
+      {0, 3, SAMPLE_SPAN("Edit"), 'e', false},
+      {0, 4, SAMPLE_SPAN("Search"), 's', false},
+      {0, 7, SAMPLE_SPAN("Compile"), 'c', false},
+      {0, 5, SAMPLE_SPAN("Window"), 'w', false},
+      {0, 6, SAMPLE_SPAN("Help"), 'h', false}};
   static const TimuiBorlandMenuEntry root_sys_unicode[] = {
-      {0, 8, SAMPLE_SPAN("\342\211\241"), ' ', false}, SAMPLE_ROOT_ITEMS_};
+      {0, 8, SAMPLE_SPAN("\342\211\241"), ' ', false}, SAMPLE_SYS_ROOT_ITEMS_};
   static const TimuiBorlandMenuEntry root_sys_ascii[] = {
-      {0, 8, SAMPLE_SPAN("="), ' ', false}, SAMPLE_ROOT_ITEMS_};
+      {0, 8, SAMPLE_SPAN("="), ' ', false}, SAMPLE_SYS_ROOT_ITEMS_};
   static const TimuiBorlandMenuEntry sys[] = {
       {SAMPLE_ABOUT, 0, {NULL, 0}, 0, false},
       {0, 0, {NULL, 0}, 0, true},
@@ -41,12 +49,14 @@ static void sample_menu_config_(const SampleApp *app,
       {TIMUI_BORLAND_COMMAND_PASTE, 0, {NULL, 0}, 0, false}};
   static const TimuiBorlandMenuEntry search_sys[] = {
       {TIMUI_BORLAND_COMMAND_FIND, 0, {NULL, 0}, 0, false},
-      {TIMUI_BORLAND_COMMAND_REPLACE, 0, {NULL, 0}, 0, false},
+      {TIMUI_BORLAND_COMMAND_REPLACE, 0, {NULL, 0}, 0, false}};
+  static const TimuiBorlandMenuEntry lsp_sys[] = {
+      {SAMPLE_QUICK_FIX, 0, {NULL, 0}, 0, false},
       {0, 0, {NULL, 0}, 0, true},
-      {SAMPLE_OUTLINE, 0, {NULL, 0}, 0, false},
-      {SAMPLE_GOTO_DEF, 0, {NULL, 0}, 0, false},
       {SAMPLE_HOVER, 0, {NULL, 0}, 0, false},
-      {SAMPLE_COMPLETE, 0, {NULL, 0}, 0, false}};
+      {SAMPLE_GOTO_DEF, 0, {NULL, 0}, 0, false},
+      {SAMPLE_COMPLETE, 0, {NULL, 0}, 0, false},
+      {SAMPLE_OUTLINE, 0, {NULL, 0}, 0, false}};
   static const TimuiBorlandMenuEntry window[] = {
       {TIMUI_BORLAND_COMMAND_FILES, 0, {NULL, 0}, 0, false},
       {TIMUI_BORLAND_COMMAND_NEXT_WINDOW, 0, {NULL, 0}, 0, false},
@@ -76,7 +86,7 @@ static void sample_menu_config_(const SampleApp *app,
       {SAMPLE_DBG_STEP_INTO, 0, {NULL, 0}, 0, false},
       {SAMPLE_DBG_RUN_CURSOR, 0, {NULL, 0}, 0, false}};
   static const TimuiBorlandMenuDefinition menus[] = {
-      {1, root_sys_unicode + 1, 6},
+      {1, root_classic, sizeof root_classic / sizeof root_classic[0]},
       {2, file, sizeof file / sizeof file[0]},
       {3, edit, sizeof edit / sizeof edit[0]},
       {4, search_sys, sizeof search_sys / sizeof search_sys[0]},
@@ -92,7 +102,8 @@ static void sample_menu_config_(const SampleApp *app,
       {5, window, sizeof window / sizeof window[0]},
       {6, help, 2},
       {7, compile_sys, sizeof compile_sys / sizeof compile_sys[0]},
-      {8, sys, sizeof sys / sizeof sys[0]}};
+      {8, sys, sizeof sys / sizeof sys[0]},
+      {9, lsp_sys, sizeof lsp_sys / sizeof lsp_sys[0]}};
   if (app && (app->tty_session || app->run_supported)) {
     menus_sys[0].entries =
         (app && app->args.ascii) ? root_sys_ascii : root_sys_unicode;
@@ -104,7 +115,7 @@ static void sample_menu_config_(const SampleApp *app,
   }
   config->menu_root_id = 1;
   config->menu_bar = true;
-#undef SAMPLE_ROOT_ITEMS_
+#undef SAMPLE_SYS_ROOT_ITEMS_
 
 #define SAMPLE_APP_CMD_(id, lbl, desc, key, acc)                               \
   {{(id), SAMPLE_SPAN(lbl), (desc), (key), (acc)},                             \
@@ -199,7 +210,10 @@ static void sample_menu_config_(const SampleApp *app,
                        SAMPLE_SPAN("F4"), 'U'),
       SAMPLE_APP_CMD_(SAMPLE_CONSOLE, "Drop-Down ~I~RC Console",
                       SAMPLE_SPAN("Toggle drop-down language IRC console"),
-                      SAMPLE_SPAN("F12"), 'I')};
+                      SAMPLE_SPAN("F12"), 'I'),
+      SAMPLE_APP_CMD_(SAMPLE_QUICK_FIX, "~Q~uick Fix",
+                      SAMPLE_SPAN("Apply LSP codeAction quick-fix on line"),
+                      SAMPLE_SPAN("Alt-."), 'Q')};
 #undef SAMPLE_APP_CMD_
 #undef SAMPLE_SAVE_CMD_
   static const TimuiBorlandBinding bindings[] = {
@@ -222,6 +236,7 @@ static void sample_menu_config_(const SampleApp *app,
       {SAMPLE_OUTLINE, 0, TIMUI_KEY_UNKNOWN, 'o', TIMUI_MOD_ALT, false},
       {SAMPLE_GOTO_DEF, 0, TIMUI_KEY_UNKNOWN, 'g', TIMUI_MOD_ALT, false},
       {SAMPLE_HOVER, 0, TIMUI_KEY_UNKNOWN, 'i', TIMUI_MOD_ALT, false},
+      {SAMPLE_QUICK_FIX, 0, TIMUI_KEY_UNKNOWN, '.', TIMUI_MOD_ALT, false},
       {SAMPLE_CONSOLE, 0, TIMUI_KEY_UNKNOWN, '`', TIMUI_MOD_ALT, false},
       {SAMPLE_DBG_BREAKPOINT, 0, TIMUI_KEY_F8, 0, TIMUI_MOD_CTRL, false},
       {SAMPLE_DBG_STEP_OVER, 0, TIMUI_KEY_F8, 0, 0, false},

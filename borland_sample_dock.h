@@ -942,9 +942,13 @@ static int sample_dock_paint_(SampleApp *app, TimuiFrame *frame) {
             (size_t)(l->bottom.pane.y + l->bottom.pane.h - row_y);
         size_t msg_lines =
             sample_dock_count_lines_(app->messages_text, app->messages_len);
+        size_t tool_lines =
+            sample_dock_count_lines_(app->tool_text, app->tool_len);
         if (app->tool_len > 0) {
-          size_t tool_budget =
-              msg_lines >= max_lines ? 0 : max_lines - msg_lines;
+          size_t reserve_msg = (msg_lines > 0 && max_lines > 2) ? 1u : 0u;
+          size_t tool_budget = max_lines - reserve_msg;
+          if (tool_budget > tool_lines)
+            tool_budget = tool_lines;
           if (tool_budget > 0)
             sample_dock_draw_tail_(cells, l->bottom.pane, &row_y,
                                    app->tool_text, app->tool_len, tool_budget,

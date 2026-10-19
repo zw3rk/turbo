@@ -412,28 +412,93 @@ static void sample_lsp_poll_(SampleApp *app) {
                 app->lsp_diag_text[app->lsp_diag_len - 1] == ' '))
           app->lsp_diag_text[--app->lsp_diag_len] = '\0';
       } else if (app->lsp_job.output_len > 0) {
-        char clean[512];
-        size_t clen = borland_sample_printable(
-            app->lsp_job.output, app->lsp_job.output_len, clean, sizeof clean);
-        while (clen > 0 && (clean[clen - 1] == '\n' ||
-                            clean[clen - 1] == '\r' || clean[clen - 1] == ' '))
-          clean[--clen] = '\0';
-        if (clen > 0) {
-          if (!strncmp(clean, "DEF:", 4)) {
-            char msg[256];
-            (void)snprintf(msg, sizeof msg, "LSP definition: %s", clean + 4);
-            sample_msg_and_log_(app, msg, false);
-          } else {
-            char first_line[160];
-            size_t fl = 0;
-            while (fl < clen && fl + 1 < sizeof(first_line) &&
-                   clean[fl] != '\n')
-              ++fl;
-            memcpy(first_line, clean, fl);
-            first_line[fl] = '\0';
-            if (first_line[0])
-              sample_message_(app, first_line, false);
-            sample_log_message_(app, clean);
+        if (app->lsp_job.output_len > 4 &&
+            !memcmp(app->lsp_job.output, "FIX:", 4)) {
+          const char *raw = app->lsp_job.output + 4;
+          size_t rlen = app->lsp_job.output_len - 4, p = 0;
+          size_t sb = 0, eb = 0;
+          while (p < rlen && raw[p] >= '0' && raw[p] <= '9')
+            sb = sb * 10u + (size_t)(raw[p++] - '0');
+          if (p < rlen && raw[p] == ':') {
+            ++p;
+            while (p < rlen && raw[p] >= '0' && raw[p] <= '9')
+              eb = eb * 10u + (size_t)(raw[p++] - '0');
+            if (p < rlen && raw[p] == ':') {
+              ++p;
+              size_t tstart = p;
+              while (p < rlen && raw[p] != '\n')
+                ++p;
+              size_t tlen = p - tstart;
+              if (p < rlen && raw[p] == '\n')
+                ++p;
+              const char *nt = raw + p;
+              size_t nt_len = rlen - p;
+              SampleModel model;
+              SampleFile *file = NULL;
+              TimuiBorlandWorkbenchEditorView *view = NULL;
+              if (sample_model_(app, &model) &&
+                  (view = sample_active_editor_view_(app, &model, &file,
+                                                     NULL)) != NULL &&
+                  file && file->text && !view->options.read_only) {
+                TimuiBorlandTextSnapshot snap, after;
+                if (timui_borland_text_snapshot(file->text, &snap) ==
+                        TIMUI_BORLAND_OK &&
+                    sb <= eb && eb <= snap.length &&
+                    borland_sample_text_replace_span(file->text, snap.revision,
+                                                     sb, eb, nt, nt_len) ==
+                        TIMUI_BORLAND_OK &&
+                    timui_borland_text_snapshot(file->text, &after) ==
+                        TIMUI_BORLAND_OK) {
+                  TimuiBorlandEditorState cand = view->state;
+                  cand.cursor = cand.anchor = sb + nt_len;
+                  if (timui_borland_editor_reveal(
+                          &app->context, &after, &cand, &view->options,
+                          &view->state) == TIMUI_BORLAND_OK &&
+                      view->epoch < UINT64_MAX &&
+                      model.value.workspace.epoch < UINT64_MAX) {
+                    ++view->epoch;
+                    ++model.value.workspace.epoch;
+                    (void)timui_borland_workbench_editor_replace(app->workbench,
+                                                                 &model.value);
+                  }
+                  app->lsp_diag_len = 0;
+                  app->lsp_diag_text[0] = '\0';
+                  app->lsp_diag_rev = 0;
+                  app->lsp_diag_due_ms = 0;
+                  char msg[192];
+                  (void)snprintf(msg, sizeof msg, "LSP: %.*s", (int)tlen,
+                                 raw + tstart);
+                  sample_msg_and_log_(app, msg, false);
+                }
+              }
+            }
+          }
+        } else {
+          char clean[512];
+          size_t clen = borland_sample_printable(app->lsp_job.output,
+                                                 app->lsp_job.output_len, clean,
+                                                 sizeof clean);
+          while (clen > 0 &&
+                 (clean[clen - 1] == '\n' || clean[clen - 1] == '\r' ||
+                  clean[clen - 1] == ' '))
+            clean[--clen] = '\0';
+          if (clen > 0) {
+            if (!strncmp(clean, "DEF:", 4)) {
+              char msg[256];
+              (void)snprintf(msg, sizeof msg, "LSP definition: %s", clean + 4);
+              sample_msg_and_log_(app, msg, false);
+            } else {
+              char first_line[160];
+              size_t fl = 0;
+              while (fl < clen && fl + 1 < sizeof(first_line) &&
+                     clean[fl] != '\n')
+                ++fl;
+              memcpy(first_line, clean, fl);
+              first_line[fl] = '\0';
+              if (first_line[0])
+                sample_message_(app, first_line, false);
+              sample_log_message_(app, clean);
+            }
           }
         }
       }
@@ -1084,6 +1149,28 @@ static int sample_hover_(SampleApp *app, SampleModel *model,
     (void)snprintf(msg, sizeof msg, "Hover: no local doc for '%s'", ctx.word);
   sample_message_(app, msg, false);
   return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
+}
+
+static int sample_quick_fix_(SampleApp *app, SampleModel *model,
+                             const TimuiBorlandWorkbenchAction *action) {
+  SampleFile *file = NULL;
+  TimuiBorlandWorkbenchEditorView *view =
+      sample_active_editor_view_(app, model, &file, NULL);
+  TimuiBorlandTextSnapshot snap;
+  if (!view || !file || !file->text ||
+      timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK)
+    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  const SampleLanguageProfile *lang = sample_app_language_(app, file->path);
+  char msg[128];
+  if (sample_intel_lsp_fallback_(app, lang, &snap, view->state.cursor, "fix",
+                                 file->path)) {
+    (void)snprintf(msg, sizeof msg, "Quick Fix: querying %s...",
+                   lang->lsp_server_bin);
+    sample_message_(app, msg, false);
+    return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
+  }
+  sample_message_(app, "Quick Fix: no LSP server configured", true);
+  return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
 }
 
 static int sample_outline_open_(SampleApp *app, SampleModel *model,

@@ -397,6 +397,19 @@ static int sample_save_(SampleApp *app,
     app->compile_finished = false;
     if (run)
       app->run_phase = SAMPLE_RUN_BUILDING;
+    if (app->run_supported) {
+      SampleModel model;
+      TimuiBorlandDockSpec old_spec = sample_dock_spec_(app, app->desktop);
+      app->dock_bottom = true;
+      if (sample_model_(app, &model)) {
+        sample_dock_refit_(app, &model, old_spec);
+        (void)timui_borland_workbench_editor_replace(app->workbench,
+                                                     &model.value);
+      }
+      if (app->ui)
+        timui_full_redraw(app->ui);
+      return 1;
+    }
     return sample_tool_open_(app);
   }
   if (action->request.command_id == SAMPLE_DBG_STEP_OVER ||
@@ -486,6 +499,8 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
         ok = sample_goto_def_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_HOVER)
         ok = sample_hover_(app, &model, &action);
+      else if (action.request.command_id == SAMPLE_QUICK_FIX)
+        ok = sample_quick_fix_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_OUTLINE)
         ok = sample_outline_open_(app, &model, &action);
       else if (action.request.command_id == SAMPLE_DBG_BREAKPOINT)

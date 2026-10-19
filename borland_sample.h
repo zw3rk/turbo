@@ -37,7 +37,8 @@ enum {
   SAMPLE_DBG_STEP_OVER,
   SAMPLE_DBG_STEP_INTO,
   SAMPLE_DBG_RUN_CURSOR,
-  SAMPLE_CONSOLE = 24
+  SAMPLE_CONSOLE = 24,
+  SAMPLE_QUICK_FIX = 25
 };
 typedef struct {
   uint64_t id, generation, save_serial;
@@ -792,6 +793,10 @@ static inline char sample_macos_option_key_(uint32_t cp) {
     return 'g';
   case 0x02C6u:
     return 'i';
+  case 0x00ACu:
+    return 'l';
+  case 0x2265u:
+    return '.';
   default:
     return 0;
   }
@@ -960,7 +965,8 @@ sample_enabled_(void *userdata,
        command == TIMUI_BORLAND_COMMAND_NEXT_WINDOW ||
        command == TIMUI_BORLAND_COMMAND_PREVIOUS_WINDOW))
     return false;
-  if (command == TIMUI_BORLAND_COMMAND_SAVE || command == SAMPLE_SAVE_AS)
+  if (command == TIMUI_BORLAND_COMMAND_SAVE || command == SAMPLE_SAVE_AS ||
+      command == SAMPLE_QUICK_FIX)
     return context->writable;
   if (command == SAMPLE_COMPILE || command == SAMPLE_RUN)
     return prof->has_toolchain && app->job.state == TURBO_C_JOB_IDLE &&
@@ -1313,6 +1319,11 @@ static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root) {
       timui_pop_clip(frame);
     } else if (sample_cursor_line_diag_(app, diag_buf, sizeof diag_buf,
                                         &diag_err)) {
+      if (strstr(diag_buf, "(fix available)") != NULL) {
+        size_t dl = strlen(diag_buf);
+        if (dl + 19u < sizeof diag_buf)
+          memcpy(diag_buf + dl, " [Alt-. Quick Fix]", 19u);
+      }
       size_t starts[4], lens[4];
       size_t max_w = status.w > 2 ? (size_t)(status.w - 1) : 1u;
       size_t nlines = sample_ed_wrap_lines_(diag_buf, strlen(diag_buf), max_w,

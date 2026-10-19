@@ -68,8 +68,17 @@ static int sample_tool_sync_(SampleApp *app) {
   size_t view, document, title_len;
   bool changed;
   int deferred;
-  if (!app->tool_visible)
+  if (!app->tool_visible) {
+    if (app->run_supported && app->dock_bottom &&
+        (app->job.state != TURBO_C_JOB_IDLE || app->compile_finished)) {
+      if (sample_tool_title_(app, title, sizeof title) &&
+          strcmp(app->tool_title, title) != 0) {
+        memcpy(app->tool_title, title, strlen(title) + 1u);
+        timui_request_redraw(app->ui);
+      }
+    }
     return 1;
+  }
   deferred = sample_tool_deferred_(app);
   if (deferred)
     return deferred > 0;

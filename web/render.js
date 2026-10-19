@@ -153,14 +153,22 @@ export function createTerminalRenderer({ canvas, screen, textarea, report, onRes
       y: Math.max(0, Math.min(map.rows - 1, Math.floor(y / cellHeight))), cols: map.cols, rows: map.rows };
   };
   const accept = (frame) => draw(frame);
+  const onVisibilityChange = () => { if (document.visibilityState === "visible") remeasure(); };
   const watchDpr = (value) => {
     dprQuery?.removeEventListener?.("change", remeasure);
     dprQuery = window.matchMedia?.(`(resolution: ${value}dppx)`);
     dprQuery?.addEventListener?.("change", remeasure, { once: true });
   };
-  const dispose = () => { resizeObserver?.disconnect(); window.removeEventListener("resize", remeasure); document.fonts?.removeEventListener?.("loadingdone", remeasure); dprQuery?.removeEventListener?.("change", remeasure); };
+  const dispose = () => {
+    resizeObserver?.disconnect();
+    window.removeEventListener("resize", remeasure);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    document.fonts?.removeEventListener?.("loadingdone", remeasure);
+    dprQuery?.removeEventListener?.("change", remeasure);
+  };
   resizeObserver = new ResizeObserver(remeasure); resizeObserver.observe(screen);
   window.addEventListener("resize", remeasure);
+  document.addEventListener("visibilitychange", onVisibilityChange);
   document.fonts?.addEventListener?.("loadingdone", remeasure);
   document.fonts?.ready?.then(remeasure).catch(() => {});
   remeasure();

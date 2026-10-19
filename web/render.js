@@ -1,0 +1,169 @@
+const ABI_VERSION = 1;
+const DESCRIPTOR_WORDS = 16;
+const CELL_WORDS = 6;
+const CELL_STRIDE = 24;
+const DEFAULT_COLOR = 0xffffffff;
+// Blink is rendered steadily so the screen remains legible without a second timer.
+
+export function readSnapshot(module, pointer) {
+  if (!Number.isInteger(pointer) || pointer <= 0) throw new Error("The preview returned an invalid screen snapshot.");
+  const heap = module.HEAPU8;
+  const wordsEnd = pointer + DESCRIPTOR_WORDS * 4;
+  if (wordsEnd < pointer || wordsEnd > heap.byteLength) throw new Error("The screen snapshot descriptor is outside WebAssembly memory.");
+  const words = new DataView(heap.buffer, heap.byteOffset + pointer, DESCRIPTOR_WORDS * 4);
+  const word = (i) => words.getUint32(i * 4, true);
+  const signed = (i) => words.getInt32(i * 4, true);
+  if (word(0) !== ABI_VERSION) throw new Error(`Unsupported screen snapshot version ${word(0)}.`);
+  const cols = word(2), rows = word(3), cellsPointer = word(4), stride = word(5), count = word(6);
+  const arenaPointer = word(7), arenaLength = word(8);
+  if (cols < 80 || cols > 160 || rows < 22 || rows > 60 || stride !== CELL_STRIDE || count !== cols * rows) {
+    throw new Error("The screen snapshot has invalid grid dimensions.");
+  }
+  if (word(14) !== 0 || word(15) !== 0) throw new Error("The screen snapshot uses unsupported descriptor fields.");
+  const cellsBytes = count * stride;
+  const end = (ptr, size) => ptr + size;
+  if (!Number.isSafeInteger(cellsBytes) || cellsPointer < 0 || end(cellsPointer, cellsBytes) > heap.byteLength ||
+      arenaPointer < 0 || end(arenaPointer, arenaLength) > heap.byteLength) {
+    throw new Error("The screen snapshot contains a span outside WebAssembly memory.");
+  }
+  const cellView = new DataView(heap.buffer, heap.byteOffset + cellsPointer, cellsBytes);
+  const arena = new Uint8Array(heap.buffer, heap.byteOffset + arenaPointer, arenaLength);
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const cells = new Array(count);
+  for (let i = 0; i < count; i++) {
+    const at = i * stride;
+    const codepoint = cellView.getUint32(at, true);
+    const fg = cellView.getUint32(at + 4, true), bg = cellView.getUint32(at + 8, true);
+    const meta = cellView.getUint32(at + 12, true);
+    const graphemeOffset = cellView.getUint32(at + 16, true), graphemeLength = cellView.getUint32(at + 20, true);
+    let text;
+    if ((meta & 0xfe000000) !== 0) throw new Error("A cell contains unsupported metadata bits.");
+    if (graphemeLength) {
+      if (graphemeOffset + graphemeLength > arenaLength) throw new Error("A grapheme span is outside the snapshot text arena.");
+      text = decoder.decode(arena.subarray(graphemeOffset, graphemeOffset + graphemeLength));
+    } else {
+      if (codepoint > 0x10ffff || (codepoint >= 0xd800 && codepoint <= 0xdfff)) throw new Error("A cell contains an invalid Unicode scalar.");
+      text = String.fromCodePoint(codepoint);
+    }
+    cells[i] = { text, fg, bg, attrs: meta & 0xffff, width: (meta >>> 16) & 0xff, continuation: Boolean(meta & 0x01000000) };
+  }
+  const visible = word(11);
+  if (visible > 1) throw new Error("The screen snapshot contains an invalid cursor state.");
+  return {
+    generation: word(1), cols, rows, cells,
+    cursor: { x: signed(9), y: signed(10), visible: visible === 1 },
+    defaultFg: word(12), defaultBg: word(13)
+  };
+}
+
+export function createTerminalRenderer({ canvas, screen, textarea, report, onResize }) {
+  const context = canvas.getContext("2d", { alpha: false });
+  if (!context) throw new Error("This browser cannot create a 2D canvas.");
+  const fontSize = 16;
+  const fontFamily = '"Menlo", "SFMono-Regular", Consolas, "Liberation Mono", monospace';
+  const minCols = 80, maxCols = 160, minRows = 22, maxRows = 60;
+  let snapshot = null;
+  let cellWidth = 9.6, cellHeight = 19, dpr = 1, cssWidth = 0, cssHeight = 0;
+  let accepted = { cols: minCols, rows: minRows };
+  let resizeObserver, dprQuery;
+  const color = (rgb, fallback) => rgb === DEFAULT_COLOR ? fallback : `#${(rgb & 0xffffff).toString(16).padStart(6, "0")}`;
+  const measure = () => {
+    context.font = `${fontSize}px ${fontFamily}`;
+    const metrics = context.measureText("M");
+    cellWidth = metrics.width || 9.6;
+    cellHeight = Math.ceil((metrics.actualBoundingBoxAscent || 12) + (metrics.actualBoundingBoxDescent || 4) + 3);
+  };
+  const setTextareaPosition = () => {
+    if (!snapshot?.cursor.visible || !mapping()) return;
+    const rect = canvas.getBoundingClientRect();
+    textarea.style.left = `${rect.left + snapshot.cursor.x * cellWidth}px`;
+    textarea.style.top = `${rect.top + snapshot.cursor.y * cellHeight}px`;
+    textarea.style.height = `${cellHeight}px`;
+  };
+  const mapping = () => snapshot && ({ cols: snapshot.cols, rows: snapshot.rows, cellWidth, cellHeight, rect: canvas.getBoundingClientRect() });
+  const draw = (frame) => {
+    snapshot = frame;
+    const width = frame.cols * cellWidth, height = frame.rows * cellHeight;
+    cssWidth = width; cssHeight = height;
+    canvas.style.width = `${width}px`; canvas.style.height = `${height}px`;
+    canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr);
+    context.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const defaultFg = color(frame.defaultFg, "#ffff55"), defaultBg = color(frame.defaultBg, "#0000aa");
+    context.fillStyle = defaultBg; context.fillRect(0, 0, width, height);
+    for (let i = 0; i < frame.cells.length; i++) {
+      const cell = frame.cells[i], x = (i % frame.cols) * cellWidth, y = Math.floor(i / frame.cols) * cellHeight;
+      let fg = color(cell.fg, defaultFg), bg = color(cell.bg, defaultBg);
+      if (cell.attrs & 16) [fg, bg] = [bg, fg];
+      if (cell.attrs & 2) fg = blend(fg, bg, 0.58);
+      context.fillStyle = bg; context.fillRect(x, y, cellWidth * Math.max(1, cell.width), cellHeight);
+    }
+    for (let i = 0; i < frame.cells.length; i++) {
+      const cell = frame.cells[i];
+      if (cell.continuation || !cell.text || cell.text === " ") continue;
+      const x = (i % frame.cols) * cellWidth, y = Math.floor(i / frame.cols) * cellHeight;
+      let fg = color(cell.fg, defaultFg), bg = color(cell.bg, defaultBg);
+      if (cell.attrs & 16) [fg, bg] = [bg, fg];
+      if (cell.attrs & 2) fg = blend(fg, bg, 0.58);
+      const width = cellWidth * Math.max(1, cell.width);
+      const style = (cell.attrs & 4) ? "italic " : "";
+      const weight = (cell.attrs & 1) ? "bold " : "";
+      context.save(); context.beginPath(); context.rect(x, y, width, cellHeight); context.clip();
+      context.font = `${style}${weight}${fontSize}px ${fontFamily}`;
+      context.textBaseline = "top"; context.fillStyle = fg; context.globalAlpha = (cell.attrs & 2) ? 0.58 : 1;
+      context.fillText(cell.text, x, y + Math.max(0, (cellHeight - fontSize) / 2)); context.globalAlpha = 1;
+      if (cell.attrs & 8) { context.fillRect(x, y + cellHeight - 2, width, 1); }
+      if (cell.attrs & 64) { context.fillRect(x, y + Math.floor(cellHeight / 2), width, 1); }
+      context.restore();
+    }
+    if (frame.cursor.visible && frame.cursor.x >= 0 && frame.cursor.x < frame.cols && frame.cursor.y >= 0 && frame.cursor.y < frame.rows) {
+      context.fillStyle = "#ffff55";
+      context.fillRect(frame.cursor.x * cellWidth, frame.cursor.y * cellHeight + cellHeight - 2, cellWidth, 2);
+    }
+    setTextareaPosition();
+  };
+  const remeasure = () => {
+    measure();
+    const rect = screen.getBoundingClientRect();
+    const availableWidth = screen.clientWidth;
+    const availableHeight = screen.clientHeight;
+    if (rect.width <= 0 || rect.height <= 0 || availableWidth <= 0 || availableHeight <= 0) return;
+    const nextDpr = Math.max(1, window.devicePixelRatio || 1);
+    if (nextDpr !== dpr) watchDpr(nextDpr);
+    dpr = nextDpr;
+    const cols = Math.max(minCols, Math.min(maxCols, Math.floor(availableWidth / cellWidth)));
+    const rows = Math.max(minRows, Math.min(maxRows, Math.floor(availableHeight / cellHeight)));
+    canvas.style.minWidth = `${minCols * cellWidth}px`; canvas.style.minHeight = `${minRows * cellHeight}px`;
+    if (cols === accepted.cols && rows === accepted.rows) { if (snapshot) draw(snapshot); return; }
+    onResize(cols, rows, (ok) => {
+      if (ok) { accepted = { cols, rows }; snapshot = null; }
+      else report("The terminal could not be resized. Continuing at the previous size.");
+    });
+  };
+  const hitTest = (clientX, clientY, { clamp = false } = {}) => {
+    const map = mapping();
+    if (!map) return null;
+    const x = clientX - map.rect.left, y = clientY - map.rect.top;
+    if (!clamp && (x < 0 || y < 0 || x >= map.cols * cellWidth || y >= map.rows * cellHeight)) return null;
+    return { x: Math.max(0, Math.min(map.cols - 1, Math.floor(x / cellWidth))),
+      y: Math.max(0, Math.min(map.rows - 1, Math.floor(y / cellHeight))), cols: map.cols, rows: map.rows };
+  };
+  const accept = (frame) => draw(frame);
+  const watchDpr = (value) => {
+    dprQuery?.removeEventListener?.("change", remeasure);
+    dprQuery = window.matchMedia?.(`(resolution: ${value}dppx)`);
+    dprQuery?.addEventListener?.("change", remeasure, { once: true });
+  };
+  const dispose = () => { resizeObserver?.disconnect(); window.removeEventListener("resize", remeasure); document.fonts?.removeEventListener?.("loadingdone", remeasure); dprQuery?.removeEventListener?.("change", remeasure); };
+  resizeObserver = new ResizeObserver(remeasure); resizeObserver.observe(screen);
+  window.addEventListener("resize", remeasure);
+  document.fonts?.addEventListener?.("loadingdone", remeasure);
+  document.fonts?.ready?.then(remeasure).catch(() => {});
+  remeasure();
+  return { accept, dispose, hitTest, get mappingReady() { return Boolean(snapshot); }, get acceptedSize() { return accepted; }, remeasure };
+}
+
+function blend(foreground, background, alpha) {
+  const f = Number.parseInt(foreground.slice(1), 16), b = Number.parseInt(background.slice(1), 16);
+  const channel = shift => Math.round(((f >>> shift) & 255) * alpha + ((b >>> shift) & 255) * (1 - alpha));
+  return `#${[channel(16), channel(8), channel(0)].map(v => v.toString(16).padStart(2, "0")).join("")}`;
+}

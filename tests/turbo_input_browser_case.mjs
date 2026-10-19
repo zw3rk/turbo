@@ -257,12 +257,11 @@ async function checkPointerAndRecovery(page, baseline) {
   state = await probe(page);
   assert.equal(state.document, baseline, "undo removes the post-drag recovery edit");
 
-  /* Moving focus to another real browser page causes Chromium to blur this
-   * page; no synthetic blur event is dispatched. */
+  /* Moving focus to another page in this browser context causes Chromium to
+   * blur this page; no synthetic blur event is dispatched. */
   const browser = page.context().browser();
   assert.ok(browser);
-  const otherContext = await browser.newContext({ viewport: page.viewportSize() });
-  const otherPage = await otherContext.newPage();
+  const otherPage = await page.context().newPage();
   let sourceSession;
   let otherSession;
   let blurWatcher;
@@ -270,7 +269,7 @@ async function checkPointerAndRecovery(page, baseline) {
   try {
     await otherPage.goto("about:blank");
     sourceSession = await page.context().newCDPSession(page);
-    otherSession = await otherContext.newCDPSession(otherPage);
+    otherSession = await page.context().newCDPSession(otherPage);
     await sourceSession.send("Emulation.setFocusEmulationEnabled", { enabled: false });
     await otherSession.send("Emulation.setFocusEmulationEnabled", { enabled: false });
     await page.bringToFront();
@@ -312,7 +311,7 @@ async function checkPointerAndRecovery(page, baseline) {
     await otherPage.bringToFront();
     const blurResult = await blurWatcher;
     assert.equal(blurResult.blurred, true,
-      `switching to an independent browser context delivers the real blur event within the deadline; got ${JSON.stringify(blurResult)}`);
+      `switching to another page in the same browser context delivers the real blur event within the deadline; got ${JSON.stringify(blurResult)}`);
     assert.equal(blurResult.trusted, true, "the browser-generated blur event is trusted");
     await page.bringToFront();
     await waitForInputIdle(page, "trusted window blur release");
@@ -349,7 +348,7 @@ async function checkPointerAndRecovery(page, baseline) {
     }
     if (sourceSession) await clean(() => sourceSession.detach(), "source page CDP session");
     try {
-      await closeWithin(() => otherContext.close(), "blur watcher browser context");
+      await closeWithin(() => otherPage.close(), "blur watcher page");
     } catch (error) {
       cleanupError ??= error;
     }

@@ -199,56 +199,125 @@ static bool sample_lsp_utf16_pos_(const TimuiBorlandTextSnapshot *snap,
   return true;
 }
 
+static bool sample_parse_diag_line_(const char *line, size_t len,
+                                    size_t *out_line1, bool *out_is_err,
+                                    const char **out_msg, size_t *out_msg_len) {
+  const char *err_tag = NULL;
+  bool is_err = false;
+  size_t i;
+  for (i = 0; i + 8 < len; ++i) {
+    if (!memcmp(line + i, ": error:", 8) ||
+        (i + 14 <= len && !memcmp(line + i, ": fatal error:", 14))) {
+      err_tag = line + i;
+      is_err = true;
+      break;
+    }
+    if (i + 10 <= len && !memcmp(line + i, ": warning:", 10)) {
+      err_tag = line + i;
+      is_err = false;
+      break;
+    }
+  }
+  if (!err_tag)
+    return false;
+  const char *p = err_tag;
+  while (p > line && p[-1] >= '0' && p[-1] <= '9')
+    --p;
+  if (p > line && p[-1] == ':') {
+    const char *col_colon = p - 1;
+    const char *lp = col_colon;
+    while (lp > line && lp[-1] >= '0' && lp[-1] <= '9')
+      --lp;
+    if (lp < col_colon && lp > line && lp[-1] == ':') {
+      size_t diag_line = 0;
+      const char *d;
+      for (d = lp; d < col_colon; ++d)
+        diag_line = diag_line * 10u + (size_t)(*d - '0');
+      if (diag_line >= 1) {
+        if (out_line1)
+          *out_line1 = diag_line;
+        if (out_is_err)
+          *out_is_err = is_err;
+        if (out_msg)
+          *out_msg = err_tag + 2;
+        if (out_msg_len)
+          *out_msg_len = (size_t)(line + len - (err_tag + 2));
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+static bool sample_find_diag_in_src_(const char *src, size_t src_len,
+                                     size_t query_line1, size_t *out_line1,
+                                     bool *out_is_err, char *out_buf,
+                                     size_t cap) {
+  size_t pos = 0;
+  bool found = false;
+  while (pos < src_len) {
+    size_t len = 0, dline = 0, mlen = 0;
+    size_t next_pos = sample_line_span_(src, src_len, pos, &len);
+    bool is_err = false;
+    const char *msg = NULL;
+    if (sample_parse_diag_line_(src + pos, len, &dline, &is_err, &msg, &mlen) &&
+        (query_line1 == 0 || dline == query_line1)) {
+      if (!found || (is_err && out_is_err && !*out_is_err)) {
+        found = true;
+        if (out_line1)
+          *out_line1 = dline;
+        if (out_is_err)
+          *out_is_err = is_err;
+        if (out_buf && cap > 0 && msg)
+          (void)snprintf(out_buf, cap, "L%zu: %.*s", dline, (int)mlen, msg);
+        if (is_err)
+          return true;
+      }
+    }
+    pos = next_pos;
+  }
+  return found;
+}
+
+static bool sample_find_diag_for_line_(const SampleApp *app, size_t query_line1,
+                                       bool *out_is_err, char *out_buf,
+                                       size_t cap) {
+  if (!app)
+    return false;
+  if (app->lsp_diag_len > 0 &&
+      sample_find_diag_in_src_(app->lsp_diag_text, app->lsp_diag_len,
+                               query_line1, NULL, out_is_err, out_buf, cap))
+    return true;
+  if (app->tool_len > 0 &&
+      sample_find_diag_in_src_(app->tool_text, app->tool_len, query_line1, NULL,
+                               out_is_err, out_buf, cap))
+    return true;
+  return false;
+}
+
 static size_t sample_parse_diag_source_(const char *src, size_t src_len,
                                         const TimuiBorlandTextSnapshot *snap,
                                         TimuiBorlandDecoration *temp,
                                         size_t count, size_t cap) {
   size_t pos = 0;
   while (pos < src_len && count < cap) {
-    size_t len = 0;
+    size_t len = 0, diag_line = 0;
     size_t next_pos = sample_line_span_(src, src_len, pos, &len);
-    const char *line = src + pos;
-    const char *err_tag = NULL;
-    size_t i;
-    for (i = 0; i + 8 < len; ++i) {
-      if (!memcmp(line + i, ": error:", 8) ||
-          (i + 14 <= len && !memcmp(line + i, ": fatal error:", 14)) ||
-          (i + 10 <= len && !memcmp(line + i, ": warning:", 10))) {
-        err_tag = line + i;
-        break;
-      }
-    }
-    if (err_tag) {
-      const char *p = err_tag;
-      while (p > line && p[-1] >= '0' && p[-1] <= '9')
-        --p;
-      if (p > line && p[-1] == ':') {
-        const char *col_colon = p - 1;
-        const char *lp = col_colon;
-        while (lp > line && lp[-1] >= '0' && lp[-1] <= '9')
-          --lp;
-        if (lp < col_colon && lp > line && lp[-1] == ':') {
-          size_t diag_line = 0;
-          const char *d;
-          for (d = lp; d < col_colon; ++d)
-            diag_line = diag_line * 10u + (size_t)(*d - '0');
-          if (diag_line >= 1 && diag_line <= snap->line_count) {
-            size_t ls = 0, le = 0, lde = 0;
-            if (timui_borland_text_line(snap, diag_line - 1u, &ls, &le, &lde) ==
-                    TIMUI_BORLAND_OK &&
-                le > ls) {
-              temp[count++] = (TimuiBorlandDecoration){
-                  snap->document_id,
-                  snap->generation,
-                  snap->revision,
-                  ls,
-                  le,
-                  TIMUI_BORLAND_DECORATION_DIAGNOSTIC,
-                  TIMUI_BORLAND_SYNTAX_PLAIN,
-                  TIMUI_ATTR_UNDERLINE | TIMUI_ATTR_BOLD};
-            }
-          }
-        }
+    if (sample_parse_diag_line_(src + pos, len, &diag_line, NULL, NULL, NULL) &&
+        diag_line >= 1 && diag_line <= snap->line_count) {
+      size_t ls = 0, le = 0, lde = 0;
+      if (timui_borland_text_line(snap, diag_line - 1u, &ls, &le, &lde) ==
+              TIMUI_BORLAND_OK &&
+          le > ls) {
+        temp[count++] =
+            (TimuiBorlandDecoration){snap->document_id,
+                                     snap->generation,
+                                     snap->revision,
+                                     ls,
+                                     le,
+                                     TIMUI_BORLAND_DECORATION_DIAGNOSTIC,
+                                     TIMUI_BORLAND_SYNTAX_PLAIN,
+                                     TIMUI_ATTR_UNDERLINE | TIMUI_ATTR_BOLD};
       }
     }
     pos = next_pos;
@@ -298,6 +367,7 @@ static void sample_lsp_poll_(SampleApp *app) {
     }
     if (app->lsp_job.state == TURBO_C_JOB_DONE) {
       if (app->lsp_diag_mode) {
+        size_t old_diag_len = app->lsp_diag_len;
         app->lsp_diag_mode = false;
         app->lsp_diag_len = borland_sample_printable(
             app->lsp_job.output, app->lsp_job.output_len, app->lsp_diag_text,
@@ -307,6 +377,17 @@ static void sample_lsp_poll_(SampleApp *app) {
                 app->lsp_diag_text[app->lsp_diag_len - 1] == '\r' ||
                 app->lsp_diag_text[app->lsp_diag_len - 1] == ' '))
           app->lsp_diag_text[--app->lsp_diag_len] = '\0';
+        if (app->lsp_diag_len > 0 && !app->modal && !app->error[0]) {
+          char dmsg[160];
+          bool is_err = false;
+          if (sample_find_diag_in_src_(app->lsp_diag_text, app->lsp_diag_len, 0,
+                                       NULL, &is_err, dmsg, sizeof dmsg))
+            sample_message_(app, dmsg, false);
+        } else if (app->lsp_diag_len == 0 && old_diag_len > 0 &&
+                   app->status[0] == 'L' && app->status[1] >= '1' &&
+                   app->status[1] <= '9') {
+          app->status[0] = '\0';
+        }
       } else if (app->lsp_job.output_len > 0) {
         char clean[512];
         size_t clen = borland_sample_printable(
@@ -714,7 +795,8 @@ static void sample_paint_intelligence_overlay_(SampleApp *app,
 
   if ((app->run_supported || app->tty_session) && view->options.gutter &&
       content.w > 6 &&
-      (app->dbg.breakpoint_count > 0 || app->dbg.active_line > 0)) {
+      (app->dbg.breakpoint_count > 0 || app->dbg.active_line > 0 ||
+       app->lsp_diag_len > 0 || app->tool_len > 0)) {
     int r;
     for (r = 0; r < content.h; ++r) {
       size_t phys_line = view->state.scroll_y + (size_t)r + 1u;
@@ -722,7 +804,7 @@ static void sample_paint_intelligence_overlay_(SampleApp *app,
       int gx = content.x;
       const char *mark = NULL;
       TimuiStyle st = {0};
-      if (gy >= buffer->h || gx + 2 >= buffer->w)
+      if (gy >= buffer->h || gx + 2 >= buffer->w || phys_line > snap.line_count)
         continue;
       if (app->dbg.active_line == phys_line) {
         TimuiCell *gc = timui_cells_get(buffer, gx + 1, gy);
@@ -738,6 +820,15 @@ static void sample_paint_intelligence_overlay_(SampleApp *app,
             st = (TimuiStyle){0xff5555u, gc ? gc->bg : 0x0000aau,
                               TIMUI_ATTR_BOLD};
             break;
+          }
+        }
+        if (!mark) {
+          bool is_err = false;
+          if (sample_find_diag_for_line_(app, phys_line, &is_err, NULL, 0)) {
+            TimuiCell *gc = timui_cells_get(buffer, gx, gy);
+            mark = "!";
+            st = (TimuiStyle){is_err ? 0xff5555u : 0xffff55u,
+                              gc ? gc->bg : 0x0000aau, TIMUI_ATTR_BOLD};
           }
         }
       }
@@ -933,6 +1024,14 @@ static int sample_hover_(SampleApp *app, SampleModel *model,
   if (rc == 0)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   if (rc < 0) {
+    size_t line0 = 0, col0 = 0;
+    char dmsg[160];
+    if (sample_lsp_utf16_pos_(&ctx.snap, ctx.view->state.cursor, &line0,
+                              &col0) &&
+        sample_find_diag_for_line_(app, line0 + 1u, NULL, dmsg, sizeof dmsg)) {
+      sample_msg_and_log_(app, dmsg, false);
+      return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
+    }
     sample_message_(app, "Hover: no symbol under cursor", false);
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   }

@@ -208,10 +208,10 @@ static void sample_menu_config_(const SampleApp *app,
       SAMPLE_SAVE_CMD_(SAMPLE_DBG_RUN_CURSOR, "Go to Cursor",
                        SAMPLE_SPAN("Save, build and run to cursor in debugger"),
                        SAMPLE_SPAN("F4"), 'U'),
-      SAMPLE_APP_CMD_(SAMPLE_CONSOLE, "Drop-Down ~I~RC Console",
+      SAMPLE_APP_CMD_(SAMPLE_CONSOLE, "Drop-Down IRC Console",
                       SAMPLE_SPAN("Toggle drop-down language IRC console"),
                       SAMPLE_SPAN("F12"), 'I'),
-      SAMPLE_APP_CMD_(SAMPLE_QUICK_FIX, "~Q~uick Fix",
+      SAMPLE_APP_CMD_(SAMPLE_QUICK_FIX, "Quick Fix",
                       SAMPLE_SPAN("Apply LSP codeAction quick-fix on line"),
                       SAMPLE_SPAN("Alt-."), 'Q')};
 #undef SAMPLE_APP_CMD_

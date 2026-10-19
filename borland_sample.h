@@ -294,6 +294,13 @@ static void sample_log_message_(SampleApp *app, const char *msg) {
   size_t mlen = strlen(msg);
   if (mlen + 2 > sizeof(app->messages_text))
     mlen = sizeof(app->messages_text) - 2;
+  if (app->messages_len >= mlen + 1u &&
+      app->messages_text[app->messages_len - 1u] == '\n' &&
+      (app->messages_len == mlen + 1u ||
+       app->messages_text[app->messages_len - mlen - 2u] == '\n') &&
+      memcmp(app->messages_text + app->messages_len - mlen - 1u, msg, mlen) ==
+          0)
+    return;
   while (app->messages_len + mlen + 1 >= sizeof(app->messages_text)) {
     char *nl = memchr(app->messages_text, '\n', app->messages_len);
     if (nl) {
@@ -495,6 +502,9 @@ static void sample_message_(SampleApp *app, const char *message, bool failed) {
   memcpy(app->status, message, n);
   app->status[n] = 0;
   app->status_set_ms = timui_now_ms();
+  if (app->run_supported && !app->modal &&
+      strncmp(app->status, "Unsaved changes", 15) != 0)
+    sample_log_message_(app, app->status);
   if (failed) {
     memcpy(app->error, app->status, n + 1u);
     if (app->args.demo)
@@ -1106,6 +1116,12 @@ static int sample_job_poll_(SampleApp *app) {
   sample_ed_poll_(app);
   sample_lsp_poll_(app);
   sample_dbg_poll_(app);
+  if (app->run_supported && !app->modal && !app->error[0] && app->status[0] &&
+      strncmp(app->status, "Unsaved changes", 15) != 0 &&
+      app->status_set_ms > 0 && timui_now_ms() > app->status_set_ms + 5000u) {
+    app->status[0] = 0;
+    timui_request_redraw(app->ui);
+  }
   if (app->job.state == TURBO_C_JOB_IDLE)
     return 1;
   TurboCResult poll_res = turbo_c_job_poll(&app->job, timui_now_ms());
@@ -1238,40 +1254,52 @@ static void sample_paint_chrome_extras_(SampleApp *app,
     }
     if (app->dock_left && app->dock_layout.left.pane.w > 4) {
       TimuiRect lp = app->dock_layout.left.pane;
-      if (lp.w >= 14) {
-        TimuiCell *hc = timui_cells_get(buffer, lp.x + 1, lp.y);
-        int bx = lp.x + lp.w - (app->args.ascii ? 5 : 4);
-        int bw = app->args.ascii ? 4 : 3;
-        bool clear = (hc != NULL);
-        int k;
-        for (k = 0; clear && k < bw; ++k) {
-          TimuiCell *tc = timui_cells_get(buffer, bx + k, lp.y);
-          if (!tc || tc->codepoint != ' ' || tc->bg != hc->bg)
-            clear = false;
-        }
-        if (clear) {
-          TimuiStyle hst = {hc->fg, hc->bg, hc->attrs};
-          if (app->args.ascii) {
-            timui_draw_text(buffer, bx, lp.y, (TimuiStr){"[<-]", 4}, hst);
-          } else {
-            TimuiStyle ast = {0x00aaaau, hst.bg, TIMUI_ATTR_BOLD};
-            timui_draw_text(buffer, bx, lp.y, (TimuiStr){"[\342\206\220]", 5},
-                            hst);
-            timui_draw_text(buffer, bx + 1, lp.y, (TimuiStr){"\342\206\220", 3},
-                            ast);
+      TimuiCell *hc = timui_cells_get(buffer, lp.x + 1, lp.y);
+      if (hc && hc->codepoint == 'W') {
+        if (lp.w >= 14) {
+          int bx = lp.x + lp.w - (app->args.ascii ? 5 : 4);
+          int bw = app->args.ascii ? 4 : 3;
+          bool clear = true;
+          int k;
+          for (k = lp.x + 10; clear && k < bx + bw; ++k) {
+            TimuiCell *tc = timui_cells_get(buffer, k, lp.y);
+            if (!tc || tc->codepoint != ' ' || tc->bg != hc->bg)
+              clear = false;
+          }
+          if (clear) {
+            TimuiStyle hst = {hc->fg, hc->bg, hc->attrs};
+            if (app->args.ascii) {
+              timui_draw_text(buffer, bx, lp.y, (TimuiStr){"[<-]", 4}, hst);
+            } else {
+              TimuiStyle ast = {0x00aaaau, hst.bg, TIMUI_ATTR_BOLD};
+              timui_draw_text(buffer, bx, lp.y, (TimuiStr){"[\342\206\220]", 5},
+                              hst);
+              timui_draw_text(buffer, bx + 1, lp.y,
+                              (TimuiStr){"\342\206\220", 3}, ast);
+            }
           }
         }
-      }
-      for (i = 0; i < app->file_count && (int)i + 1 < lp.h; ++i) {
-        if (app->files[i].text &&
-            timui_borland_text_dirty(app->files[i].text)) {
-          int tx = lp.x + lp.w - 2;
-          int ty = lp.y + 1 + (int)i;
-          if (tx > lp.x + 1 + (int)strlen(app->files[i].title)) {
-            TimuiCell *c = timui_cells_get(buffer, tx, ty);
-            if (c && c->codepoint == ' ') {
-              TimuiStyle s = {0xffff55u, c->bg, TIMUI_ATTR_BOLD};
-              timui_draw_text(buffer, tx, ty, (TimuiStr){"*", 1}, s);
+        for (i = 0; i < app->file_count && (int)i + 1 < lp.h; ++i) {
+          if (app->files[i].text &&
+              timui_borland_text_dirty(app->files[i].text)) {
+            int tx = lp.x + lp.w - 2;
+            int ty = lp.y + 1 + (int)i;
+            if (tx > lp.x + 1 + (int)strlen(app->files[i].title)) {
+              TimuiCell *c0 = timui_cells_get(buffer, lp.x, ty);
+              TimuiCell *c = timui_cells_get(buffer, tx, ty);
+              bool row_ok = c0 && c0->codepoint == ' ' && c &&
+                            c->codepoint == ' ' && c->bg == c0->bg;
+              int rx;
+              for (rx = lp.x + 1; row_ok && rx <= tx; ++rx) {
+                TimuiCell *rc = timui_cells_get(buffer, rx, ty);
+                if (!rc || rc->bg != c0->bg || rc->codepoint >= 0x2500u ||
+                    rc->codepoint == '|' || rc->codepoint == '+')
+                  row_ok = false;
+              }
+              if (row_ok) {
+                TimuiStyle s = {0xffff55u, c->bg, TIMUI_ATTR_BOLD};
+                timui_draw_text(buffer, tx, ty, (TimuiStr){"*", 1}, s);
+              }
             }
           }
         }
@@ -1408,14 +1436,7 @@ static uint64_t sample_revisions_(const SampleApp *app) {
 }
 
 static bool sample_status_is_transient_(const char *s) {
-  return s && s[0] &&
-         (s[0] == '[' || !strncmp(s, "Saved", 5) ||
-          !strncmp(s, "compiler:", 9) || !strncmp(s, "Run ", 4) ||
-          !strncmp(s, "Find", 4) || !strncmp(s, "Cancelled Search", 16) ||
-          !strncmp(s, "Replace All", 11) || !strncmp(s, "Opened", 6) ||
-          !strncmp(s, "Reopened", 8) || !strncmp(s, "Defined at", 10) ||
-          !strncmp(s, "Jumped to", 9) || !strncmp(s, "Breakpoint", 10) ||
-          !strncmp(s, "Debugger:", 9));
+  return s && s[0] && strncmp(s, "Unsaved changes", 15) != 0;
 }
 
 /* Controlled frame wiring. The facade owns ordered routing, editor hit math,
@@ -1513,7 +1534,7 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
   timui_borland_workbench_proposal_release(&proposal);
   if (app->run_supported && !app->modal && !app->error[0] &&
       sample_status_is_transient_(app->status) && app->status_set_ms > 0 &&
-      now_ms > app->status_set_ms + 3000u) {
+      now_ms > app->status_set_ms + 5000u) {
     app->status[0] = 0;
     timui_request_redraw(app->ui);
   }

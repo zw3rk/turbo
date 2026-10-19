@@ -23,6 +23,16 @@
 
 #include <limits.h>
 
+#ifndef TURBO_C_WEB_CALLOC
+#define TURBO_C_WEB_CALLOC calloc
+#endif
+#ifndef TURBO_C_WEB_MALLOC
+#define TURBO_C_WEB_MALLOC malloc
+#endif
+#ifndef TURBO_C_WEB_FREE
+#define TURBO_C_WEB_FREE free
+#endif
+
 enum { TURBO_C_WEB_RING_BYTES = 1024 * 1024 };
 static const char turbo_c_web_hello_[] =
     "#include <stdio.h>\n\n"
@@ -140,12 +150,12 @@ static void turbo_c_web_release_(TurboCWebSession *session) {
   session->stopped = true;
   if (session->app) {
     sample_cleanup_(session->app);
-    free(session->app);
+    TURBO_C_WEB_FREE(session->app);
     session->app = NULL;
   }
-  free(session->ring);
+  TURBO_C_WEB_FREE(session->ring);
   session->ring = NULL;
-  free(session);
+  TURBO_C_WEB_FREE(session);
 }
 
 uintptr_t turbo_c_start(int cols, int rows) {
@@ -161,12 +171,25 @@ uintptr_t turbo_c_start(int cols, int rows) {
 #if defined(__wasm32__)
   _Static_assert(sizeof(void *) == 4u, "Turbo C web ABI requires wasm32");
 #endif
-  session = (TurboCWebSession *)calloc(1u, sizeof *session);
-  app = (SampleApp *)calloc(1u, sizeof *app);
-  if (!session || !app)
-    goto failed;
+  session = (TurboCWebSession *)TURBO_C_WEB_CALLOC(1u, sizeof *session);
+  if (!session)
+    return (uintptr_t)0;
+  app = (SampleApp *)TURBO_C_WEB_CALLOC(1u, sizeof *app);
+  if (!app) {
+    TURBO_C_WEB_FREE(session);
+    return (uintptr_t)0;
+  }
   session->app = app;
-  session->ring = (unsigned char *)malloc(TURBO_C_WEB_RING_BYTES);
+  /* Cleanup sentinels must be established before the next allocation can
+   * fail, even though this build's cleanup never closes native descriptors. */
+  app->job = TURBO_C_JOB_INIT;
+  app->ed.job = TURBO_C_JOB_INIT;
+  app->lsp_job = TURBO_C_JOB_INIT;
+  app->dbg.job = TURBO_C_JOB_INIT;
+  app->run = TURBO_C_RUN_INIT;
+  app->input_pipe[0] = -1;
+  app->input_pipe[1] = -1;
+  session->ring = (unsigned char *)TURBO_C_WEB_MALLOC(TURBO_C_WEB_RING_BYTES);
   if (!session->ring)
     goto failed;
   session->cols = cols;
@@ -177,13 +200,6 @@ uintptr_t turbo_c_start(int cols, int rows) {
     goto failed;
   app->lang_override = NULL;
   app->turbo = profile->has_toolchain;
-  app->job = TURBO_C_JOB_INIT;
-  app->ed.job = TURBO_C_JOB_INIT;
-  app->lsp_job = TURBO_C_JOB_INIT;
-  app->dbg.job = TURBO_C_JOB_INIT;
-  app->run = TURBO_C_RUN_INIT;
-  app->input_pipe[0] = -1;
-  app->input_pipe[1] = -1;
   app->tty_session = true;
   app->run_supported = true;
   if (!turbo_c_web_seed_fs_())
@@ -213,7 +229,7 @@ failed:
       session->app = app;
     turbo_c_web_release_(session);
   } else {
-    free(app);
+    TURBO_C_WEB_FREE(app);
   }
   return (uintptr_t)0;
 }

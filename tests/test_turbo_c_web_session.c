@@ -3,6 +3,34 @@
 #define _POSIX_C_SOURCE 200809L
 #define _XOPEN_SOURCE 700
 #define _DARWIN_C_SOURCE
+#include <stdlib.h>
+
+static int web_alloc_calls;
+static int web_alloc_frees;
+static int web_fail_call = -1;
+
+static int web_should_fail_(void) {
+  int call = web_alloc_calls++;
+  return call == web_fail_call;
+}
+
+static void *web_test_calloc_(size_t count, size_t size) {
+  return web_should_fail_() ? NULL : calloc(count, size);
+}
+
+static void *web_test_malloc_(size_t size) {
+  return web_should_fail_() ? NULL : malloc(size);
+}
+
+static void web_test_free_(void *ptr) {
+  if (ptr)
+    ++web_alloc_frees;
+  free(ptr);
+}
+
+#define TURBO_C_WEB_CALLOC web_test_calloc_
+#define TURBO_C_WEB_MALLOC web_test_malloc_
+#define TURBO_C_WEB_FREE web_test_free_
 #include "../../examples/turbo_c_web.c"
 
 #include <assert.h>
@@ -62,6 +90,18 @@ int main(void) {
       "    return 0;\n"
       "}\n";
   static const char edited[] = "int main(void) { return 7; }\n";
+  int fail_at;
+  for (fail_at = 0; fail_at < 3; ++fail_at) {
+    web_alloc_calls = 0;
+    web_alloc_frees = 0;
+    web_fail_call = fail_at;
+    assert(turbo_c_start(80, 22) == 0);
+    assert(web_alloc_calls == fail_at + 1);
+    assert(web_alloc_frees == fail_at);
+  }
+  web_alloc_calls = 0;
+  web_alloc_frees = 0;
+  web_fail_call = -1;
   assert(getcwd(old_cwd, sizeof old_cwd) != NULL);
   assert(mkdtemp(temp_dir) != NULL);
   assert(chdir(temp_dir) == 0);

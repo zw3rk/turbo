@@ -451,6 +451,11 @@ static void sample_message_(SampleApp *app, const char *message, bool failed) {
   if (app->ui)
     timui_request_redraw(app->ui);
 }
+static inline void sample_msg_and_log_(SampleApp *app, const char *msg,
+                                       bool failed) {
+  sample_message_(app, msg, failed);
+  sample_log_message_(app, msg);
+}
 static int sample_model_(SampleApp *app, SampleModel *out) {
   TimuiBorlandWorkbenchEditorModel value;
   timui_borland_scratch_reset(&app->scratch);
@@ -828,10 +833,8 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
     return 0;
   }
   model->views[model->value.view_count - 1u].options.gutter = false;
-  /* Save As and Open are Light Gray cards with OK and Cancel buttons: a
-   * close box and a title, no zoom, resize or scrollbars. Search keeps the
-   * blue window; interactive Help uses cyan styling. Selected per command,
-   * not per scope. */
+  /* Modal dialogs use Light Gray cards (close box and title, no zoom, resize
+   * or scrollbars); interactive Help uses cyan window styling. */
   if (card)
     model->views[model->value.view_count - 1u].frame_flags =
         TIMUI_BORLAND_FRAME_CLOSE | TIMUI_BORLAND_FRAME_CARD;
@@ -1068,8 +1071,7 @@ static int sample_job_poll_(SampleApp *app) {
                          app->compile_exit);
           msg = message;
         }
-        sample_message_(app, msg, failed);
-        sample_log_message_(app, msg);
+        sample_msg_and_log_(app, msg, failed);
         if (app->run_supported)
           app->dock_bottom = true;
         sample_run_artifact_remove_(app);

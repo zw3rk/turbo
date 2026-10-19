@@ -462,26 +462,19 @@ static int sample_dock_paint_(SampleApp *app, TimuiFrame *frame) {
         const TimuiBorlandBorderGlyphs *bglyphs;
         size_t inner_w = (size_t)(box.w - 2);
 
-        if (app->ed.input_focused) {
-          if (timui_borland_part_style(
-                  &app->context, &app->style, TIMUI_BORLAND_PART_BORDER_ACTIVE,
-                  0, NULL, NULL, NULL, &box_border) != TIMUI_BORLAND_OK ||
-              timui_borland_part_style(&app->context, &app->style,
-                                       TIMUI_BORLAND_PART_TEXT, 0, NULL, NULL,
-                                       NULL, &box_text) != TIMUI_BORLAND_OK)
-            return 0;
-          bglyphs = &app->style.appearance.border_active;
-        } else {
-          if (timui_borland_part_style(&app->context, &app->style,
-                                       TIMUI_BORLAND_PART_BORDER_INACTIVE, 0,
-                                       NULL, NULL, NULL,
-                                       &box_border) != TIMUI_BORLAND_OK ||
-              timui_borland_part_style(
-                  &app->context, &app->style, TIMUI_BORLAND_PART_SURFACE, 0,
-                  NULL, NULL, NULL, &box_text) != TIMUI_BORLAND_OK)
-            return 0;
-          bglyphs = &app->style.appearance.border_inactive;
-        }
+        bool foc = app->ed.input_focused;
+        bglyphs = foc ? &app->style.appearance.border_active
+                      : &app->style.appearance.border_inactive;
+        if (timui_borland_part_style(&app->context, &app->style,
+                                     foc ? TIMUI_BORLAND_PART_BORDER_ACTIVE
+                                         : TIMUI_BORLAND_PART_BORDER_INACTIVE,
+                                     0, NULL, NULL, NULL,
+                                     &box_border) != TIMUI_BORLAND_OK ||
+            timui_borland_part_style(
+                &app->context, &app->style,
+                foc ? TIMUI_BORLAND_PART_TEXT : TIMUI_BORLAND_PART_SURFACE, 0,
+                NULL, NULL, NULL, &box_text) != TIMUI_BORLAND_OK)
+          return 0;
 
         sample_draw_box_(cells, box, bglyphs, box_border.style, &box_text.style,
                          box.w > 10 ? (TimuiStr){" Ask Ed ", 8}
@@ -677,39 +670,29 @@ static void sample_ed_poll_(SampleApp *app) {
       timui_request_redraw(app->ui);
   }
   if (app->ed.job.state == TURBO_C_JOB_DONE) {
-    if (app->ed.job.outcome == TURBO_C_JOB_TIMED_OUT) {
-      sample_log_message_(app, "Ed: request timed out");
-      if (!app->ed.text[0]) {
-        static const char msg[] = "Ed: request timed out";
-        memcpy(app->ed.text, msg, sizeof(msg));
-        app->ed.len = sizeof(msg) - 1u;
-      }
-      if (app->run_supported)
-        app->dock_bottom = true;
-    } else if (app->ed.job.outcome == TURBO_C_JOB_CANCELLED) {
-      sample_log_message_(app, "Ed: request cancelled");
-    } else if (app->ed.job.outcome == TURBO_C_JOB_IO_FAILED) {
-      sample_log_message_(app, "Ed: I/O failure");
-      if (!app->ed.text[0]) {
-        static const char msg[] = "Ed: I/O failure";
-        memcpy(app->ed.text, msg, sizeof(msg));
-        app->ed.len = sizeof(msg) - 1u;
-      }
-      if (app->run_supported)
-        app->dock_bottom = true;
-    } else if (app->ed.job.outcome == TURBO_C_JOB_EXITED &&
-               app->ed.job.exit_code != 0) {
-      char msg[128];
-      (void)snprintf(msg, sizeof msg, "Ed: exited with code %d",
+    const char *err = NULL;
+    char exit_msg[64];
+    if (app->ed.job.outcome == TURBO_C_JOB_TIMED_OUT)
+      err = "Ed: request timed out";
+    else if (app->ed.job.outcome == TURBO_C_JOB_CANCELLED)
+      err = "Ed: request cancelled";
+    else if (app->ed.job.outcome == TURBO_C_JOB_IO_FAILED)
+      err = "Ed: I/O failure";
+    else if (app->ed.job.outcome == TURBO_C_JOB_EXITED &&
+             app->ed.job.exit_code != 0) {
+      (void)snprintf(exit_msg, sizeof exit_msg, "Ed: exited with code %d",
                      app->ed.job.exit_code);
-      sample_log_message_(app, msg);
-      if (!app->ed.text[0]) {
-        size_t mlen = strlen(msg);
-        memcpy(app->ed.text, msg, mlen + 1u);
-        app->ed.len = mlen;
+      err = exit_msg;
+    }
+    if (err) {
+      sample_log_message_(app, err);
+      if (app->ed.job.outcome != TURBO_C_JOB_CANCELLED) {
+        if (!app->ed.text[0])
+          app->ed.len =
+              (size_t)snprintf(app->ed.text, sizeof app->ed.text, "%s", err);
+        if (app->run_supported)
+          app->dock_bottom = true;
       }
-      if (app->run_supported)
-        app->dock_bottom = true;
     }
     if (app->ed.len == 0) {
       static const char no_resp[] = "(No response received)";

@@ -15,6 +15,8 @@ static int sample_demo_matches_(SampleApp *app, const char *prefix, bool disk) {
   TimuiBorlandTextSnapshot baseline, current;
   BorlandSampleBytes bytes = BORLAND_SAMPLE_BYTES_INIT;
   size_t n = strlen(prefix);
+  const char *ptr;
+  size_t len;
   int ok;
   if (!app->file_count ||
       timui_borland_text_owned_snapshot(app->demo.baseline, &baseline) !=
@@ -22,20 +24,17 @@ static int sample_demo_matches_(SampleApp *app, const char *prefix, bool disk) {
       timui_borland_text_snapshot(app->files[0].text, &current) !=
           TIMUI_BORLAND_OK)
     return 0;
-  if (disk) {
-    if (borland_sample_read_file(app->files[0].path, 0, &bytes) != TURBO_C_OK)
-      return 0;
-    ok = bytes.len == baseline.length + n &&
-         (!n || !memcmp(bytes.ptr, prefix, n)) &&
-         (!baseline.length ||
-          !memcmp(bytes.ptr + n, baseline.bytes.ptr, baseline.length));
+  if (disk &&
+      borland_sample_read_file(app->files[0].path, 0, &bytes) != TURBO_C_OK)
+    return 0;
+  ptr = disk ? bytes.ptr : current.bytes.ptr;
+  len = disk ? bytes.len : current.length;
+  ok = len == baseline.length + n && (!n || !memcmp(ptr, prefix, n)) &&
+       (!baseline.length ||
+        !memcmp(ptr + n, baseline.bytes.ptr, baseline.length));
+  if (disk)
     borland_sample_bytes_free(&bytes);
-    return ok;
-  }
-  return current.length == baseline.length + n &&
-         (!n || !memcmp(current.bytes.ptr, prefix, n)) &&
-         (!baseline.length ||
-          !memcmp(current.bytes.ptr + n, baseline.bytes.ptr, baseline.length));
+  return ok;
 }
 static int sample_demo_shared_(SampleApp *app, const SampleModel *model) {
   TimuiBorlandTextSnapshot source;

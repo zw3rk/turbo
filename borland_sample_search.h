@@ -139,28 +139,26 @@ sample_paint_search_modal_(const SampleApp *app, TimuiCellBuffer *buffer,
       !mv->options.read_only && mw->rect.h == 7 && mw->rect.w >= 24 &&
       app->search.request) {
     const char *label = app->search.replacement ? "New text:" : "Text to find:";
-    if (label) {
-      int lx = mw->rect.x + 3;
-      int ly = mw->rect.y + 1;
-      size_t llen = strlen(label);
-      timui_draw_text(buffer, lx, ly, (TimuiStr){label, llen},
-                      SAMPLE_CARD_BASE_STYLE);
-      timui_draw_text(buffer, lx, ly, (TimuiStr){label, 1},
-                      SAMPLE_CARD_HOTKEY_STYLE);
-      if (app->search.request && app->search.replacement &&
-          app->search.query_len > 0 && mw->rect.w > 30) {
-        char find_info[64];
-        int fn = snprintf(
-            find_info, sizeof find_info, "(Find: %.*s)",
-            (int)(app->search.query_len > 20 ? 20 : app->search.query_len),
-            app->search.query);
-        if (fn > 0) {
-          size_t flen = (size_t)fn;
-          int fx = mw->rect.x + mw->rect.w - 3 - (int)flen;
-          if (fx > lx + (int)llen + 2)
-            timui_draw_text(buffer, fx, ly, (TimuiStr){find_info, flen},
-                            SAMPLE_CARD_BASE_STYLE);
-        }
+    int lx = mw->rect.x + 3;
+    int ly = mw->rect.y + 1;
+    size_t llen = strlen(label);
+    timui_draw_text(buffer, lx, ly, (TimuiStr){label, llen},
+                    SAMPLE_CARD_BASE_STYLE);
+    timui_draw_text(buffer, lx, ly, (TimuiStr){label, 1},
+                    SAMPLE_CARD_HOTKEY_STYLE);
+    if (app->search.replacement && app->search.query_len > 0 &&
+        mw->rect.w > 30) {
+      char find_info[64];
+      int fn = snprintf(
+          find_info, sizeof find_info, "(Find: %.*s)",
+          (int)(app->search.query_len > 20 ? 20 : app->search.query_len),
+          app->search.query);
+      if (fn > 0) {
+        size_t flen = (size_t)fn;
+        int fx = mw->rect.x + mw->rect.w - 3 - (int)flen;
+        if (fx > lx + (int)llen + 2)
+          timui_draw_text(buffer, fx, ly, (TimuiStr){find_info, flen},
+                          SAMPLE_CARD_BASE_STYLE);
       }
     }
   }

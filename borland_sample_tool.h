@@ -157,10 +157,10 @@ static int sample_tool_open_(SampleApp *app) {
         if (tw_ptr) {
           size_t tool_win = (size_t)(tw_ptr - model.windows);
           if (tool_win < model.value.workspace.window_count - 1u) {
-            size_t w;
             TimuiBorlandWindowState tw = *tw_ptr;
-            for (w = tool_win; w < model.value.workspace.window_count - 1u; ++w)
-              model.windows[w] = model.windows[w + 1u];
+            memmove(&model.windows[tool_win], &model.windows[tool_win + 1u],
+                    (model.value.workspace.window_count - 1u - tool_win) *
+                        sizeof(*model.windows));
             model.windows[model.value.workspace.window_count - 1u] = tw;
             sample_active_(&model, active);
             ++model.value.workspace.epoch;

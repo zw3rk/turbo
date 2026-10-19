@@ -1,4 +1,4 @@
-/* Help (F1) and About (Alt-I / System menu) modal dialogs, keybinding
+/* Help (F1) and About (System/Help menu) modal dialogs, keybinding
  * reference, and custom card rendering.
  * SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */

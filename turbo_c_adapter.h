@@ -418,10 +418,8 @@ static inline TurboCResult turbo_c_ed_job_start(TurboCJob *job, const char *bin,
     argv[7] = NULL;
     return turbo_c_spawn_argv_(job, argv, options, now_ms);
   } else {
-    char *py_args[3];
-    py_args[0] = (char *)resolved_bin;
-    py_args[1] = (char *)resolved_model;
-    py_args[2] = (char *)prompt;
+    char *py_args[] = {(char *)resolved_bin, (char *)resolved_model,
+                       (char *)prompt};
     return turbo_c_spawn_python_(job, py_ed_cli, py_args, 3, options, now_ms);
   }
 }
@@ -533,12 +531,9 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
                                : is_opencode_go ? "OPENCODE_API_KEY"
                                : is_anthropic   ? "ANTHROPIC_API_KEY"
                                                 : "OPENAI_API_KEY";
-    char *py_args[5];
-    py_args[0] = (char *)mode_str;
-    py_args[1] = (char *)resolved_ep;
-    py_args[2] = (char *)resolved_mod;
-    py_args[3] = (char *)resolved_key;
-    py_args[4] = (char *)prompt;
+    char *py_args[] = {(char *)mode_str, (char *)resolved_ep,
+                       (char *)resolved_mod, (char *)resolved_key,
+                       (char *)prompt};
     return turbo_c_spawn_python_(job, py_ed_http, py_args, 5, options, now_ms);
   }
 
@@ -692,20 +687,14 @@ static inline TurboCResult turbo_c_lsp_query_start_lang(
       "  pass\n";
   const char *bin = (lsp_bin && lsp_bin[0]) ? lsp_bin : "clangd";
   const char *lang = (lang_id && lang_id[0]) ? lang_id : "c";
-  char line_arg[32], col_arg[32];
-  char *py_args[6];
-
   if (!mode || !mode[0] || !turbo_c_path_valid_(source_path))
     return TURBO_C_INVALID_ARGUMENT;
 
+  char line_arg[32], col_arg[32];
   (void)snprintf(line_arg, sizeof line_arg, "%zu", line0);
   (void)snprintf(col_arg, sizeof col_arg, "%zu", utf16_col0);
-  py_args[0] = (char *)bin;
-  py_args[1] = (char *)lang;
-  py_args[2] = (char *)mode;
-  py_args[3] = (char *)source_path;
-  py_args[4] = line_arg;
-  py_args[5] = col_arg;
+  char *py_args[] = {(char *)bin,         (char *)lang, (char *)mode,
+                     (char *)source_path, line_arg,     col_arg};
   return turbo_c_spawn_python_(job, py_lsp, py_args, 6, options, now_ms);
 }
 

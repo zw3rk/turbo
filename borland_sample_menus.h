@@ -206,7 +206,6 @@ static void sample_menu_config_(const SampleApp *app,
       {SAMPLE_DOCK_LEFT, 0, TIMUI_KEY_UNKNOWN, '0', TIMUI_MOD_ALT, false},
       {SAMPLE_DOCK_RIGHT, 0, TIMUI_KEY_UNKNOWN, 'e', TIMUI_MOD_ALT, false},
       {SAMPLE_ASK_ED, 0, TIMUI_KEY_UNKNOWN, 'a', TIMUI_MOD_ALT, false},
-      /* Alt-M toggles Bottom Dock (Messages). */
       {SAMPLE_DOCK_BOTTOM, 0, TIMUI_KEY_UNKNOWN, 'm', TIMUI_MOD_ALT, false},
       {TIMUI_BORLAND_COMMAND_NEXT_WINDOW, 0, TIMUI_KEY_UNKNOWN, 'n',
        TIMUI_MOD_ALT, false},

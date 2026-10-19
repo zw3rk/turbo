@@ -5,261 +5,19 @@
 #ifndef TIMUI_BORLAND_SAMPLE_INTELLIGENCE_H
 #define TIMUI_BORLAND_SAMPLE_INTELLIGENCE_H
 
-static bool sample_intel_is_ident_start_(char c) {
-  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+#include "borland_sample_languages.h"
+
+static inline const SampleWorkbenchProfile *
+sample_app_profile_(const SampleApp *app) {
+  if (app && app->profile)
+    return app->profile;
+  return (app && app->turbo) ? &sample_profile_turbo_c_
+                             : &sample_profile_editor_;
 }
-
-static bool sample_intel_is_ident_char_(char c) {
-  return sample_intel_is_ident_start_(c) || (c >= '0' && c <= '9');
-}
-
-static inline size_t sample_skip_ws_(const char *line, size_t len, size_t pos) {
-  while (pos < len && (line[pos] == ' ' || line[pos] == '\t'))
-    ++pos;
-  return pos;
-}
-
-static inline size_t sample_scan_ident_(const char *line, size_t len,
-                                        size_t pos, bool (*is_char)(char)) {
-  while (pos < len && is_char(line[pos]))
-    ++pos;
-  return pos;
-}
-
-static inline bool sample_kw_match_(const char *s, size_t len,
-                                    const char *const *kw, size_t count) {
-  size_t i;
-  if (!s || !len || !kw)
-    return false;
-  for (i = 0; i < count; ++i) {
-    if (kw[i] && strlen(kw[i]) == len && !memcmp(s, kw[i], len))
-      return true;
-  }
-  return false;
-}
-
-static const char *const sample_c11_keywords_[] = {
-    "include",  "define",   "ifdef",   "ifndef", "endif",  "pragma", "struct",
-    "typedef",  "enum",     "union",   "static", "inline", "const",  "unsigned",
-    "uint64_t", "uint32_t", "size_t",  "int",    "char",   "void",   "bool",
-    "true",     "false",    "NULL",    "return", "sizeof", "switch", "case",
-    "break",    "continue", "default", "while",  "for",    "if",     "else"};
-
-static bool sample_intel_is_c_keyword_(const char *s, size_t len) {
-  return sample_kw_match_(s, len, sample_c11_keywords_,
-                          sizeof(sample_c11_keywords_) /
-                              sizeof(sample_c11_keywords_[0]));
-}
-
-static void sample_intel_copy_trimmed_(char *dst, size_t cap, const char *src,
-                                       size_t len) {
-  size_t i = 0, j = 0;
-  bool last_space = true;
-  if (!cap)
-    return;
-  while (i < len && j + 1 < cap) {
-    char c = src[i++];
-    if (c == '\r' || c == '\n' || c == '\t' || c == ' ') {
-      if (!last_space && j + 1 < cap) {
-        dst[j++] = ' ';
-        last_space = true;
-      }
-    } else if ((unsigned char)c >= 0x20) {
-      dst[j++] = c;
-      last_space = false;
-    }
-  }
-  if (j > 0 && dst[j - 1] == ' ')
-    --j;
-  dst[j] = '\0';
-}
-
-static inline void sample_symbol_push_(SampleSymbol *out, size_t *count,
-                                       size_t cap, const char *name,
-                                       size_t name_len, const char *sig,
-                                       size_t sig_len, size_t line,
-                                       size_t byte_offset,
-                                       SampleSymbolKind kind) {
-  SampleSymbol *sym;
-  size_t nlen;
-  if (!out || !count || *count >= cap || !name || !name_len)
-    return;
-  sym = &out[(*count)++];
-  nlen = name_len < sizeof(sym->name) - 1u ? name_len : sizeof(sym->name) - 1u;
-  memcpy(sym->name, name, nlen);
-  sym->name[nlen] = '\0';
-  sample_intel_copy_trimmed_(sym->signature, sizeof(sym->signature), sig,
-                             sig_len);
-  sym->line = line;
-  sym->byte_offset = byte_offset;
-  sym->kind = kind;
-}
-
-static inline bool sample_symbol_is_dup_(const SampleSymbol *out, size_t count,
-                                         const char *name, size_t len) {
-  return count > 0 && strlen(out[count - 1].name) == len &&
-         !memcmp(out[count - 1].name, name, len);
-}
-
-typedef struct {
-  const TimuiBorlandTextSnapshot *snap;
-  size_t next_idx, line_idx, lstart, len, indent;
-  const char *line;
-} SampleLineIter;
-
-static inline bool sample_line_next_(SampleLineIter *it) {
-  if (!it || !it->snap || !it->snap->bytes.ptr)
-    return false;
-  while (it->next_idx < it->snap->line_count) {
-    size_t idx = it->next_idx++, lstart = 0, lend = 0, ldend = 0;
-    if (timui_borland_text_line(it->snap, idx, &lstart, &lend, &ldend) !=
-        TIMUI_BORLAND_OK)
-      continue;
-    it->line_idx = idx;
-    it->lstart = lstart;
-    it->line = it->snap->bytes.ptr + lstart;
-    it->len = lend - lstart;
-    it->indent = sample_skip_ws_(it->line, it->len, 0);
-    return true;
-  }
-  return false;
-}
-
-/* Fast structural AST / symbol outline parser for C11 source buffers.
- * Populates up to `cap` symbols in `out` and returns the count. */
-static size_t sample_outline_parse_(const TimuiBorlandTextSnapshot *snap,
-                                    SampleSymbol *out, size_t cap) {
-  size_t count = 0;
-  int brace_depth = 0;
-  bool in_block_comment = false;
-  SampleLineIter it = {snap, 0, 0, 0, 0, 0, NULL};
-  if (!snap || !snap->bytes.ptr || !out || !cap)
-    return 0;
-  while (count < cap && sample_line_next_(&it)) {
-    /* Preprocessor directives at top level or indented */
-    if (!in_block_comment && it.indent < it.len && it.line[it.indent] == '#') {
-      size_t d = sample_skip_ws_(it.line, it.len, it.indent + 1);
-      if (d + 6 <= it.len && !memcmp(it.line + d, "define", 6) &&
-          (d + 6 == it.len || it.line[d + 6] == ' ' ||
-           it.line[d + 6] == '\t')) {
-        d = sample_skip_ws_(it.line, it.len, d + 6);
-        if (d < it.len && sample_intel_is_ident_start_(it.line[d])) {
-          size_t id_start = d;
-          d = sample_scan_ident_(it.line, it.len, d,
-                                 sample_intel_is_ident_char_);
-          sample_symbol_push_(out, &count, cap, it.line + id_start,
-                              d - id_start, it.line + it.indent,
-                              it.len - it.indent, it.line_idx,
-                              it.lstart + id_start, SAMPLE_SYM_MACRO);
-        }
-      }
-    }
-    /* Top-level C declarations and function definitions (brace_depth == 0). */
-    if (!in_block_comment && brace_depth == 0 && it.indent == 0 && it.len > 0 &&
-        it.line[0] != '#' &&
-        !(it.len >= 2 && it.line[0] == '/' && it.line[1] == '/') &&
-        !(it.len >= 2 && it.line[0] == '/' && it.line[1] == '*')) {
-      /* Check struct / enum / typedef */
-      size_t tok = 0;
-      if (it.len >= 7 && !memcmp(it.line, "typedef", 7) &&
-          (it.line[7] == ' ' || it.line[7] == '\t')) {
-        tok = sample_skip_ws_(it.line, it.len, 7);
-      }
-      if ((tok + 6 < it.len && !memcmp(it.line + tok, "struct", 6) &&
-           (it.line[tok + 6] == ' ' || it.line[tok + 6] == '\t')) ||
-          (tok + 4 < it.len && !memcmp(it.line + tok, "enum", 4) &&
-           (it.line[tok + 4] == ' ' || it.line[tok + 4] == '\t'))) {
-        bool is_enum = (it.line[tok] == 'e');
-        tok = sample_skip_ws_(it.line, it.len, tok + (is_enum ? 4 : 6));
-        if (tok < it.len && sample_intel_is_ident_start_(it.line[tok])) {
-          size_t id_start = tok;
-          tok = sample_scan_ident_(it.line, it.len, tok,
-                                   sample_intel_is_ident_char_);
-          sample_symbol_push_(out, &count, cap, it.line + id_start,
-                              tok - id_start, it.line, it.len, it.line_idx,
-                              it.lstart + id_start,
-                              is_enum ? SAMPLE_SYM_ENUM : SAMPLE_SYM_STRUCT);
-        }
-      } else {
-        /* Check for top-level function definition: identifier followed by '('.
-         */
-        const char *paren = (const char *)memchr(it.line, '(', it.len);
-        const char *semi = (const char *)memchr(it.line, ';', it.len);
-        const char *eq = (const char *)memchr(it.line, '=', it.len);
-        if (paren && (!semi || semi > paren) && (!eq || eq > paren)) {
-          size_t name_end = (size_t)(paren - it.line);
-          while (name_end > 0 && (it.line[name_end - 1] == ' ' ||
-                                  it.line[name_end - 1] == '\t'))
-            --name_end;
-          size_t name_start = name_end;
-          while (name_start > 0 &&
-                 sample_intel_is_ident_char_(it.line[name_start - 1]))
-            --name_start;
-          if (name_end > name_start &&
-              sample_intel_is_ident_start_(it.line[name_start]) &&
-              !sample_intel_is_c_keyword_(it.line + name_start,
-                                          name_end - name_start)) {
-            sample_symbol_push_(out, &count, cap, it.line + name_start,
-                                name_end - name_start, it.line, it.len,
-                                it.line_idx, it.lstart + name_start,
-                                SAMPLE_SYM_FUNCTION);
-          }
-        }
-      }
-    }
-    /* Update brace depth & comment state across the line */
-    {
-      size_t i;
-      bool in_str = false, in_chr = false;
-      for (i = 0; i < it.len; ++i) {
-        char c = it.line[i];
-        char next = (i + 1 < it.len) ? it.line[i + 1] : '\0';
-        if (in_block_comment) {
-          if (c == '*' && next == '/') {
-            in_block_comment = false;
-            ++i;
-          }
-          continue;
-        }
-        if (in_str) {
-          if (c == '\\' && i + 1 < it.len)
-            ++i;
-          else if (c == '"')
-            in_str = false;
-          continue;
-        }
-        if (in_chr) {
-          if (c == '\\' && i + 1 < it.len)
-            ++i;
-          else if (c == '\'')
-            in_chr = false;
-          continue;
-        }
-        if (c == '/' && next == '/')
-          break;
-        if (c == '/' && next == '*') {
-          in_block_comment = true;
-          ++i;
-          continue;
-        }
-        if (c == '"')
-          in_str = true;
-        else if (c == '\'')
-          in_chr = true;
-        else if (c == '{')
-          ++brace_depth;
-        else if (c == '}' && brace_depth > 0)
-          --brace_depth;
-      }
-    }
-  }
-  return count;
-}
-
-static const char *sample_symbol_kind_tag_(SampleSymbolKind kind) {
-  static const char *const tags[] = {"fn",   "struct", "enum",
-                                     "type", "macro",  "hdr"};
-  return (size_t)kind < sizeof(tags) / sizeof(tags[0]) ? tags[kind] : "sym";
+static inline const SampleLanguageProfile *
+sample_app_language_(const SampleApp *app, const char *path) {
+  return sample_workbench_language_for_path_(
+      sample_app_profile_(app), app ? app->lang_override : NULL, path);
 }
 
 static size_t sample_intel_word_at_lang_(const SampleLanguageProfile *lang,
@@ -300,78 +58,6 @@ static size_t sample_intel_word_at_lang_(const SampleLanguageProfile *lang,
   }
   return len;
 }
-
-/* Standard C11 and POSIX library quick-reference for Hover and Completion. */
-
-static const SampleStdDoc sample_std_docs_[] = {
-    {"printf", "int printf(const char *fmt, ...) — <stdio.h> Formatted output"},
-    {"fprintf", "int fprintf(FILE *stream, const char *fmt, ...) — <stdio.h> "
-                "Stream output"},
-    {"snprintf", "int snprintf(char *buf, size_t size, const char *fmt, ...) — "
-                 "<stdio.h> Bounded format"},
-    {"puts", "int puts(const char *s) — <stdio.h> Write string and newline"},
-    {"fgets",
-     "char *fgets(char *s, int size, FILE *stream) — <stdio.h> Read line"},
-    {"fopen",
-     "FILE *fopen(const char *path, const char *mode) — <stdio.h> Open stream"},
-    {"fclose", "int fclose(FILE *stream) — <stdio.h> Close stream"},
-    {"fread", "size_t fread(void *ptr, size_t size, size_t nmemb, FILE "
-              "*stream) — <stdio.h>"},
-    {"fwrite", "size_t fwrite(const void *ptr, size_t size, size_t nmemb, FILE "
-               "*stream) — <stdio.h>"},
-    {"malloc", "void *malloc(size_t size) — <stdlib.h> Allocate heap memory"},
-    {"calloc", "void *calloc(size_t nmemb, size_t size) — <stdlib.h> "
-               "Zero-initialized allocation"},
-    {"realloc", "void *realloc(void *ptr, size_t size) — <stdlib.h> Resize "
-                "heap allocation"},
-    {"free", "void free(void *ptr) — <stdlib.h> Release heap memory"},
-    {"exit", "void exit(int status) — <stdlib.h> Terminate process"},
-    {"abort", "void abort(void) — <stdlib.h> Abnormal process termination"},
-    {"getenv",
-     "char *getenv(const char *name) — <stdlib.h> Read environment variable"},
-    {"memcpy", "void *memcpy(void *dst, const void *src, size_t n) — "
-               "<string.h> Copy bytes"},
-    {"memmove", "void *memmove(void *dst, const void *src, size_t n) — "
-                "<string.h> Overlap-safe copy"},
-    {"memset",
-     "void *memset(void *s, int c, size_t n) — <string.h> Fill memory"},
-    {"memcmp", "int memcmp(const void *s1, const void *s2, size_t n) — "
-               "<string.h> Compare bytes"},
-    {"strlen", "size_t strlen(const char *s) — <string.h> String byte length"},
-    {"strcmp",
-     "int strcmp(const char *s1, const char *s2) — <string.h> Compare strings"},
-    {"strncmp", "int strncmp(const char *s1, const char *s2, size_t n) — "
-                "<string.h> Bounded compare"},
-    {"strchr",
-     "char *strchr(const char *s, int c) — <string.h> Locate char in string"},
-    {"strstr", "char *strstr(const char *haystack, const char *needle) — "
-               "<string.h> Locate substring"},
-    {"assert",
-     "void assert(scalar expression) — <assert.h> Diagnostic assertion"},
-    {"main", "int main(int argc, char **argv) — Program entry point"}};
-
-static const char *const sample_c11_extensions_[] = {".c", ".h", NULL};
-static const char *const sample_c11_aliases_[] = {
-    BORLAND_SAMPLE_LANG_C11_ALIASES, NULL};
-
-static const SampleLanguageProfile sample_language_c11_ = {
-    "C11",
-    "c",
-    "clangd",
-    "CC",
-    "cc",
-    "CFLAGS",
-    "lldb",
-    sample_c11_extensions_,
-    sample_c11_aliases_,
-    sample_intel_is_ident_start_,
-    sample_intel_is_ident_char_,
-    timui_borland_syntax_c,
-    sample_outline_parse_,
-    sample_std_docs_,
-    sizeof(sample_std_docs_) / sizeof(sample_std_docs_[0]),
-    sample_c11_keywords_,
-    sizeof(sample_c11_keywords_) / sizeof(sample_c11_keywords_[0])};
 
 static void sample_complete_push_(const char *cand, size_t cand_len,
                                   const char *prefix, size_t prefix_len,
@@ -596,28 +282,12 @@ sample_diagnostics_decorations_(const SampleApp *app, const SampleFile *file,
   return count;
 }
 
-#include "borland_sample_languages.h"
-
-static inline const SampleWorkbenchProfile *
-sample_app_profile_(const SampleApp *app) {
-  if (app && app->profile)
-    return app->profile;
-  return (app && app->turbo) ? &sample_profile_turbo_c_
-                             : &sample_profile_editor_;
-}
-static inline const SampleLanguageProfile *
-sample_app_language_(const SampleApp *app, const char *path) {
-  return sample_workbench_language_for_path_(
-      sample_app_profile_(app), app ? app->lang_override : NULL, path);
-}
-
 static void sample_lsp_poll_(SampleApp *app) {
   if (app->lsp_job.state == TURBO_C_JOB_IDLE)
     return;
   TurboCResult poll_res = turbo_c_job_poll(&app->lsp_job, timui_now_ms());
   if (poll_res == TURBO_C_IO_ERROR) {
-    sample_message_(app, "LSP poll: I/O failure", true);
-    sample_log_message_(app, "LSP poll: I/O failure");
+    sample_msg_and_log_(app, "LSP poll: I/O failure", true);
   }
   if (app->lsp_job.state == TURBO_C_JOB_DONE) {
     if (app->lsp_job.output_len > 0) {
@@ -631,8 +301,7 @@ static void sample_lsp_poll_(SampleApp *app) {
         if (!strncmp(clean, "DEF:", 4)) {
           char msg[256];
           (void)snprintf(msg, sizeof msg, "LSP definition: %s", clean + 4);
-          sample_message_(app, msg, false);
-          sample_log_message_(app, msg);
+          sample_msg_and_log_(app, msg, false);
         } else {
           char first_line[160];
           size_t fl = 0;
@@ -657,8 +326,7 @@ static void sample_dbg_poll_(SampleApp *app) {
     return;
   TurboCResult poll_res = turbo_c_job_poll(&app->dbg.job, timui_now_ms());
   if (poll_res == TURBO_C_IO_ERROR) {
-    sample_message_(app, "Debugger poll: I/O failure", true);
-    sample_log_message_(app, "Debugger poll: I/O failure");
+    sample_msg_and_log_(app, "Debugger poll: I/O failure", true);
   }
   if (app->dbg.job.state == TURBO_C_JOB_DONE) {
     if (app->dbg.job.output_len > 0) {
@@ -951,8 +619,9 @@ static void sample_paint_outline_modal_(const SampleApp *app,
         int rx = mw->rect.x + 3;
         int rw = mw->rect.w - 6;
         int ln =
-            snprintf(line_buf, sizeof line_buf, "%s L%-4zu %s",
+            snprintf(line_buf, sizeof line_buf, "%s L%-4zu [%s] %s",
                      is_sel ? ">" : " ", app->outline.symbols[idx].line + 1u,
+                     sample_symbol_kind_tag_(app->outline.symbols[idx].kind),
                      app->outline.symbols[idx].signature);
         timui_draw_fill(buffer, (TimuiRect){rx, ry, rw, 1}, st);
         if (ln > 0) {
@@ -1160,8 +829,7 @@ static int sample_goto_def_(SampleApp *app, SampleModel *model,
     sample_editor_reveal_offset_(app, ctx.view, &ctx.snap, ctx.sym.byte_offset);
     (void)snprintf(msg, sizeof msg, "Defined at %s:%zu — %s", ctx.file->title,
                    ctx.sym.line + 1u, ctx.sym.signature);
-    sample_message_(app, msg, false);
-    sample_log_message_(app, msg);
+    sample_msg_and_log_(app, msg, false);
     return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
   }
   char msg[128];
@@ -1191,15 +859,13 @@ static int sample_hover_(SampleApp *app, SampleModel *model,
     (void)snprintf(msg, sizeof msg, "[%s] %s (line %zu)",
                    sample_symbol_kind_tag_(ctx.sym.kind), ctx.sym.signature,
                    ctx.sym.line + 1u);
-    sample_message_(app, msg, false);
-    sample_log_message_(app, msg);
+    sample_msg_and_log_(app, msg, false);
     return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
   }
   if (ctx.lang && ctx.lang->builtin_docs) {
     for (size_t i = 0; i < ctx.lang->builtin_doc_count; ++i) {
       if (!strcmp(ctx.lang->builtin_docs[i].name, ctx.word)) {
-        sample_message_(app, ctx.lang->builtin_docs[i].signature, false);
-        sample_log_message_(app, ctx.lang->builtin_docs[i].signature);
+        sample_msg_and_log_(app, ctx.lang->builtin_docs[i].signature, false);
         return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
       }
     }
@@ -1239,13 +905,7 @@ static int sample_outline_open_(SampleApp *app, SampleModel *model,
     at = strlen(body);
   } else {
     for (i = 0; i < scount; ++i) {
-      char raw_sig[128];
       const char *tag = sample_symbol_kind_tag_(app->outline.symbols[i].kind);
-      (void)snprintf(raw_sig, sizeof raw_sig, "%s",
-                     app->outline.symbols[i].signature);
-      (void)snprintf(app->outline.symbols[i].signature,
-                     sizeof app->outline.symbols[i].signature, "[%s] %s", tag,
-                     raw_sig);
       int n = snprintf(body + at, sizeof body - at, " L%-4zu %-7s %s\n",
                        app->outline.symbols[i].line + 1u, tag,
                        app->outline.symbols[i].name);

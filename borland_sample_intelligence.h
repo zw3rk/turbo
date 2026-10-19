@@ -1182,9 +1182,10 @@ static int sample_dbg_step_start_(SampleApp *app, const SampleFile *file,
     ++app->dbg.steps;
   }
   turbo_c_job_reset(&app->dbg.job, timui_now_ms());
-  if (turbo_c_debug_step_start_lang(
-          &app->dbg.job, cc, lang->debugger_bin, file->path, stop_line,
-          app->dbg.steps, step_into, options, timui_now_ms()) == TURBO_C_OK) {
+  TurboCResult launched = turbo_c_debug_step_start_lang(
+      &app->dbg.job, cc, lang->debugger_bin, file->path, stop_line,
+      app->dbg.steps, step_into, options, timui_now_ms());
+  if (launched == TURBO_C_OK) {
     app->dbg.active_line = stop_line > 0 ? stop_line + app->dbg.steps : 1u;
     if (app->run_supported || app->tty_session)
       app->dock_bottom = true;
@@ -1195,7 +1196,11 @@ static int sample_dbg_step_start_(SampleApp *app, const SampleFile *file,
                                 : "Debugger: stepping over...",
                     false);
   } else {
-    sample_message_(app, "Debugger: failed to spawn debugger / compiler", true);
+    sample_message_(app,
+                    launched == TURBO_C_UNSUPPORTED
+                        ? "This preview has no toolchain."
+                        : "Debugger: failed to spawn debugger / compiler",
+                    true);
   }
   return 1;
 }

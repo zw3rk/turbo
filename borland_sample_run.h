@@ -4,8 +4,7 @@
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 #ifndef TIMUI_BORLAND_SAMPLE_RUN_H
 #define TIMUI_BORLAND_SAMPLE_RUN_H
-static int sample_ui_open_(SampleApp *app, const TimuiConfig *config,
-                           const TimuiOutputOptions *output) {
+static int sample_ui_attach_(SampleApp *app) {
   TimuiTheme theme = timui_borland_theme();
   TimuiBorlandAppearance appearance = timui_borland_appearance(app->args.ascii);
   TimuiResult result;
@@ -13,9 +12,8 @@ static int sample_ui_open_(SampleApp *app, const TimuiConfig *config,
     appearance.parts[TIMUI_BORLAND_PART_TITLE_ACTIVE].padding = 1;
     appearance.parts[TIMUI_BORLAND_PART_TITLE_INACTIVE].padding = 1;
   }
-  result = timui_open_bounded(config, output, timui_now_ms() + 1000, &app->ui);
-  if ((result != TIMUI_OK && result != TIMUI_ERR_WOULD_BLOCK) ||
-      timui_routed_input_configure(app->ui, true) != TIMUI_OK ||
+  result = app->ui ? TIMUI_OK : TIMUI_ERR_INVALID_ARGUMENT;
+  if (result != TIMUI_OK || timui_routed_input_configure(app->ui, true) != TIMUI_OK ||
       timui_borland_style_install(&app->context, app->ui, &app->style, &theme,
                                   &appearance, NULL, 1,
                                   NULL) != TIMUI_BORLAND_OK) {
@@ -31,9 +29,21 @@ static int sample_ui_open_(SampleApp *app, const TimuiConfig *config,
   }
   app->terminal_w = app->terminal_h = 0;
   app->terminal_px_w = app->terminal_px_h = 0;
+  timui_full_redraw(app->ui);
+  return 1;
+}
+static int sample_ui_open_(SampleApp *app, const TimuiConfig *config,
+                           const TimuiOutputOptions *output) {
+  TimuiResult result =
+      timui_open_bounded(config, output, timui_now_ms() + 1000, &app->ui);
+  if (result != TIMUI_OK && result != TIMUI_ERR_WOULD_BLOCK) {
+    sample_message_(app, "Native UI open or style installation failed", true);
+    return 0;
+  }
+  if (!sample_ui_attach_(app))
+    return 0;
   if (app->run_supported && config->output_fd >= 0)
     (void)write(config->output_fd, "\x1b[?1036h\x1b[?1039h", 16);
-  timui_full_redraw(app->ui);
   return 1;
 }
 /* Called after a normal public frame: queued edits and paste receipts settle
@@ -164,6 +174,10 @@ static int sample_run_step_(SampleApp *app, const TimuiConfig *config,
   return 1;
 }
 static void sample_run_cleanup_(SampleApp *app) {
+#ifdef TURBO_C_NO_HOST
+  app->run_phase = SAMPLE_RUN_IDLE;
+  sample_run_artifact_remove_(app);
+#else
   if (app->run.job.state != TURBO_C_JOB_IDLE) {
     (void)turbo_c_job_cancel(&app->run.job, timui_now_ms());
     while (app->run.job.state != TURBO_C_JOB_DONE) {
@@ -177,5 +191,6 @@ static void sample_run_cleanup_(SampleApp *app) {
     }
   }
   sample_run_artifact_remove_(app);
+#endif
 }
 #endif

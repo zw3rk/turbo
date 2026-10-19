@@ -340,6 +340,7 @@ static int sample_save_(SampleApp *app,
     bool run = action->request.command_id == SAMPLE_RUN;
     const char *executable = output;
     int n = 0;
+    TurboCResult launch = TURBO_C_INVALID_ARGUMENT;
     TurboCJobOptions options = {app->args.compile_timeout_ms, 80,
                                 TURBO_C_OUTPUT_BYTES};
     if (run) {
@@ -355,14 +356,17 @@ static int sample_save_(SampleApp *app,
     const SampleLanguageProfile *lang = sample_app_language_(app, file->path);
     const char *cc = sample_lang_compiler_(lang);
     const char *cflags = sample_lang_cflags_(lang);
-    if (n < 0 || (size_t)n >= sizeof output ||
-        turbo_c_job_start(&app->job, cc, cflags, file->path, executable,
-                          options, timui_now_ms()) != TURBO_C_OK) {
+    if (n >= 0 && (size_t)n < sizeof output)
+      launch = turbo_c_job_start(&app->job, cc, cflags, file->path, executable,
+                                 options, timui_now_ms());
+    if (launch != TURBO_C_OK) {
       if (run)
         sample_run_artifact_remove_(app);
-      sample_message_(
-          app, "Compile refused: invalid compiler/flags or spawn failure",
-          true);
+      sample_message_(app,
+                      launch == TURBO_C_UNSUPPORTED
+                          ? "This preview has no toolchain."
+                          : "Compile refused: invalid compiler/flags or spawn failure",
+                      true);
       return 1;
     }
     /* Ordinary saved-file semantics, not a hermetic build. Later app-observed

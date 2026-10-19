@@ -223,12 +223,14 @@ typedef struct {
 } SampleDebugState;
 typedef struct {
   TimuiBorlandContext context;
+  bool context_initialized;
   TimuiBorlandStyleContext style;
   TimuiBorlandWorkbenchEditorConfig editor_config;
   TimuiBorlandWorkbench *workbench;
   TimuiBorlandWorkbenchProposal *proposal;
   TimuiBorlandPasteReceipt paste_receipt;
   TimuiBorlandScratch scratch;
+  bool scratch_initialized;
   SampleFile files[SAMPLE_FILES];
   size_t file_count;
   uint64_t next_id, dialog_generation, restore_window;
@@ -1619,6 +1621,8 @@ static void sample_wait_(SampleApp *app) {
   (void)poll(fds, (nfds_t)count, milliseconds);
 }
 static void sample_cleanup_(SampleApp *app) {
+  size_t i;
+#ifndef TURBO_C_NO_HOST
   static const char *const cancel_msgs[4] = {
       "Cancelling compiler; waiting for process-group reap",
       "Cancelling Ed; waiting for process-group reap",
@@ -1626,7 +1630,7 @@ static void sample_cleanup_(SampleApp *app) {
       "Cancelling debugger; waiting for process-group reap"};
   TurboCJob *const jobs[4] = {&app->job, &app->ed.job, &app->lsp_job,
                               &app->dbg.job};
-  size_t i, j;
+  size_t j;
   uint64_t stopping = timui_now_ms();
   bool warned = false;
   /* Kernel-stalled children can outlive a deadline. Keep the PID/owner and
@@ -1659,9 +1663,12 @@ static void sample_cleanup_(SampleApp *app) {
       }
     }
   }
+#endif
   sample_run_cleanup_(app);
+#ifndef TURBO_C_NO_HOST
   if (app->run_supported)
     (void)write(STDOUT_FILENO, "\x1b[?1039l\x1b[?1036l", 16);
+#endif
   if (app->ui) {
     TimuiOutputStatus status;
     TimuiResult closed = timui_close_result(app->ui, timui_now_ms() + 1000);
@@ -1681,11 +1688,23 @@ static void sample_cleanup_(SampleApp *app) {
   for (i = 0; i < app->file_count; ++i)
     (void)timui_borland_text_destroy(&app->files[i].text);
   timui_borland_text_snapshot_release(&app->demo.baseline);
-  timui_borland_scratch_free(&app->scratch);
+#ifdef TURBO_C_NO_HOST
+  /* No child or host descriptor can exist in this build. Cleanup is bounded
+   * even if a caller corrupted private job bookkeeping. */
+  app->job = TURBO_C_JOB_INIT;
+  app->ed.job = TURBO_C_JOB_INIT;
+  app->lsp_job = TURBO_C_JOB_INIT;
+  app->dbg.job = TURBO_C_JOB_INIT;
+  app->run = TURBO_C_RUN_INIT;
+#endif
+  if (app->scratch_initialized || app->scratch.data)
+    timui_borland_scratch_free(&app->scratch);
+#ifndef TURBO_C_NO_HOST
   if (app->input_pipe[0] >= 0)
     (void)close(app->input_pipe[0]);
   if (app->input_pipe[1] >= 0)
     (void)close(app->input_pipe[1]);
+#endif
 }
 static int borland_sample_run_profile(int argc, char **argv,
                                       const SampleWorkbenchProfile *profile) {
@@ -1775,12 +1794,17 @@ static int borland_sample_run_profile(int argc, char **argv,
                  (app->run_supported ? TIMUI_FLAG_KITTY_KEYBOARD : 0u);
   output.mode = TIMUI_OUTPUT_RETAINED;
   output.max_pending_bytes = 1024u * 1024u;
-  if (timui_borland_context_init(&app->context, NULL) != TIMUI_BORLAND_OK ||
-      timui_borland_scratch_init(&app->scratch, &app->context, 128u * 1024u) !=
-          TIMUI_BORLAND_OK) {
+  if (timui_borland_context_init(&app->context, NULL) != TIMUI_BORLAND_OK) {
     app->failed = true;
     goto finish;
   }
+  app->context_initialized = true;
+  if (timui_borland_scratch_init(&app->scratch, &app->context,
+                                 128u * 1024u) != TIMUI_BORLAND_OK) {
+    app->failed = true;
+    goto finish;
+  }
+  app->scratch_initialized = true;
   if (!sample_ui_open_(app, &config, &output)) {
     app->failed = true;
     goto finish;

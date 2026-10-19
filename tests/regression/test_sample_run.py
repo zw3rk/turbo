@@ -77,11 +77,22 @@ class RunSample(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.decode("utf-8")
 
+    def workspace_dirty_marker(self, wire, columns=80, rows=25):
+        """Read this file's dirty marker on its Workspace sidebar row."""
+        basename = "two space.c"
+        for line in self.screen(wire, columns, rows).splitlines():
+            title = line.find(basename)
+            border = line.find("║")
+            marker = border - 2
+            if title >= 0 and marker >= title + len(basename):
+                return line[marker]
+        return None
+
     @contextlib.contextmanager
     def app(self, directory, compile_mode="success", program_mode="input",
             name="turbo_c", extra=()):
         directory = Path(directory)
-        path = directory / "source with spaces.c"
+        path = directory / "two space.c"
         path.write_bytes(b"alpha\r\n")
         record = directory / "compiled-source"
         executed = directory / "executed-path"
@@ -113,7 +124,8 @@ class RunSample(unittest.TestCase):
         child, wire = Process(pid), bytearray()
         try:
             self.assertTrue(self.wait(master, wire, lambda:
-                "INS Saved" in self.screen(wire) or "RO Saved" in self.screen(wire)))
+                self.workspace_dirty_marker(wire) == " "))
+            self.assertEqual(path.read_bytes(), b"alpha\r\n")
             yield child, master, wire, path, record, executed, entered, before
         finally:
             if child.poll() is None:
@@ -129,7 +141,7 @@ class RunSample(unittest.TestCase):
         self.assertTrue(executed.is_file())
         output = Path(executed.read_text().splitlines()[1])
         self.assertTrue(output.is_absolute())
-        self.assertNotEqual(output.name, "source with spaces.c.out")
+        self.assertNotEqual(output.name, "two space.c.out")
         return output
 
     def resumed(self, child, fd, wire, status, columns=80, rows=25):
@@ -145,10 +157,14 @@ class RunSample(unittest.TestCase):
             wire.count(b"\x1b[?1049h") >= 2
             and status in self.screen(wire, columns, rows)), bytes(wire[-1500:]))
         self.assertIsNone(child.poll())
-        os.write(fd, b"\x1b[21~\r")
+        os.write(fd, b"\x1bf\r")
         self.assertTrue(self.wait(fd, wire, lambda:
             "Open file" in self.screen(wire, columns, rows)))
         os.write(fd, b"\x1b[27u\x1b[27u")
+        self.assertTrue(self.wait(fd, wire, lambda:
+            "Open file" not in self.screen(wire, columns, rows)
+            and "Saved exact requested snapshot" in self.screen(wire, columns, rows)))
+        self.assertEqual(self.workspace_dirty_marker(wire, columns, rows), " ")
 
     def quit(self, child, fd, wire, before):
         os.write(fd, b"\x1bx")
@@ -159,7 +175,10 @@ class RunSample(unittest.TestCase):
     def test_input_resize_clipboard_history_and_exact_save_survive(self):
         with tempfile.TemporaryDirectory(prefix="timui-run-input-") as directory:
             with self.app(directory) as (child, fd, wire, path, record, executed, entered, before):
-                os.write(fd, b"Z\x1b[1;2D\x1b[2;5~" + RUN)
+                os.write(fd, b"Z")
+                self.assertTrue(self.wait(fd, wire, lambda:
+                    self.workspace_dirty_marker(wire) == "*"), self.screen(wire))
+                os.write(fd, b"\x1b[1;2D\x1b[2;5~" + RUN)
                 output = self.ready(fd, wire, executed)
                 self.assertEqual(record.read_bytes(), b"Zalpha\r\n")
                 self.assertEqual(path.read_bytes(), b"Zalpha\r\n")
@@ -168,7 +187,7 @@ class RunSample(unittest.TestCase):
                 self.resumed(child, fd, wire, "Run exited: 7", 92, 29)
                 self.assertEqual(entered.read_bytes(), b"forty_two")
                 self.assertFalse(output.exists(), "owned program artifact was retained")
-                self.assertIn("INS Saved", self.screen(wire, 92, 29))
+                self.assertIn("Saved exact requested snapshot", self.screen(wire, 92, 29))
                 os.write(fd, b"\x1b[F\x1b[2;2~\x1bOQ")
                 self.assertTrue(self.wait(fd, wire, lambda: path.read_bytes() == b"ZalphaZ\r\n"))
                 os.write(fd, b"\x1b[23~\x1b[23~\x1bOQ")
@@ -269,7 +288,8 @@ class RunSample(unittest.TestCase):
                 os.write(fd, b"Z" + RUN)
                 self.assertTrue(self.wait(fd, wire, lambda:
                     "Save failed" in self.screen(wire)))
-                self.assertIn("INS Modified", self.screen(wire))
+                self.assertIn("Save failed (dirty=1)", self.screen(wire))
+                self.assertEqual(self.workspace_dirty_marker(wire), "*")
                 self.assertFalse(record.exists())
                 self.assertFalse(executed.exists())
                 self.assertTrue(path.is_dir())

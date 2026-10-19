@@ -75,12 +75,10 @@ export async function checkIme(page) {
     /* An independent browser text insertion with identical contents must not
      * be mistaken for a delayed duplicate from the preceding composition. */
     await session.send("Input.dispatchKeyEvent", {
-      type: "keyDown", key: "ArrowLeft", code: "ArrowLeft",
-      windowsVirtualKeyCode: 37, nativeVirtualKeyCode: 37,
+      type: "keyDown", key: "Shift", code: "ShiftLeft", modifiers: 8,
     });
     await session.send("Input.dispatchKeyEvent", {
-      type: "keyUp", key: "ArrowLeft", code: "ArrowLeft",
-      windowsVirtualKeyCode: 37, nativeVirtualKeyCode: 37,
+      type: "keyUp", key: "Shift", code: "ShiftLeft", modifiers: 0,
     });
     await session.send("Input.insertText", { text: committed });
     await page.waitForFunction(({ text, count }) => {
@@ -122,6 +120,13 @@ export async function checkIme(page) {
     assert.equal(afterEnter.status, beforeEnterKey.status,
       "Enter during composition must not change the editor status");
   } finally {
+    const compositionActive = await page.evaluate(() =>
+      Boolean(window.__turboImeAudit?.audit.composing));
+    if (compositionActive) {
+      await session.send("Input.imeSetComposition", {
+        text: "", selectionStart: 0, selectionEnd: 0,
+      });
+    }
     await page.evaluate(() => {
       const tracked = window.__turboImeAudit;
       if (!tracked) return;

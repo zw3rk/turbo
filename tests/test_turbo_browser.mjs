@@ -440,7 +440,7 @@ async function failureSmoke(browser, assetFailure) {
 }
 
 const { chromium } = await loadPlaywright();
-const browserServer = await chromium.launchServer({ headless: true, timeout: timeoutMs, ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) });
+const browserServer = await chromium.launchServer({ headless: true, channel: "chromium", timeout: timeoutMs, ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) });
 let browser;
 try {
   browser = await chromium.connect(browserServer.wsEndpoint(), { timeout: timeoutMs });

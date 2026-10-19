@@ -218,7 +218,7 @@ export function createTerminalInput({
   }
 
   function commandAllowed(event) {
-    if (event.isComposing || composing || !ready() || event.metaKey) return false;
+    if (event.isComposing || event.keyCode === 229 || composing || !ready() || event.metaKey) return false;
     if (typeof event.getModifierState === "function" && event.getModifierState("AltGraph")) return false;
     return true;
   }

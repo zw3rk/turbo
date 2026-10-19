@@ -48,7 +48,7 @@ class Target {
   releasePointerCapture(id) { this.releases.push(id); }
 }
 
-function fixture({ blocked = false, ready = true, expanded = false, maxChunk = Infinity } = {}) {
+function fixture({ blocked = false, ready = true, maxChunk = Infinity } = {}) {
   const view = new Target();
   const canvas = new Target();
   canvas.ownerDocument = { defaultView: view };
@@ -56,7 +56,6 @@ function fixture({ blocked = false, ready = true, expanded = false, maxChunk = I
   const accepted = [];
   const messages = [];
   let canSend = !blocked;
-  let isExpanded = expanded;
   const bridge = createTerminalInput({
     canvas,
     textarea,
@@ -75,11 +74,6 @@ function fixture({ blocked = false, ready = true, expanded = false, maxChunk = I
         : { x: cx, y: cy, cols: 10, rows: 5 };
     },
     isReady: () => ready,
-    onEscape: () => {
-      if (!isExpanded) return false;
-      isExpanded = false;
-      return true;
-    },
   });
   return {
     bridge, canvas, textarea, view, accepted, messages,
@@ -190,8 +184,8 @@ test("C1 controls in replacement input are rejected", () => {
   assert.equal(f.messages.length, 1);
 });
 
-test("native shortcuts stay browser-owned and Escape restores expanded editor only outside IME composition", () => {
-  const f = fixture({ expanded: true });
+test("native shortcuts and IME Escape stay browser-owned; ordinary Escape reaches the editor", () => {
+  const f = fixture();
   for (const key of [
     { key: "v", ctrlKey: true },
     { key: "v", metaKey: true },
@@ -203,16 +197,16 @@ test("native shortcuts stay browser-owned and Escape restores expanded editor on
     assert.equal(event.defaultPrevented, false);
   }
   assert.equal(f.accepted.length, 0);
-  const restored = f.textarea.dispatch("keydown", { key: "Escape" });
-  assert.equal(restored.defaultPrevented, true);
-  assert.equal(f.accepted.length, 0);
-  assert.equal(f.textarea.focusCount, 1);
-  const composing = fixture({ expanded: true });
+  const composing = fixture();
   composing.textarea.dispatch("compositionstart");
   const imeEscape = composing.textarea.dispatch("keydown", { key: "Escape", isComposing: true });
   assert.equal(imeEscape.defaultPrevented, false);
   assert.equal(composing.accepted.length, 0);
   composing.textarea.dispatch("compositionend");
+  const imeCode = fixture();
+  const imeProcessEscape = imeCode.textarea.dispatch("keydown", { key: "Escape", keyCode: 229 });
+  assert.equal(imeProcessEscape.defaultPrevented, false);
+  assert.equal(imeCode.accepted.length, 0);
   const dead = f.textarea.dispatch("keydown", { key: "Dead", code: "KeyE", altKey: true });
   assert.equal(dead.defaultPrevented, false);
   const optionMenu = f.textarea.dispatch("keydown", { key: "å", code: "KeyA", altKey: true });

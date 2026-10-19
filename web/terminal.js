@@ -24,6 +24,7 @@ let queuedResize = null;
 let loadGeneration = 0;
 let noticeTimer = 0;
 let snapshotGeneration = null;
+let composingInput = false;
 const testMode = new URLSearchParams(location.search).get("test") === "1";
 
 function show(message, detail = "", { canRestart = false, closed = false } = {}) {
@@ -198,7 +199,6 @@ async function start() {
       canvas, textarea, sendBytes, report,
       hitTest: (...args) => renderer.hitTest(...args),
       isReady: () => live && renderer.mappingReady,
-      onEscape: restoreWindow
     });
     renderer.setAcceptedSize(size.cols, size.rows);
     if (testMode) exposeTestProbe();
@@ -245,7 +245,9 @@ function syncWindowState() {
   const active = windowElement.classList.contains("is-maximized");
   expandButton.setAttribute("aria-pressed", String(active));
   expandButton.setAttribute("aria-label", active ? "Restore editor" : "Expand editor");
-  expandButton.title = active ? "Restore editor" : "Expand editor";
+  if (active) expandButton.setAttribute("aria-keyshortcuts", "Escape Shift+Escape");
+  else expandButton.removeAttribute("aria-keyshortcuts");
+  expandButton.title = active ? "Restore editor (Escape); Shift+Escape focuses this control" : "Expand editor";
   windowElement.setAttribute("aria-label", active ? "Turbo C editor expanded in browser" : "Turbo C web preview");
   renderer?.remeasure();
 }
@@ -265,6 +267,21 @@ function restoreWindow() {
 expandButton.addEventListener("click", () => {
   if (setWindowExpanded(!windowElement.classList.contains("is-maximized")) && live) textarea.focus();
 });
+textarea.addEventListener("compositionstart", () => { composingInput = true; });
+textarea.addEventListener("compositionend", () => { composingInput = false; });
+window.addEventListener("keydown", event => {
+  if (!windowElement.classList.contains("is-maximized") || event.key !== "Escape" ||
+      event.isComposing || event.keyCode === 229 || composingInput) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.shiftKey) {
+    windowElement.classList.add("titlebar-at-edge");
+    expandButton.focus();
+    return;
+  }
+  restoreWindow();
+  if (live) textarea.focus();
+}, true);
 windowElement.addEventListener("pointermove", event => {
   if (!windowElement.classList.contains("is-maximized")) return;
   windowElement.classList.toggle("titlebar-at-edge", event.clientY <= 28);

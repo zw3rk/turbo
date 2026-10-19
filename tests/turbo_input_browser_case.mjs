@@ -314,6 +314,7 @@ async function checkPointerAndRecovery(page, baseline) {
     assert.equal(blurResult.blurred, true,
       `switching to an independent browser context delivers the real blur event within the deadline; got ${JSON.stringify(blurResult)}`);
     assert.equal(blurResult.trusted, true, "the browser-generated blur event is trusted");
+    await page.bringToFront();
     await waitForInputIdle(page, "trusted window blur release");
     capture = await probe(page);
     assert.equal(capture.input.capture_active, false,
@@ -322,7 +323,6 @@ async function checkPointerAndRecovery(page, baseline) {
       "the C workbench has no active gesture after trusted browser blur");
     assert.equal(capture.input.debt, false,
       "the C input pipeline has no debt after blur and before physical mouse-up");
-    await page.bringToFront();
   } catch (error) {
     failed = true;
     throw error;

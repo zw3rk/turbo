@@ -88,6 +88,14 @@ class RunSample(unittest.TestCase):
                 return line[marker]
         return None
 
+    def help_modal_visible(self, wire):
+        screen = self.screen(wire)
+        return "╔[●] Help" in screen and "--- File & Workspace ---" in screen
+
+    def open_file_modal_visible(self, wire, columns=80, rows=25):
+        return "Open file: Enter accepts / Esc cancels" in self.screen(
+            wire, columns, rows)
+
     @contextlib.contextmanager
     def app(self, directory, compile_mode="success", program_mode="input",
             name="turbo_c", extra=()):
@@ -157,13 +165,18 @@ class RunSample(unittest.TestCase):
             wire.count(b"\x1b[?1049h") >= 2
             and status in self.screen(wire, columns, rows)), bytes(wire[-1500:]))
         self.assertIsNone(child.poll())
-        os.write(fd, b"\x1bf\r")
+        # F10 starts on the Sys root item; Right selects File, then Enter
+        # chooses Open. Alt-F is Emacs word-forward.
+        os.write(fd, b"\x1b[21~\x1b[C\r")
         self.assertTrue(self.wait(fd, wire, lambda:
-            "Open file" in self.screen(wire, columns, rows)))
+            self.open_file_modal_visible(wire, columns, rows)),
+            self.screen(wire, columns, rows))
         os.write(fd, b"\x1b[27u\x1b[27u")
         self.assertTrue(self.wait(fd, wire, lambda:
-            "Open file" not in self.screen(wire, columns, rows)
-            and "Saved exact requested snapshot" in self.screen(wire, columns, rows)))
+            not self.open_file_modal_visible(wire, columns, rows)
+            and "Saved exact requested snapshot" in self.screen(wire, columns, rows)
+            and self.workspace_dirty_marker(wire, columns, rows) == " "),
+            self.screen(wire, columns, rows))
         self.assertEqual(self.workspace_dirty_marker(wire, columns, rows), " ")
 
     def quit(self, child, fd, wire, before):
@@ -344,7 +357,7 @@ class RunSample(unittest.TestCase):
                     path.read_bytes() == b"alpha!\r\n"))
                 os.write(fd, b"\x1bOP")
                 self.assertTrue(self.wait(fd, wire, lambda:
-                    "Help: Esc/F1 closes" in self.screen(wire)))
+                    self.help_modal_visible(wire)))
                 os.write(fd, b"\x1b[27u" + RUN)
                 output = self.ready(fd, wire, executed)
                 self.assertEqual(record.read_bytes(), b"alpha!\r\n")
@@ -363,7 +376,7 @@ class RunSample(unittest.TestCase):
                 with self.app(directory, extra=extra) as (child, fd, wire, path, record, executed, entered, before):
                     os.write(fd, b"\x1bOP")
                     self.assertTrue(self.wait(fd, wire, lambda:
-                        "Help: Esc/F1 closes" in self.screen(wire)))
+                        self.help_modal_visible(wire)))
                     os.write(fd, b"\x1b[1;5F")
                     if extra:
                         self.assertTrue(self.wait(fd, wire, lambda:
@@ -389,7 +402,7 @@ class RunSample(unittest.TestCase):
                 with self.app(directory, name=name, extra=extra) as (child, fd, wire, path, record, executed, entered, before):
                     os.write(fd, RUN + b"\x1bOP")
                     self.assertTrue(self.wait(fd, wire, lambda:
-                        "Help: Esc/F1 closes" in self.screen(wire)))
+                        self.help_modal_visible(wire)))
                     self.assertFalse(record.exists())
                     self.assertFalse(executed.exists())
                     self.assertEqual(path.read_bytes(), b"alpha\r\n")

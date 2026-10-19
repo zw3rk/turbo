@@ -123,7 +123,24 @@ test("composition commits once and live composition updates stay local", () => {
   f.textarea.dispatch("input", { inputType: "insertCompositionText", data: "に", isComposing: true });
   f.textarea.dispatch("compositionend", { data: "日本" });
   f.textarea.dispatch("beforeinput", { inputType: "insertFromComposition", data: "日本" });
+  const duplicate = f.textarea.dispatch("beforeinput", {
+    inputType: "insertText", data: "日本", cancelable: true,
+  });
+  assert.equal(duplicate.defaultPrevented, true);
   f.textarea.dispatch("input", { inputType: "insertText", data: "日本" });
+  assert.equal(textOf(f.accepted), "日本");
+
+  const replacement = fixture();
+  replacement.textarea.dispatch("compositionstart");
+  replacement.textarea.dispatch("compositionend", { data: "é" });
+  replacement.textarea.dispatch("beforeinput", {
+    inputType: "insertReplacementText", data: "é", cancelable: false,
+  });
+  replacement.textarea.dispatch("input", { inputType: "insertReplacementText", data: "é" });
+  assert.equal(textOf(replacement.accepted), "é");
+
+  /* A later real keydown expires the composition duplicate token, even when
+   * the next committed scalar happens to be identical. */
   f.textarea.dispatch("keydown", { key: "a" });
   f.textarea.dispatch("beforeinput", { inputType: "insertText", data: "日本", cancelable: true });
   assert.equal(textOf(f.accepted), "日本日本");

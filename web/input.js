@@ -269,6 +269,14 @@ export function createTerminalInput({
     if (type === "insertFromComposition") return;
     const data = event.data;
     if (typeof data !== "string") return;
+    if (["insertText", "insertReplacementText"].includes(type) &&
+        ignoreCompositionInput === data) {
+      ignoreCompositionInput = null;
+      if (event.cancelable) event.preventDefault();
+      handledBeforeInput = { data, type };
+      clearProxy();
+      return;
+    }
     if (type === "insertFromPaste") {
       if (ignorePasteInput !== null) {
         if (event.cancelable) event.preventDefault();
@@ -304,7 +312,14 @@ export function createTerminalInput({
   function onInput(event) {
     const type = event.inputType || "";
     const data = typeof event.data === "string" ? event.data : textarea.value;
-    if (composing || event.isComposing || type === "insertCompositionText") return;
+    if (composing || event.isComposing) return;
+    if (type === "insertCompositionText") {
+      if (ignoreCompositionInput === data) {
+        ignoreCompositionInput = null;
+        clearProxy();
+      }
+      return;
+    }
     if (handledBeforeInput && handledBeforeInput.data === data && handledBeforeInput.type === type) {
       handledBeforeInput = null;
       clearProxy();

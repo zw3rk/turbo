@@ -37,32 +37,22 @@ static inline int turbo_c_run_foreground_(int fd, pid_t group) {
 }
 static inline TurboCResult turbo_c_run_restore_(TurboCRun *run) {
   sigset_t blocked, previous;
-  int result = 0, error = 0;
+  int error = 0;
   if (run->restored || run->terminal_fd < 0)
     return TURBO_C_OK;
   sigemptyset(&blocked);
   sigaddset(&blocked, SIGTTOU);
   if (sigprocmask(SIG_BLOCK, &blocked, &previous) < 0)
     return TURBO_C_IO_ERROR;
-  if (tcsetpgrp(run->terminal_fd, run->foreground) < 0) {
-    result = -1;
-    error = errno;
-  }
-  if (tcsetattr(run->terminal_fd, TCSANOW, &run->attributes) < 0) {
-    result = -1;
-    if (!error)
-      error = errno;
-  }
-  if (tcflush(run->terminal_fd, TCIFLUSH) < 0) {
-    result = -1;
-    if (!error)
-      error = errno;
-  }
-  if (sigprocmask(SIG_SETMASK, &previous, NULL) < 0) {
-    result = -1;
-    error = errno;
-  }
-  if (result < 0) {
+  if (tcsetpgrp(run->terminal_fd, run->foreground) < 0)
+    error = errno ? errno : EIO;
+  if (tcsetattr(run->terminal_fd, TCSANOW, &run->attributes) < 0 && !error)
+    error = errno ? errno : EIO;
+  if (tcflush(run->terminal_fd, TCIFLUSH) < 0 && !error)
+    error = errno ? errno : EIO;
+  if (sigprocmask(SIG_SETMASK, &previous, NULL) < 0)
+    error = errno ? errno : EIO;
+  if (error) {
     if (!run->job.error_number)
       run->job.error_number = error;
     return TURBO_C_IO_ERROR;
@@ -91,16 +81,10 @@ static inline int turbo_c_run_gate_(int fd) {
   return count == 1 ? 0 : -1;
 }
 static inline void turbo_c_run_child_error_(int fd, int error) {
-  const unsigned char *bytes = (const unsigned char *)&error;
-  size_t used = 0;
-  while (used < sizeof error) {
-    ssize_t count = write(fd, bytes + used, sizeof error - used);
-    if (count < 0 && errno == EINTR)
-      continue;
-    if (count <= 0)
-      break;
-    used += (size_t)count;
-  }
+  ssize_t count;
+  do {
+    count = write(fd, &error, sizeof error);
+  } while (count < 0 && errno == EINTR);
   _exit(127);
 }
 

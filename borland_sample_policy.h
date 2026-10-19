@@ -75,48 +75,48 @@ static inline TurboCResult borland_sample_parse_args(int argc,
     const char *arg = argv[i];
     if (!arg)
       return TURBO_C_INVALID_ARGUMENT;
-    if (!literal_path && !strcmp(arg, "--")) {
-      literal_path = 1;
-      continue;
-    }
-    if (!literal_path && !strcmp(arg, "--help"))
-      value.help = 1;
-    else if (!literal_path && !strcmp(arg, "--demo"))
-      value.demo = 1;
-    else if (!literal_path && !strcmp(arg, "--ascii"))
-      value.ascii = 1;
-    else if (!literal_path && !strcmp(arg, "--read-only"))
-      value.read_only = 1;
-    else if (!literal_path && !strcmp(arg, "--keys")) {
-      if (++i >= argc || !argv[i])
-        return TURBO_C_INVALID_ARGUMENT;
-      if (!strcmp(argv[i], "emacs"))
-        value.emacs_keys = 1;
-      else if (!strcmp(argv[i], "borland"))
-        value.emacs_keys = 0;
-      else
-        return TURBO_C_INVALID_ARGUMENT;
-    } else if (!literal_path && !strcmp(arg, "--cancel-compile"))
-      value.cancel_compile = 1;
-    else if (!literal_path && !strcmp(arg, "--lang")) {
-      if (++i >= argc || !borland_sample_lang_valid_(argv[i]))
-        return TURBO_C_INVALID_ARGUMENT;
-      value.lang = argv[i];
-    } else if (!literal_path && !strncmp(arg, "--lang=", 7)) {
-      if (!borland_sample_lang_valid_(arg + 7))
-        return TURBO_C_INVALID_ARGUMENT;
-      value.lang = arg + 7;
-    } else if (!literal_path && !strcmp(arg, "--frames")) {
-      if (++i >= argc ||
-          !borland_sample_number_(argv[i], 100000, &value.frames))
-        return TURBO_C_INVALID_ARGUMENT;
-    } else if (!literal_path && !strcmp(arg, "--compile-timeout-ms")) {
-      if (++i >= argc ||
-          !borland_sample_number_(argv[i], 600000, &value.compile_timeout_ms))
+    if (!literal_path && arg[0] == '-') {
+      if (!strcmp(arg, "--"))
+        literal_path = 1;
+      else if (!strcmp(arg, "--help"))
+        value.help = 1;
+      else if (!strcmp(arg, "--demo"))
+        value.demo = 1;
+      else if (!strcmp(arg, "--ascii"))
+        value.ascii = 1;
+      else if (!strcmp(arg, "--read-only"))
+        value.read_only = 1;
+      else if (!strcmp(arg, "--keys")) {
+        if (++i >= argc || !argv[i])
+          return TURBO_C_INVALID_ARGUMENT;
+        if (!strcmp(argv[i], "emacs"))
+          value.emacs_keys = 1;
+        else if (!strcmp(argv[i], "borland"))
+          value.emacs_keys = 0;
+        else
+          return TURBO_C_INVALID_ARGUMENT;
+      } else if (!strcmp(arg, "--cancel-compile"))
+        value.cancel_compile = 1;
+      else if (!strcmp(arg, "--lang")) {
+        if (++i >= argc || !borland_sample_lang_valid_(argv[i]))
+          return TURBO_C_INVALID_ARGUMENT;
+        value.lang = argv[i];
+      } else if (!strncmp(arg, "--lang=", 7)) {
+        if (!borland_sample_lang_valid_(arg + 7))
+          return TURBO_C_INVALID_ARGUMENT;
+        value.lang = arg + 7;
+      } else if (!strcmp(arg, "--frames")) {
+        if (++i >= argc ||
+            !borland_sample_number_(argv[i], 100000, &value.frames))
+          return TURBO_C_INVALID_ARGUMENT;
+      } else if (!strcmp(arg, "--compile-timeout-ms")) {
+        if (++i >= argc ||
+            !borland_sample_number_(argv[i], 600000, &value.compile_timeout_ms))
+          return TURBO_C_INVALID_ARGUMENT;
+      } else
         return TURBO_C_INVALID_ARGUMENT;
     } else {
-      if ((!literal_path && arg[0] == '-') || explicit_path ||
-          !turbo_c_path_valid_(arg))
+      if (explicit_path || !turbo_c_path_valid_(arg))
         return TURBO_C_INVALID_ARGUMENT;
       value.path = arg;
       explicit_path = 1;

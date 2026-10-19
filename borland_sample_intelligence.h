@@ -25,12 +25,11 @@ static size_t sample_intel_word_at_lang_(const SampleLanguageProfile *lang,
                                          size_t cursor, bool prefix_only,
                                          char *out_word, size_t cap,
                                          size_t *out_start, size_t *out_end) {
-  size_t s, e;
+  size_t s, e, len;
   bool (*is_id_char)(char) =
       lang ? lang->is_ident_char : sample_intel_is_ident_char_;
   if (!snap || !snap->bytes.ptr || !cap) {
-    if (out_word && cap)
-      out_word[0] = '\0';
+    (void)sample_copy_str_(out_word, cap, "");
     return 0;
   }
   if (cursor > snap->length)
@@ -47,15 +46,9 @@ static size_t sample_intel_word_at_lang_(const SampleLanguageProfile *lang,
     *out_start = s;
   if (out_end)
     *out_end = e;
-  size_t len = e > s ? e - s : 0;
-  if (len >= cap)
-    len = cap - 1;
-  if (out_word) {
-    if (len > 0)
-      memcpy(out_word, snap->bytes.ptr + s, len);
-    out_word[len] = '\0';
-  }
-  return len;
+  len = e > s ? e - s : 0;
+  return out_word ? sample_copy_span_(out_word, cap, snap->bytes.ptr + s, len)
+                  : (len < cap ? len : cap - 1u);
 }
 
 static void sample_complete_push_(const char *cand, size_t cand_len,
@@ -74,42 +67,30 @@ static void sample_complete_push_(const char *cand, size_t cand_len,
   for (j = 0; j < *count; ++j)
     if (strlen(items[j]) == cand_len && !memcmp(items[j], cand, cand_len))
       return;
-  memcpy(items[*count], cand, cand_len);
-  items[*count][cand_len] = '\0';
+  (void)sample_copy_span_(items[*count], 64, cand, cand_len);
   if (details)
-    (void)snprintf(details[*count], 64, "%s", detail ? detail : "");
+    (void)sample_copy_str_(details[*count], 64, detail);
   ++(*count);
 }
 
-/* Build completion candidates matching `prefix` from:
- * 1. AST symbols from outline parser
- * 2. Buffer words
- * 3. Built-in language documentation (lang->builtin_docs)
- * 4. Language keywords (lang->keywords) */
+/* Build completion candidates matching `prefix` from AST symbols, buffer
+ * words, built-in language documentation, and language keywords. */
 static size_t sample_complete_collect_lang_(
     const SampleLanguageProfile *lang, const TimuiBorlandTextSnapshot *snap,
     const char *prefix, size_t prefix_len, char items[][64], char details[][64],
     size_t max_items) {
   size_t count = 0, i;
   SampleSymbol syms[32];
-  size_t sym_count;
-  size_t (*parse_outline)(const TimuiBorlandTextSnapshot *, SampleSymbol *,
-                          size_t) = lang ? lang->parse_outline : NULL;
   bool (*is_id_start)(char) =
       lang ? lang->is_ident_start : sample_intel_is_ident_start_;
   bool (*is_id_char)(char) =
       lang ? lang->is_ident_char : sample_intel_is_ident_char_;
-  const SampleStdDoc *builtin_docs = lang ? lang->builtin_docs : NULL;
-  size_t builtin_doc_count = lang ? lang->builtin_doc_count : 0;
-  const char *const *keywords = lang ? lang->keywords : NULL;
-  size_t keyword_count = lang ? lang->keyword_count : 0;
 
   if (!items || !max_items)
     return 0;
 
-  /* 1. Document symbols */
-  if (parse_outline && snap) {
-    sym_count = parse_outline(snap, syms, 32);
+  if (lang && lang->parse_outline && snap) {
+    size_t sym_count = lang->parse_outline(snap, syms, 32);
     for (i = 0; i < sym_count && count < max_items; ++i) {
       char detail[64];
       (void)snprintf(detail, sizeof detail, "[%s] L%zu",
@@ -120,7 +101,6 @@ static size_t sample_complete_collect_lang_(
     }
   }
 
-  /* 2. Buffer identifiers */
   if (snap && snap->bytes.ptr && is_id_start && is_id_char) {
     size_t pos = 0;
     while (pos < snap->length && count < max_items) {
@@ -131,31 +111,25 @@ static size_t sample_complete_collect_lang_(
         sample_complete_push_(snap->bytes.ptr + start, pos - start, prefix,
                               prefix_len, false, "[ident]", items, details,
                               &count, max_items);
-      } else {
+      } else
         ++pos;
-      }
     }
   }
 
-  /* 3. Builtin docs */
-  if (builtin_docs) {
-    for (i = 0; i < builtin_doc_count && count < max_items; ++i) {
-      const char *name = builtin_docs[i].name;
-      if (name)
-        sample_complete_push_(name, strlen(name), prefix, prefix_len, false,
-                              "[stdlib]", items, details, &count, max_items);
-    }
-  }
+  if (lang && lang->builtin_docs)
+    for (i = 0; i < lang->builtin_doc_count && count < max_items; ++i)
+      if (lang->builtin_docs[i].name)
+        sample_complete_push_(lang->builtin_docs[i].name,
+                              strlen(lang->builtin_docs[i].name), prefix,
+                              prefix_len, false, "[stdlib]", items, details,
+                              &count, max_items);
 
-  /* 4. Keywords */
-  if (keywords) {
-    for (i = 0; i < keyword_count && count < max_items; ++i) {
-      const char *kw = keywords[i];
-      if (kw)
-        sample_complete_push_(kw, strlen(kw), prefix, prefix_len, false, "[kw]",
-                              items, details, &count, max_items);
-    }
-  }
+  if (lang && lang->keywords)
+    for (i = 0; i < lang->keyword_count && count < max_items; ++i)
+      if (lang->keywords[i])
+        sample_complete_push_(lang->keywords[i], strlen(lang->keywords[i]),
+                              prefix, prefix_len, false, "[kw]", items, details,
+                              &count, max_items);
   return count;
 }
 
@@ -203,8 +177,7 @@ static bool sample_parse_diag_line_(const char *line, size_t len,
                                     const char **out_msg, size_t *out_msg_len) {
   const char *err_tag = NULL;
   bool is_err = false;
-  size_t i;
-  for (i = 0; i + 8 < len; ++i) {
+  for (size_t i = 0; i + 8 < len; ++i) {
     if (!memcmp(line + i, ": error:", 8) ||
         (i + 14 <= len && !memcmp(line + i, ": fatal error:", 14))) {
       err_tag = line + i;
@@ -213,7 +186,6 @@ static bool sample_parse_diag_line_(const char *line, size_t len,
     }
     if (i + 10 <= len && !memcmp(line + i, ": warning:", 10)) {
       err_tag = line + i;
-      is_err = false;
       break;
     }
   }
@@ -222,30 +194,27 @@ static bool sample_parse_diag_line_(const char *line, size_t len,
   const char *p = err_tag;
   while (p > line && p[-1] >= '0' && p[-1] <= '9')
     --p;
-  if (p > line && p[-1] == ':') {
-    const char *col_colon = p - 1;
-    const char *lp = col_colon;
-    while (lp > line && lp[-1] >= '0' && lp[-1] <= '9')
-      --lp;
-    if (lp < col_colon && lp > line && lp[-1] == ':') {
-      size_t diag_line = 0;
-      const char *d;
-      for (d = lp; d < col_colon; ++d)
-        diag_line = diag_line * 10u + (size_t)(*d - '0');
-      if (diag_line >= 1) {
-        if (out_line1)
-          *out_line1 = diag_line;
-        if (out_is_err)
-          *out_is_err = is_err;
-        if (out_msg)
-          *out_msg = err_tag + 2;
-        if (out_msg_len)
-          *out_msg_len = (size_t)(line + len - (err_tag + 2));
-        return true;
-      }
-    }
-  }
-  return false;
+  if (p <= line || p[-1] != ':')
+    return false;
+  const char *col_colon = p - 1, *lp = col_colon;
+  while (lp > line && lp[-1] >= '0' && lp[-1] <= '9')
+    --lp;
+  if (lp >= col_colon || lp <= line || lp[-1] != ':')
+    return false;
+  size_t diag_line = 0;
+  for (const char *d = lp; d < col_colon; ++d)
+    diag_line = diag_line * 10u + (size_t)(*d - '0');
+  if (diag_line < 1)
+    return false;
+  if (out_line1)
+    *out_line1 = diag_line;
+  if (out_is_err)
+    *out_is_err = is_err;
+  if (out_msg)
+    *out_msg = err_tag + 2;
+  if (out_msg_len)
+    *out_msg_len = (size_t)(line + len - (err_tag + 2));
+  return true;
 }
 
 typedef struct {
@@ -301,38 +270,43 @@ static bool sample_find_diag_in_src_(const char *src, size_t src_len,
 static bool sample_find_diag_for_line_(const SampleApp *app, size_t query_line1,
                                        bool *out_is_err, char *out_buf,
                                        size_t cap) {
-  if (!app)
-    return false;
-  if (app->lsp_diag_len > 0 &&
-      sample_find_diag_in_src_(app->lsp_diag_text, app->lsp_diag_len,
-                               query_line1, out_is_err, out_buf, cap))
-    return true;
-  if (app->tool_len > 0 &&
-      sample_find_diag_in_src_(app->tool_text, app->tool_len, query_line1,
-                               out_is_err, out_buf, cap))
-    return true;
-  return false;
+  return app &&
+         ((app->lsp_diag_len > 0 &&
+           sample_find_diag_in_src_(app->lsp_diag_text, app->lsp_diag_len,
+                                    query_line1, out_is_err, out_buf, cap)) ||
+          (app->tool_len > 0 &&
+           sample_find_diag_in_src_(app->tool_text, app->tool_len, query_line1,
+                                    out_is_err, out_buf, cap)));
+}
+
+static size_t sample_active_cursor_line1_(SampleApp *app, SampleModel *model,
+                                          SampleFile **out_file) {
+  SampleFile *file = NULL;
+  TimuiBorlandWorkbenchEditorView *view =
+      sample_active_editor_view_(app, model, &file, NULL);
+  TimuiBorlandTextSnapshot snap;
+  TimuiBorlandEditorPosition pos;
+  if (!view || !file || !file->text ||
+      timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK ||
+      timui_borland_editor_position(&app->context, &snap, &view->state,
+                                    &view->options, &pos) != TIMUI_BORLAND_OK)
+    return 0;
+  if (out_file)
+    *out_file = file;
+  return pos.physical_row + 1u;
 }
 
 static bool sample_cursor_line_diag_(SampleApp *app, char *out_buf, size_t cap,
                                      bool *out_is_err) {
   SampleModel model;
-  SampleFile *file = NULL;
-  TimuiBorlandWorkbenchEditorView *view;
-  TimuiBorlandTextSnapshot snap;
-  TimuiBorlandEditorPosition pos;
+  size_t line1;
   if (!app || app->modal || (!app->run_supported && !app->tty_session) ||
       (!app->lsp_diag_len && !app->tool_len) || !app->workbench ||
       !sample_model_(app, &model))
     return false;
-  view = sample_active_editor_view_(app, &model, &file, NULL);
-  if (!view || !file || !file->text ||
-      timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK ||
-      timui_borland_editor_position(&app->context, &snap, &view->state,
-                                    &view->options, &pos) != TIMUI_BORLAND_OK)
-    return false;
-  return sample_find_diag_for_line_(app, pos.physical_row + 1u, out_is_err,
-                                    out_buf, cap);
+  line1 = sample_active_cursor_line1_(app, &model, NULL);
+  return line1 > 0 &&
+         sample_find_diag_for_line_(app, line1, out_is_err, out_buf, cap);
 }
 
 static size_t sample_parse_diag_source_(const char *src, size_t src_len,
@@ -447,15 +421,11 @@ static bool sample_lsp_start_snap_(SampleApp *app,
                                    size_t line0, size_t utf16_col0,
                                    uint64_t timeout_ms, uint64_t now_ms) {
   char buf_copy[8192];
-  size_t copy_n;
   TurboCJobOptions opt = {timeout_ms, 80, TURBO_C_OUTPUT_BYTES};
   if (!lang || !lang->lsp_server_bin || !lang->lsp_language_id || !snap)
     return false;
-  copy_n = snap->length < sizeof(buf_copy) - 1u ? snap->length
-                                                : sizeof(buf_copy) - 1u;
-  if (copy_n > 0 && snap->bytes.ptr)
-    memcpy(buf_copy, snap->bytes.ptr, copy_n);
-  buf_copy[copy_n] = '\0';
+  (void)sample_copy_span_(buf_copy, sizeof(buf_copy), snap->bytes.ptr,
+                          snap->length);
   return turbo_c_lsp_query_start_lang_buf_(
              &app->lsp_job, lang->lsp_server_bin, lang->lsp_language_id, mode,
              path, line0, utf16_col0, buf_copy, opt, now_ms) == TURBO_C_OK;
@@ -464,9 +434,8 @@ static bool sample_lsp_start_snap_(SampleApp *app,
 static void sample_lsp_poll_(SampleApp *app) {
   if (app->lsp_job.state != TURBO_C_JOB_IDLE) {
     TurboCResult poll_res = turbo_c_job_poll(&app->lsp_job, timui_now_ms());
-    if (poll_res == TURBO_C_IO_ERROR && !app->lsp_diag_mode) {
+    if (poll_res == TURBO_C_IO_ERROR && !app->lsp_diag_mode)
       sample_msg_and_log_(app, "LSP poll: I/O failure", true);
-    }
     if (app->lsp_job.state == TURBO_C_JOB_DONE) {
       if (app->lsp_diag_mode) {
         app->lsp_diag_mode = false;
@@ -499,8 +468,7 @@ static void sample_lsp_poll_(SampleApp *app) {
                                                          raw + p, rlen - p)) {
                 app->lsp_diag_len = 0;
                 app->lsp_diag_text[0] = '\0';
-                app->lsp_diag_rev = 0;
-                app->lsp_diag_due_ms = 0;
+                app->lsp_diag_rev = app->lsp_diag_due_ms = 0;
                 char msg[192];
                 (void)snprintf(msg, sizeof msg, "LSP: %.*s", (int)tlen,
                                raw + tstart);
@@ -561,10 +529,8 @@ static void sample_lsp_poll_(SampleApp *app) {
 static void sample_dbg_poll_(SampleApp *app) {
   if (app->dbg.job.state == TURBO_C_JOB_IDLE)
     return;
-  TurboCResult poll_res = turbo_c_job_poll(&app->dbg.job, timui_now_ms());
-  if (poll_res == TURBO_C_IO_ERROR) {
+  if (turbo_c_job_poll(&app->dbg.job, timui_now_ms()) == TURBO_C_IO_ERROR)
     sample_msg_and_log_(app, "Debugger poll: I/O failure", true);
-  }
   if (app->dbg.job.state == TURBO_C_JOB_DONE) {
     if (app->dbg.job.output_len > 0) {
       char clean[2048];
@@ -586,10 +552,10 @@ static void sample_dbg_poll_(SampleApp *app) {
 static void sample_syntax_(SampleApp *app,
                            TimuiBorlandWorkbenchEditorInput *input) {
   struct {
-    const TimuiBorlandDecoration *spans, *diags;
-    size_t scnt, dcnt;
-  } items[SAMPLE_FILES];
-  size_t total = 0, files_with_spans = 0, total_diags = 0, single_idx = 0, i;
+    const TimuiBorlandDecoration *spans;
+    size_t cnt;
+  } parts[2u * SAMPLE_FILES];
+  size_t nparts = 0, total = 0, i;
   input->decorations = NULL;
   input->decoration_count = 0;
   if (!app->scratch.data || !app->scratch.capacity)
@@ -597,44 +563,38 @@ static void sample_syntax_(SampleApp *app,
   timui_borland_scratch_reset(&app->scratch);
   for (i = 0; i < app->file_count; ++i) {
     TimuiBorlandTextSnapshot snap;
-    const char *path = app->files[i].path;
-    TimuiBorlandResult r = TIMUI_BORLAND_OK;
-    items[i].spans = NULL;
-    items[i].scnt = 0;
-    items[i].diags = NULL;
-    items[i].dcnt = 0;
+    const TimuiBorlandDecoration *spans = NULL, *diags = NULL;
+    size_t scnt = 0, dcnt = 0;
     if (!app->files[i].text ||
         timui_borland_text_snapshot(app->files[i].text, &snap) !=
             TIMUI_BORLAND_OK)
       continue;
-    const SampleLanguageProfile *lang = sample_app_language_(app, path);
-    if (lang)
-      r = lang->tokenize(&app->context, &snap, &app->scratch, &items[i].spans,
-                         &items[i].scnt);
-    if (r != TIMUI_BORLAND_OK) {
-      items[i].spans = NULL;
-      items[i].scnt = 0;
+    const SampleLanguageProfile *lang =
+        sample_app_language_(app, app->files[i].path);
+    if (lang && lang->tokenize(&app->context, &snap, &app->scratch, &spans,
+                               &scnt) != TIMUI_BORLAND_OK) {
+      spans = NULL;
+      scnt = 0;
     }
     if ((app->run_supported || app->tty_session) &&
-        (app->tool_len > 0 || app->lsp_diag_len > 0)) {
-      items[i].dcnt = sample_diagnostics_decorations_(app, &snap, &app->scratch,
-                                                      &items[i].diags);
-      total_diags += items[i].dcnt;
-    }
-    if (items[i].scnt > 0 && items[i].spans) {
-      if (total > SIZE_MAX - items[i].scnt)
-        return;
-      total += items[i].scnt;
-      single_idx = i;
-      ++files_with_spans;
-    }
+        (app->tool_len > 0 || app->lsp_diag_len > 0))
+      dcnt = sample_diagnostics_decorations_(app, &snap, &app->scratch, &diags);
+    const TimuiBorlandDecoration *pair_s[2] = {spans, diags};
+    size_t pair_n[2] = {scnt, dcnt};
+    for (size_t k = 0; k < 2u; ++k)
+      if (pair_n[k] > 0 && pair_s[k]) {
+        if (total > SIZE_MAX - pair_n[k])
+          return;
+        parts[nparts].spans = pair_s[k];
+        parts[nparts++].cnt = pair_n[k];
+        total += pair_n[k];
+      }
   }
-  total += total_diags;
-  if (!total)
+  if (!nparts)
     return;
-  if (files_with_spans == 1u && total_diags == 0u) {
-    input->decorations = items[single_idx].spans;
-    input->decoration_count = items[single_idx].scnt;
+  if (nparts == 1u) {
+    input->decorations = parts[0].spans;
+    input->decoration_count = parts[0].cnt;
     return;
   }
   if (total <= SIZE_MAX / sizeof(TimuiBorlandDecoration)) {
@@ -643,17 +603,10 @@ static void sample_syntax_(SampleApp *app,
             &app->scratch, total * sizeof *combined, sizeof(uint64_t));
     if (combined) {
       size_t offset = 0;
-      for (i = 0; i < app->file_count; ++i) {
-        if (items[i].scnt > 0 && items[i].spans) {
-          memcpy(combined + offset, items[i].spans,
-                 items[i].scnt * sizeof *combined);
-          offset += items[i].scnt;
-        }
-        if (items[i].dcnt > 0 && items[i].diags) {
-          memcpy(combined + offset, items[i].diags,
-                 items[i].dcnt * sizeof *combined);
-          offset += items[i].dcnt;
-        }
+      for (i = 0; i < nparts; ++i) {
+        memcpy(combined + offset, parts[i].spans,
+               parts[i].cnt * sizeof *combined);
+        offset += parts[i].cnt;
       }
       input->decorations = combined;
       input->decoration_count = total;
@@ -805,7 +758,6 @@ static inline size_t sample_list_scroll_(size_t selected, size_t max_vis) {
 static void sample_paint_outline_modal_(const SampleApp *app,
                                         TimuiCellBuffer *buffer,
                                         const TimuiBorlandWindowState *mw) {
-  /* Symbol Outline (AST) modal card selection highlight & signature info. */
   if (app->outline.visible && app->outline.count > 0 && mw->rect.h >= 10 &&
       mw->rect.w >= 36) {
     size_t max_vis = (size_t)(mw->rect.h - 6);
@@ -820,20 +772,15 @@ static void sample_paint_outline_modal_(const SampleApp *app,
       TimuiStyle st =
           is_sel ? SAMPLE_CARD_SELECT_STYLE : SAMPLE_CARD_BASE_STYLE;
       char line_buf[128];
-      int ry = mw->rect.y + 2 + r;
-      int rx = mw->rect.x + 3;
-      int rw = mw->rect.w - 6;
+      int ry = mw->rect.y + 2 + r, rx = mw->rect.x + 3, rw = mw->rect.w - 6;
       int ln = snprintf(line_buf, sizeof line_buf, "%s L%-4zu [%s] %s",
                         is_sel ? ">" : " ", app->outline.symbols[idx].line + 1u,
                         sample_symbol_kind_tag_(app->outline.symbols[idx].kind),
                         app->outline.symbols[idx].signature);
       timui_draw_fill(buffer, (TimuiRect){rx, ry, rw, 1}, st);
-      if (ln > 0) {
-        size_t llen = (size_t)ln;
-        if ((int)llen > rw)
-          llen = (size_t)rw;
-        timui_draw_text(buffer, rx, ry, (TimuiStr){line_buf, llen}, st);
-      }
+      if (ln > 0)
+        sample_draw_text_clipped_(buffer, rx, ry, line_buf, (size_t)ln,
+                                  (size_t)rw, st);
     }
   }
 }
@@ -841,8 +788,8 @@ static void sample_paint_outline_modal_(const SampleApp *app,
 static void sample_paint_intelligence_overlay_(SampleApp *app,
                                                SampleModel *model,
                                                TimuiCellBuffer *buffer) {
-  /* Debugger Breakpoint (●) & Active Execution Line (▶) in Editor Gutter,
-   * plus Floating Auto-Complete Popup (Ctrl-Space). */
+  /* Gutter markers (▶ active line, ● breakpoint, ! diagnostic) & Complete
+   * popup. */
   if (app->modal || model->value.workspace.window_count == 0)
     return;
   SampleFile *file = NULL;
@@ -864,8 +811,7 @@ static void sample_paint_intelligence_overlay_(SampleApp *app,
     int r;
     for (r = 0; r < content.h; ++r) {
       size_t phys_line = view->state.scroll_y + (size_t)r + 1u;
-      int gy = content.y + r;
-      int gx = content.x;
+      int gy = content.y + r, gx = content.x;
       const char *mark = NULL;
       uint32_t fg = 0;
       if (gy >= buffer->h || gx + 2 >= buffer->w || phys_line > snap.line_count)
@@ -913,14 +859,9 @@ static void sample_paint_intelligence_overlay_(SampleApp *app,
                                 ? pos.physical_row - view->state.scroll_y
                                 : 0);
       int vis_items = app->complete.count > 7u ? 7 : (int)app->complete.count;
-      int pw = 34, ph = vis_items + 2;
-      int px = cur_x;
-      int py = cur_y + 1;
+      int pw = 34, ph = vis_items + 2, px = cur_x, py = cur_y + 1, r;
       size_t idx_scroll = 0;
-      int r;
-      TimuiStyle bdr_st = {0x000000u, 0xaaaaaau, 0};
-      TimuiStyle row_st = {0x000000u, 0xaaaaaau, 0};
-      TimuiStyle sel_st = {0x000000u, 0x00aaaau, TIMUI_ATTR_BOLD};
+      TimuiStyle row_st = SAMPLE_CARD_BASE_STYLE;
       TimuiStyle tag_st = {0x0000aau, 0xaaaaaau, 0};
       if (px + pw >= buffer->w - 1)
         px = buffer->w - pw - 2;
@@ -933,27 +874,25 @@ static void sample_paint_intelligence_overlay_(SampleApp *app,
       idx_scroll =
           sample_list_scroll_(app->complete.selected, (size_t)vis_items);
       sample_draw_box_(buffer, (TimuiRect){px, py, pw, ph},
-                       &app->style.appearance.border_inactive, bdr_st, &row_st,
+                       &app->style.appearance.border_inactive, row_st, &row_st,
                        (TimuiStr){" Complete ", 10});
       for (r = 0;
            r < vis_items && (idx_scroll + (size_t)r) < app->complete.count;
            ++r) {
         size_t cidx = idx_scroll + (size_t)r;
         bool is_sel = (cidx == app->complete.selected);
-        TimuiStyle st = is_sel ? sel_st : row_st;
+        TimuiStyle st = is_sel ? SAMPLE_CARD_SELECT_STYLE : row_st;
         int ry = py + 1 + r;
-        size_t ilen = strlen(app->complete.items[cidx]);
         size_t dlen = strlen(app->complete.details[cidx]);
         if (is_sel)
           timui_draw_fill(buffer, (TimuiRect){px + 1, ry, pw - 2, 1}, st);
-        if ((int)ilen > pw - 12)
-          ilen = (size_t)(pw - 12);
-        timui_draw_text(buffer, px + 2, ry,
-                        (TimuiStr){app->complete.items[cidx], ilen}, st);
+        sample_draw_text_clipped_(buffer, px + 2, ry, app->complete.items[cidx],
+                                  strlen(app->complete.items[cidx]),
+                                  (size_t)(pw - 12), st);
         if (dlen > 0 && (int)dlen < pw - 4)
           timui_draw_text(buffer, px + pw - 2 - (int)dlen, ry,
                           (TimuiStr){app->complete.details[cidx], dlen},
-                          is_sel ? sel_st : tag_st);
+                          is_sel ? st : tag_st);
       }
     }
   }
@@ -966,6 +905,7 @@ typedef struct {
   const SampleLanguageProfile *lang;
   char word[64];
   SampleSymbol sym;
+  size_t sym_count;
   bool has_sym;
 } SampleIntelCursorContext;
 
@@ -978,15 +918,14 @@ static int sample_intel_cursor_context_(SampleApp *app, SampleModel *model,
           TIMUI_BORLAND_OK)
     return 0;
   ctx->lang = sample_app_language_(app, ctx->file->path);
-  size_t wlen = sample_intel_word_at_lang_(
-      ctx->lang, &ctx->snap, ctx->view->state.cursor, false, ctx->word,
-      sizeof ctx->word, NULL, NULL);
-  if (!wlen)
-    return -1;
-  size_t scount =
+  ctx->sym_count =
       ctx->lang ? ctx->lang->parse_outline(&ctx->snap, app->outline.symbols, 32)
                 : 0;
-  for (size_t i = 0; i < scount; ++i) {
+  if (!sample_intel_word_at_lang_(ctx->lang, &ctx->snap,
+                                  ctx->view->state.cursor, false, ctx->word,
+                                  sizeof ctx->word, NULL, NULL))
+    return -1;
+  for (size_t i = 0; i < ctx->sym_count; ++i) {
     if (!strcmp(app->outline.symbols[i].name, ctx->word)) {
       ctx->sym = app->outline.symbols[i];
       ctx->has_sym = true;
@@ -1126,21 +1065,18 @@ static int sample_quick_fix_(SampleApp *app, SampleModel *model,
 static int sample_outline_open_(SampleApp *app, SampleModel *model,
                                 const TimuiBorlandWorkbenchAction *action) {
   SampleIntelCursorContext ctx;
-  size_t i, scount, at = 0;
+  size_t i, at = 0;
   char body[2048];
   if (!sample_intel_cursor_context_(app, model, &ctx))
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  scount = ctx.lang
-               ? ctx.lang->parse_outline(&ctx.snap, app->outline.symbols, 32)
-               : 0;
-  app->outline.count = scount;
+  app->outline.count = ctx.sym_count;
   app->outline.selected = 0;
   body[0] = '\0';
-  if (scount == 0) {
-    (void)snprintf(body, sizeof body, "  (No top-level symbols found)\n");
-    at = strlen(body);
+  if (ctx.sym_count == 0) {
+    at =
+        sample_copy_str_(body, sizeof body, "  (No top-level symbols found)\n");
   } else {
-    for (i = 0; i < scount; ++i) {
+    for (i = 0; i < ctx.sym_count; ++i) {
       const char *tag = sample_symbol_kind_tag_(app->outline.symbols[i].kind);
       int n = snprintf(body + at, sizeof body - at, " L%-4zu %-7s %s\n",
                        app->outline.symbols[i].line + 1u, tag,
@@ -1159,35 +1095,27 @@ static int sample_outline_open_(SampleApp *app, SampleModel *model,
 
 static int sample_outline_submit_(SampleApp *app, SampleModel *model,
                                   const TimuiBorlandWorkbenchAction *action) {
-  size_t sel = app->outline.selected;
-  size_t target_offset = 0, target_line = 0;
-  char sym_name[64];
-  bool valid = (app->outline.count > 0 && sel < app->outline.count);
-  sym_name[0] = '\0';
-  if (valid) {
-    target_offset = app->outline.symbols[sel].byte_offset;
-    target_line = app->outline.symbols[sel].line;
-    (void)snprintf(sym_name, sizeof sym_name, "%s",
-                   app->outline.symbols[sel].name);
-  }
+  const SampleSymbol *sym =
+      (app->outline.count > 0 && app->outline.selected < app->outline.count)
+          ? &app->outline.symbols[app->outline.selected]
+          : NULL;
   sample_remove_modal_(app, model);
-  if (valid) {
+  if (sym) {
     SampleFile *file = NULL;
     TimuiBorlandWorkbenchEditorView *view =
         sample_active_editor_view_(app, model, &file, NULL);
     TimuiBorlandTextSnapshot snap;
     if (view && file && file->text &&
-        timui_borland_text_snapshot(file->text, &snap) == TIMUI_BORLAND_OK) {
-      sample_editor_reveal_offset_(app, view, &snap, target_offset);
-    }
+        timui_borland_text_snapshot(file->text, &snap) == TIMUI_BORLAND_OK)
+      sample_editor_reveal_offset_(app, view, &snap, sym->byte_offset);
   }
   if (sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK)
     return 0;
   sample_close_modal_(app);
-  if (valid) {
+  if (sym) {
     char msg[128];
-    (void)snprintf(msg, sizeof msg, "Jumped to %s (line %zu)", sym_name,
-                   target_line + 1u);
+    (void)snprintf(msg, sizeof msg, "Jumped to %s (line %zu)", sym->name,
+                   sym->line + 1u);
     sample_message_(app, msg, false);
   }
   return 1;
@@ -1197,18 +1125,10 @@ static int
 sample_dbg_breakpoint_toggle_(SampleApp *app, SampleModel *model,
                               const TimuiBorlandWorkbenchAction *action) {
   SampleFile *file = NULL;
-  TimuiBorlandWorkbenchEditorView *view =
-      sample_active_editor_view_(app, model, &file, NULL);
-  TimuiBorlandTextSnapshot snap;
-  TimuiBorlandEditorPosition pos;
-  size_t line_1based, i;
+  size_t line_1based = sample_active_cursor_line1_(app, model, &file), i;
   char msg[128];
-  if (!view || !file || !file->text ||
-      timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK ||
-      timui_borland_editor_position(&app->context, &snap, &view->state,
-                                    &view->options, &pos) != TIMUI_BORLAND_OK)
+  if (!line_1based)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
-  line_1based = pos.physical_row + 1u;
   for (i = 0; i < app->dbg.breakpoint_count; ++i) {
     if (app->dbg.breakpoints[i] == line_1based) {
       memmove(app->dbg.breakpoints + i, app->dbg.breakpoints + i + 1u,

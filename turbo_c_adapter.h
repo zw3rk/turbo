@@ -336,8 +336,6 @@ turbo_c_job_start(TurboCJob *job, const char *cc, const char *flags,
   size_t i;
   if (!job || !turbo_c_path_valid_(source) || !turbo_c_path_valid_(output))
     return TURBO_C_INVALID_ARGUMENT;
-  if (job->state != TURBO_C_JOB_IDLE)
-    return TURBO_C_BUSY;
   r = turbo_c_command_parse(cc, flags, &command);
   if (r != TURBO_C_OK)
     return r;
@@ -408,9 +406,8 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
       "short sentences) and follow the IDE facts in the user prompt.')\n"
       "if ep.startswith('simplex:') or mode == 'simplex':\n"
       "  room = (ep[8:] if ep.startswith('simplex:') else ep).lstrip('/') or "
-      "'c11'\n"
-      "  tag = room if room.startswith('#') else ('#' + room)\n"
-      "  sb = shutil.which('simplex-chat')\n"
+      "'c11'; tag = room if room.startswith('#') else ('#' + room); sb = "
+      "shutil.which('simplex-chat')\n"
       "  if not sb:\n"
       "    print(f\"SimpleX Chat client 'simplex-chat' is not installed or "
       "running locally. To connect to language chatroom '{tag}', install "
@@ -424,45 +421,39 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
       "k = os.environ.get(key_spec, '') if key_spec else ''\n"
       "if not k and key_spec not in ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY', "
       "'OPENCODE_API_KEY'): k = key_spec\n"
-      "if mode == 'opencode-go' and (not k or k in ('OPENCODE_API_KEY', "
-      "'OPENAI_API_KEY')):\n"
-      "  ap = os.path.expanduser('~/.local/share/opencode/auth.json')\n"
-      "  try: k = json.load(open(ap)).get('opencode', {}).get('key', '') if "
-      "os.path.isfile(ap) else k\n"
+      "if mode == 'opencode-go' and not k:\n"
+      "  try: k = json.load(open(os.path.expanduser("
+      "'~/.local/share/opencode/auth.json'))).get('opencode', {}).get('key', "
+      "'')\n"
       "  except Exception: pass\n"
       "headers = {'Content-Type': 'application/json', 'User-Agent': "
       "'opencode/1.19.0'}\n"
       "if mode == 'anthropic':\n"
-      "  headers.update({'x-api-key': k, 'anthropic-version': '2023-06-01'})\n"
-      "  body = {'model': mod, 'max_tokens': 4096, 'system': sys_msg, "
+      "  headers.update({'x-api-key': k, 'anthropic-version': '2023-06-01'}); "
+      "body = {'model': mod, 'max_tokens': 4096, 'system': sys_msg, "
       "'messages': [{'role': 'user', 'content': prompt}]}\n"
       "else:\n"
       "  headers['Authorization'] = 'Bearer ' + k\n"
-      "  if mode == 'opencode-go':\n"
-      "    headers.update({'x-opencode-session': 'ses_timui_ed', "
-      "'x-opencode-client': 'cli'})\n"
+      "  if mode == 'opencode-go': headers.update({'x-opencode-session': "
+      "'ses_timui_ed', 'x-opencode-client': 'cli'})\n"
       "  body = {'model': mod, 'messages': [{'role': 'system', 'content': "
-      "sys_msg}, "
-      "{'role': 'user', 'content': prompt}]}\n"
+      "sys_msg}, {'role': 'user', 'content': prompt}]}\n"
       "req = urllib.request.Request(ep, data=json.dumps(body).encode('utf-8'), "
       "headers=headers, method='POST')\n"
       "try:\n"
-      "  with urllib.request.urlopen(req, timeout=45) as resp:\n"
-      "    raw = resp.read().decode('utf-8', errors='replace')\n"
-      "except urllib.error.HTTPError as e:\n"
-      "  raw = e.read().decode('utf-8', errors='replace')\n"
+      "  with urllib.request.urlopen(req, timeout=45) as resp: raw = "
+      "resp.read().decode('utf-8', errors='replace')\n"
+      "except urllib.error.HTTPError as e: raw = e.read().decode('utf-8', "
+      "errors='replace')\n"
       "except Exception as e: print(str(e)); sys.exit(1)\n"
       "try:\n"
       "  d = json.loads(raw)\n"
       "  if mode == 'anthropic' and isinstance(d.get('content'), list) and "
-      "d['content']:\n"
-      "    print(d['content'][0].get('text', ''))\n"
-      "  elif 'choices' in d and d['choices']:\n"
-      "    print(d['choices'][0].get('message', {}).get('content', ''))\n"
-      "  else:\n"
-      "    err = d.get('error', {})\n"
-      "    print(err.get('message', str(d)) if isinstance(err, dict) else "
-      "str(err))\n"
+      "d['content']: print(d['content'][0].get('text', ''))\n"
+      "  elif 'choices' in d and d['choices']: "
+      "print(d['choices'][0].get('message', {}).get('content', ''))\n"
+      "  else: err = d.get('error', {}); print(err.get('message', str(d)) if "
+      "isinstance(err, dict) else str(err))\n"
       "except Exception: print(raw)\n";
   const char *bin = getenv("TIMUI_ED_BIN");
   const char *ep_in = endpoint && endpoint[0] ? endpoint : "";
@@ -471,42 +462,38 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
       provider && provider[0]
           ? provider
           : (env_prov && env_prov[0] ? env_prov : "opencode");
-  int is_http_ep, is_opencode_go, is_anthropic, is_simplex;
+  const char *cli_bin = (bin && bin[0]) ? bin : NULL;
+  bool force_cli = cli_bin != NULL;
 
   if (!prompt || !prompt[0])
     return TURBO_C_INVALID_ARGUMENT;
-  if (bin && bin[0])
-    return turbo_c_ed_job_start(job, bin, model, prompt, options, now_ms);
-
-  if (!strncmp(ep_in, "cli:", 4) || !strcmp(ep_in, "cli") ||
-      !strcmp(ep_in, "opencode")) {
-    const char *cli_bin = !strncmp(ep_in, "cli:", 4) ? ep_in + 4 : NULL;
+  if (!force_cli && (!strncmp(ep_in, "cli:", 4) || !strcmp(ep_in, "cli") ||
+                     !strcmp(ep_in, "opencode"))) {
+    force_cli = true;
+    cli_bin = !strncmp(ep_in, "cli:", 4) ? ep_in + 4 : NULL;
     while (cli_bin && *cli_bin == ' ')
       ++cli_bin;
-    return turbo_c_ed_job_start(job, (cli_bin && cli_bin[0]) ? cli_bin : NULL,
-                                model, prompt, options, now_ms);
+  } else if (!force_cli && strstr(ep_in, "opencode.ai") != NULL &&
+             (!model || !model[0] || strstr(model, "-free") != NULL ||
+              strstr(model, "big-pickle") != NULL)) {
+    /* OpenCode's free tier (e.g. opencode/deepseek-v4.1-flash-free) requires
+     * the OpenCode CLI rather than direct HTTP calls to opencode.ai. */
+    force_cli = true;
   }
 
-  /* OpenCode's free tier (e.g. opencode/deepseek-v4.1-flash-free) requires the
-   * OpenCode CLI rather than direct HTTP calls to opencode.ai. */
-  if (strstr(ep_in, "opencode.ai") != NULL &&
-      (!model || !model[0] || strstr(model, "-free") != NULL ||
-       strstr(model, "big-pickle") != NULL)) {
-    return turbo_c_ed_job_start(job, NULL, model, prompt, options, now_ms);
-  }
-
-  is_simplex =
+  int is_simplex =
       !strncmp(ep_in, "simplex:", 8) || !strcmp(resolved_prov, "simplex");
-  is_http_ep = !strncmp(ep_in, "http://", 7) || !strncmp(ep_in, "https://", 8);
-  is_opencode_go = !strcmp(resolved_prov, "opencode-go") ||
-                   (model && !strncmp(model, "opencode-go/", 12)) ||
-                   (is_http_ep && strstr(ep_in, "opencode.ai") != NULL);
-  is_anthropic = !strcmp(resolved_prov, "anthropic") ||
-                 (is_http_ep && strstr(ep_in, "/v1/messages") != NULL &&
-                  strstr(ep_in, "/chat/completions") == NULL);
+  int is_http_ep =
+      !strncmp(ep_in, "http://", 7) || !strncmp(ep_in, "https://", 8);
+  int is_opencode_go = !strcmp(resolved_prov, "opencode-go") ||
+                       (model && !strncmp(model, "opencode-go/", 12)) ||
+                       (is_http_ep && strstr(ep_in, "opencode.ai") != NULL);
+  int is_anthropic = !strcmp(resolved_prov, "anthropic") ||
+                     (is_http_ep && strstr(ep_in, "/v1/messages") != NULL &&
+                      strstr(ep_in, "/chat/completions") == NULL);
 
-  if (is_simplex || is_opencode_go || is_anthropic || is_http_ep ||
-      !strcmp(resolved_prov, "openai")) {
+  if (!force_cli && (is_simplex || is_opencode_go || is_anthropic ||
+                     is_http_ep || !strcmp(resolved_prov, "openai"))) {
     const char *mode_str = is_simplex       ? "simplex"
                            : is_opencode_go ? "opencode-go"
                            : is_anthropic   ? "anthropic"
@@ -538,9 +525,8 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
     return turbo_c_spawn_python_(job, py_ed_http, py_args, 5, options, now_ms);
   }
 
-  return turbo_c_ed_job_start(
-      job, bin, model && model[0] ? model : "opencode/deepseek-v4.1-flash-free",
-      prompt, options, now_ms);
+  return turbo_c_ed_job_start(job, (cli_bin && cli_bin[0]) ? cli_bin : NULL,
+                              model, prompt, options, now_ms);
 }
 
 /* Validates cc (or $CC if NULL) with turbo_c_command_parse (rejecting shell
@@ -582,8 +568,6 @@ turbo_c_debug_step_start_lang(TurboCJob *job, const char *cc,
 
   if (!job || !turbo_c_path_valid_(source_path))
     return TURBO_C_INVALID_ARGUMENT;
-  if (job->state != TURBO_C_JOB_IDLE)
-    return TURBO_C_BUSY;
   r = turbo_c_command_parse(cc, "-g -O0", &command);
   if (r != TURBO_C_OK)
     return r;
@@ -623,12 +607,11 @@ static inline TurboCResult turbo_c_lsp_query_start_lang_buf_(
     const char *buf_text, TurboCJobOptions options, uint64_t now_ms) {
   static const char py_lsp_a[] =
       "import sys, os, json, select, subprocess, urllib.parse\n"
-      "b_bin, lid, mode = sys.argv[1:4]\n"
-      "path, ln0, col0 = os.path.abspath(sys.argv[4]), int(sys.argv[5]), "
-      "int(sys.argv[6])\n"
+      "b_bin, lid, mode = sys.argv[1:4]; path, ln0, col0 = "
+      "os.path.abspath(sys.argv[4]), int(sys.argv[5]), int(sys.argv[6])\n"
       "ov = sys.argv[7] if len(sys.argv) > 7 and sys.argv[7] else None\n"
-      "uri = 'file://' + urllib.parse.quote(path)\n"
-      "root = 'file://' + urllib.parse.quote(os.path.dirname(path))\n"
+      "uri = 'file://' + urllib.parse.quote(path); root = 'file://' + "
+      "urllib.parse.quote(os.path.dirname(path))\n"
       "try: txt = ov if ov is not None else open(path, 'r', "
       "errors='replace').read()\n"
       "except Exception: txt = ov or ''\n"
@@ -648,11 +631,10 @@ static inline TurboCResult turbo_c_lsp_query_start_lang_buf_(
       "  cmd = [b_bin, '--log=error', '--background-index=false'] if "
       "os.path.basename(b_bin) == 'clangd' else [b_bin]\n"
       "  p = subprocess.Popen(cmd, stdin=subprocess.PIPE, "
-      "stdout=subprocess.PIPE, "
-      "stderr=subprocess.DEVNULL, bufsize=0)\n"
+      "stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)\n"
       "except Exception: cc_diag(); sys.exit(0 if mode == 'diag' else 1)\n"
       "def send(m):\n"
-      "  b = json.dumps(m).encode('utf-8')\n"
+      "  b = json.dumps({'jsonrpc':'2.0', **m}).encode()\n"
       "  p.stdin.write(f'Content-Length: {len(b)}\\r\\n\\r\\n'.encode('ascii') "
       "+ b); p.stdin.flush()\n"
       "def recv():\n"
@@ -668,8 +650,8 @@ static inline TurboCResult turbo_c_lsp_query_start_lang_buf_(
       "errors='replace')) if cl > 0 else None\n";
   static const char py_lsp_b[] =
       "def u16b(s, l0, c0):\n"
-      "  ls = s.splitlines(keepends=True)\n"
-      "  o = sum(len(l.encode('utf-8')) for l in ls[:l0])\n"
+      "  ls = s.splitlines(keepends=True); o = sum(len(l.encode('utf-8')) for "
+      "l in ls[:l0])\n"
       "  if l0 < len(ls):\n"
       "    u = 0\n"
       "    for c in ls[l0]:\n"
@@ -678,18 +660,15 @@ static inline TurboCResult turbo_c_lsp_query_start_lang_buf_(
       "  return o\n"
       "iopt = {'fallbackFlags':['-std=c11','-Wall','-Wextra','-pedantic']} if "
       "lid == 'c' else {}\n"
-      "send({'jsonrpc':'2.0','id':1,'method':'initialize','params':{"
-      "'processId':None,'rootUri':root,'initializationOptions':iopt,'"
-      "capabilities':{}}})\n"
-      "recv(); send({'jsonrpc':'2.0','method':'initialized','params':{}})\n"
-      "send({'jsonrpc':'2.0','method':'textDocument/didOpen','params':{"
-      "'textDocument':{'uri':uri,'languageId':lid,'version':1,'text':txt}}})\n"
+      "send({'id':1,'method':'initialize','params':{'processId':None,'rootUri':"
+      "root,'initializationOptions':iopt,'capabilities':{}}})\n"
+      "recv(); send({'method':'initialized','params':{}})\n"
+      "send({'method':'textDocument/didOpen','params':{'textDocument':{'uri':"
+      "uri,'languageId':lid,'version':1,'text':txt}}})\n"
       "if mode not in ('diag', 'fix'):\n"
       "  m = 'textDocument/hover' if mode == 'hover' else "
       "'textDocument/definition'\n"
-      "  "
-      "send({'jsonrpc':'2.0','id':2,'method':m,'params':{'textDocument':{'uri':"
-      "uri},"
+      "  send({'id':2,'method':m,'params':{'textDocument':{'uri':uri},"
       "'position':{'line':ln0,'character':col0}}})\n"
       "got = False\n"
       "for _ in range(20):\n"
@@ -700,8 +679,8 @@ static inline TurboCResult turbo_c_lsp_query_start_lang_buf_(
       "    got = True; ds = r.get('params', {}).get('diagnostics', [])\n"
       "    if mode == 'diag':\n"
       "      for d in ds:\n"
-      "        st = d.get('range', {}).get('start', {})\n"
-      "        sev = 'error' if d.get('severity', 1) == 1 else 'warning'\n"
+      "        st = d.get('range', {}).get('start', {}); sev = 'error' if "
+      "d.get('severity', 1) == 1 else 'warning'\n"
       "        msg = (d.get('message') or 'issue').splitlines()[0].strip()\n"
       "        print(f\"{path}:{st.get('line',0)+1}:{st.get('character',0)+1}: "
       "{sev}: {msg}\")\n"
@@ -710,11 +689,9 @@ static inline TurboCResult turbo_c_lsp_query_start_lang_buf_(
       "abs(d.get('range',{}).get('start',{}).get('line',-99) - ln0) <= 1] or "
       "ds\n"
       "    rg = rd[0]['range'] if rd else "
-      "{'start':{'line':ln0,'character':col0},"
-      "'end':{'line':ln0,'character':col0}}\n"
-      "    "
-      "send({'jsonrpc':'2.0','id':2,'method':'textDocument/"
-      "codeAction','params':{"
+      "{'start':{'line':ln0,'character':col0},'end':{'line':ln0,'character':"
+      "col0}}\n"
+      "    send({'id':2,'method':'textDocument/codeAction','params':{"
       "'textDocument':{'uri':uri},'range':rg,'context':{'diagnostics':rd}}})\n"
       "  if mode != 'diag' and r.get('id') == 2:\n"
       "    res = r.get('result')\n"
@@ -726,23 +703,22 @@ static inline TurboCResult turbo_c_lsp_query_start_lang_buf_(
       "        ch = we.get('changes',{}) if isinstance(we, dict) else {}\n"
       "        es = ch.get(uri) or (next(iter(ch.values())) if ch else [])\n"
       "        if es:\n"
-      "          e = es[0]; rg = e['range']\n"
-      "          sb = u16b(txt, rg['start']['line'], "
-      "rg['start']['character'])\n"
-      "          eb = u16b(txt, rg['end']['line'], rg['end']['character'])\n"
+      "          e = es[0]; rg = e['range']; sb = u16b(txt, "
+      "rg['start']['line'], rg['start']['character']); eb = u16b(txt, "
+      "rg['end']['line'], rg['end']['character'])\n"
       "          "
       "sys.stdout.write(f\"FIX:{sb}:{eb}:{t}\\n{e.get('newText','')}\"); "
       "sys.stdout.flush(); break\n"
       "    elif mode == 'hover' and isinstance(res, dict):\n"
-      "      c = res.get('contents', {})\n"
-      "      v = c.get('value', '') if isinstance(c, dict) else str(c)\n"
+      "      c = res.get('contents', {}); v = c.get('value', '') if "
+      "isinstance(c, dict) else str(c)\n"
       "      ls = [l.strip() for l in v.splitlines() if l.strip() and not "
       "l.strip().startswith(('```','---'))]\n"
       "      if ls: print(' | '.join(ls[:3]))\n"
       "    elif mode == 'def' and res:\n"
-      "      loc = res[0] if isinstance(res, list) else res\n"
-      "      u = loc.get('uri', '')\n"
-      "      ln = loc.get('range', {}).get('start', {}).get('line', 0)\n"
+      "      loc = res[0] if isinstance(res, list) else res; u = "
+      "loc.get('uri', ''); ln = loc.get('range', {}).get('start', "
+      "{}).get('line', 0)\n"
       "      print(f\"DEF:{urllib.parse.unquote(u[7:]) if "
       "u.startswith('file://') else path}:{ln+1}\")\n"
       "    break\n"
@@ -969,7 +945,6 @@ turbo_c_save_snapshot(const char *path, const TurboCSaveSnapshot *snapshot,
   mode_t mode = 0600;
   int fd = -1, old = -1, n, saved_errno;
   size_t done = 0;
-  TurboCSaveReceipt value;
   if (!turbo_c_path_valid_(path) || !snapshot || !receipt ||
       (!snapshot->bytes && snapshot->len))
     return TURBO_C_INVALID_ARGUMENT;
@@ -1019,11 +994,8 @@ turbo_c_save_snapshot(const char *path, const TurboCSaveSnapshot *snapshot,
   fd = -1;
   if (TURBO_C_SAVE_RENAME(temporary, path) < 0)
     goto failed;
-  value.document_id = snapshot->document_id;
-  value.generation = snapshot->generation;
-  value.revision = snapshot->revision;
-  value.request_id = snapshot->request_id;
-  *receipt = value;
+  *receipt = (TurboCSaveReceipt){snapshot->document_id, snapshot->generation,
+                                 snapshot->revision, snapshot->request_id};
   return TURBO_C_OK;
 failed:
   saved_errno = errno;
@@ -1079,14 +1051,14 @@ static inline pid_t turbo_c_clipboard_spawn_(int pfd[2], bool write_mode) {
         (void)close(null_fd);
     }
     (void)close(pfd[write_mode ? 0 : 1]);
-    char *const cmds[4][5] = {
-        {(char *)(write_mode ? "pbcopy" : "pbpaste"), NULL, NULL, NULL, NULL},
-        {(char *)(write_mode ? "wl-copy" : "wl-paste"),
-         (char *)(write_mode ? NULL : "--no-newline"), NULL, NULL, NULL},
-        {(char *)"xclip", (char *)"-selection", (char *)"clipboard",
-         (char *)(write_mode ? "-in" : "-out"), NULL},
-        {(char *)"xsel", (char *)"--clipboard",
-         (char *)(write_mode ? "--input" : "--output"), NULL, NULL}};
+    char *const cmds[4][5] = {{(char *)(write_mode ? "pbcopy" : "pbpaste")},
+                              {(char *)(write_mode ? "wl-copy" : "wl-paste"),
+                               (char *)(write_mode ? NULL : "--no-newline")},
+                              {(char *)"xclip", (char *)"-selection",
+                               (char *)"clipboard",
+                               (char *)(write_mode ? "-in" : "-out")},
+                              {(char *)"xsel", (char *)"--clipboard",
+                               (char *)(write_mode ? "--input" : "--output")}};
     for (size_t i = 0; i < 4; ++i)
       (void)execvp(cmds[i][0], cmds[i]);
     _exit(127);
@@ -1113,13 +1085,11 @@ static inline bool turbo_c_clipboard_copy(const char *src, size_t len) {
     return false;
   while (off < len) {
     ssize_t w = write(pfd[1], src + off, len - off);
-    if (w < 0) {
-      if (errno == EINTR)
+    if (w <= 0) {
+      if (w < 0 && errno == EINTR)
         continue;
       break;
     }
-    if (w == 0)
-      break;
     off += (size_t)w;
   }
   (void)close(pfd[1]);
@@ -1147,13 +1117,11 @@ static inline size_t turbo_c_clipboard_paste(char *dst, size_t cap) {
     return 0;
   while (total + 1u < cap) {
     ssize_t r = read(pfd[0], dst + total, (cap - 1u) - total);
-    if (r < 0) {
-      if (errno == EINTR)
+    if (r <= 0) {
+      if (r < 0 && errno == EINTR)
         continue;
       break;
     }
-    if (r == 0)
-      break;
     total += (size_t)r;
   }
   (void)close(pfd[0]);

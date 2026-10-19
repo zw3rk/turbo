@@ -87,8 +87,8 @@ static int sample_save_as_ack_(SampleApp *app) {
                                          true) != TIMUI_BORLAND_OK ||
         file->save_serial == UINT64_MAX)
       goto failed;
-    memcpy(file->path, save->path, strlen(save->path) + 1u);
-    memcpy(file->title, save->title, strlen(save->title) + 1u);
+    sample_copy_str_(file->path, sizeof file->path, save->path);
+    sample_copy_str_(file->title, sizeof file->title, save->title);
     ++file->save_serial;
     ++app->demo.save;
     save->save_completed = true;
@@ -121,9 +121,7 @@ static int sample_save_as_submit_(SampleApp *app, SampleModel *model,
   SampleFile *file = sample_file_(app, save->origin.document_id,
                                   save->origin.document_generation);
   TimuiBorlandTextSnapshot prompt, source, pinned;
-  TurboCSaveSnapshot snapshot;
-  TurboCSaveReceipt receipt;
-  TurboCResult result;
+  bool valid = false;
   char path[TURBO_C_PATH_BYTES + 1u];
   const char *message = "Save As refused: stale or read-only source";
   if (!app->modal || !app->path_document || !save->snapshot || !file ||
@@ -136,12 +134,10 @@ static int sample_save_as_submit_(SampleApp *app, SampleModel *model,
   message = "Save As refused: enter a nonempty single-line path";
   if (timui_borland_text_snapshot(app->path_document, &prompt) !=
           TIMUI_BORLAND_OK ||
-      !prompt.length || prompt.length > TURBO_C_PATH_BYTES)
+      !prompt.length || prompt.length > TURBO_C_PATH_BYTES ||
+      !sample_path_printable_(prompt.bytes.ptr, prompt.length))
     goto refused;
-  if (!sample_path_printable_(prompt.bytes.ptr, prompt.length))
-    goto refused;
-  memcpy(path, prompt.bytes.ptr, prompt.length);
-  path[prompt.length] = 0;
+  sample_copy_span_(path, sizeof path, prompt.bytes.ptr, prompt.length);
   message = "Save As refused: path belongs to another opened buffer";
   SampleFile *existing_file = sample_file_by_path_(app, path);
   if (existing_file && existing_file != file)
@@ -152,12 +148,8 @@ static int sample_save_as_submit_(SampleApp *app, SampleModel *model,
                                     action->request.request_id) !=
           TIMUI_BORLAND_OK)
     goto refused;
-  snapshot = (TurboCSaveSnapshot){
-      pinned.bytes.ptr,  pinned.length,   pinned.document_id,
-      pinned.generation, pinned.revision, action->request.request_id};
-  memset(&receipt, 0, sizeof receipt);
-  result = turbo_c_save_snapshot(path, &snapshot, &receipt);
-  if (result != TURBO_C_OK) {
+  if (!sample_write_snapshot_(path, &pinned, action->request.request_id,
+                              &valid)) {
     if (timui_borland_text_save_complete(file->text, save->snapshot,
                                          action->request.request_id,
                                          false) != TIMUI_BORLAND_OK)
@@ -165,12 +157,9 @@ static int sample_save_as_submit_(SampleApp *app, SampleModel *model,
     message = "Save As failed: path or I/O refusal; original path retained";
     goto refused;
   }
-  if (receipt.document_id != pinned.document_id ||
-      receipt.generation != pinned.generation ||
-      receipt.revision != pinned.revision ||
-      receipt.request_id != action->request.request_id)
+  if (!valid)
     return 0;
-  memcpy(save->path, path, prompt.length + 1u);
+  sample_copy_str_(save->path, sizeof save->path, path);
   sample_title_(path, save->title, sizeof save->title);
   save->request_id = action->request.request_id;
   save->barrier_id = model->value.workspace.barrier.id;

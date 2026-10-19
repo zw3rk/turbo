@@ -189,37 +189,27 @@ static void sample_paint_help_and_about_(const SampleApp *app,
   }
   /* Static About card interior & clickable Apache-2.0 OSC 8 hyperlink. */
   if (app->about_visible && mw->rect.h >= 11 && mw->rect.w >= 40) {
-    const char *hdr = sample_app_profile_(app)->about_headline;
-    size_t hdr_len = strlen(hdr);
-    static const char ver_txt[] = "Version 0.4.0 (2026)";
-    static const char cpy_txt[] = "Copyright (c) 2026 zw3rk pte. ltd.";
+    const char *lines[3] = {sample_app_profile_(app)->about_headline,
+                            "Version 0.4.0 (2026)",
+                            "Copyright (c) 2026 zw3rk pte. ltd."};
     static const char lic_uri[] = "https://www.apache.org/licenses/LICENSE-2.0";
     static const char lic_lbl[] = "License: ";
     static const char lic_txt[] = "APL2 (Apache License 2.0)";
     TimuiStyle lnk_st = {0x0000aau, 0xaaaaaau, TIMUI_ATTR_UNDERLINE};
-    int cx = mw->rect.x;
-    int cw = mw->rect.w;
-    int ly = mw->rect.y + 5;
+    int cx = mw->rect.x, cw = mw->rect.w, ly = mw->rect.y + 5;
     int lx = cx + (cw - (int)(sizeof(lic_lbl) + sizeof(lic_txt) - 2u)) / 2;
-    uint32_t link_id = timui_hyperlink_set(buffer, lic_uri);
     (void)sample_card_fill_interior_(buffer, mw);
-    timui_draw_text(buffer, cx + (cw - (int)hdr_len) / 2, mw->rect.y + 2,
-                    (TimuiStr){hdr, hdr_len}, SAMPLE_CARD_BOLD_STYLE);
-    timui_draw_text(buffer, cx + (cw - (int)(sizeof(ver_txt) - 1u)) / 2,
-                    mw->rect.y + 3, (TimuiStr){ver_txt, sizeof(ver_txt) - 1u},
-                    SAMPLE_CARD_BASE_STYLE);
-    timui_draw_text(buffer, cx + (cw - (int)(sizeof(cpy_txt) - 1u)) / 2,
-                    mw->rect.y + 4, (TimuiStr){cpy_txt, sizeof(cpy_txt) - 1u},
-                    SAMPLE_CARD_BASE_STYLE);
+    for (int i = 0; i < 3; ++i) {
+      size_t n = strlen(lines[i]);
+      timui_draw_text(buffer, cx + (cw - (int)n) / 2, mw->rect.y + 2 + i,
+                      (TimuiStr){lines[i], n},
+                      i == 0 ? SAMPLE_CARD_BOLD_STYLE : SAMPLE_CARD_BASE_STYLE);
+    }
     timui_draw_text(buffer, lx, ly, (TimuiStr){lic_lbl, sizeof(lic_lbl) - 1u},
                     SAMPLE_CARD_BASE_STYLE);
-    if (link_id)
-      timui_draw_text_linked(buffer, lx + (int)(sizeof(lic_lbl) - 1u), ly,
-                             (TimuiStr){lic_txt, sizeof(lic_txt) - 1u}, lnk_st,
-                             link_id);
-    else
-      timui_draw_text(buffer, lx + (int)(sizeof(lic_lbl) - 1u), ly,
-                      (TimuiStr){lic_txt, sizeof(lic_txt) - 1u}, lnk_st);
+    timui_draw_text_linked(buffer, lx + (int)(sizeof(lic_lbl) - 1u), ly,
+                           (TimuiStr){lic_txt, sizeof(lic_txt) - 1u}, lnk_st,
+                           timui_hyperlink_set(buffer, lic_uri));
   }
 }
 #endif

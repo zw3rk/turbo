@@ -245,9 +245,7 @@ typedef struct {
   int terminal_w, terminal_h, terminal_px_w, terminal_px_h;
   size_t rendered;
   TimuiRect desktop;
-  /* Dock intent (the user's wish, kept across resizes and the Run handoff)
-   * and the layout that this frame's reducer call gave. See
-   * borland_sample_dock.h. */
+  /* Dock intent (kept across resizes and Run handoff) and current layout. */
   bool dock_left, dock_right, dock_bottom;
   TimuiBorlandDockLayout dock_layout;
   TurboCJob job;
@@ -265,7 +263,7 @@ typedef struct {
   SampleRunPhase run_phase;
   TurboCRun run;
   char run_directory[64], run_executable[80];
-  uint64_t confirm_document, confirm_generation, confirm_state, confirm_save;
+  SampleConfirmation confirm;
   int confirm_kind;
   SampleConfirmation quit_confirmation[SAMPLE_FILES];
   size_t quit_count;
@@ -410,6 +408,27 @@ static TimuiBorlandWindowState *sample_window_by_id_(SampleModel *model,
       return &model->windows[i];
   return NULL;
 }
+static inline bool sample_rect_eq_(TimuiRect a, TimuiRect b) {
+  return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+static inline bool sample_rect_contains_(TimuiRect r, int x, int y) {
+  return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
+static inline size_t sample_copy_span_(char *dst, size_t cap, const char *src,
+                                       size_t len) {
+  if (!dst || !cap)
+    return 0;
+  size_t n = (src && len) ? (len < cap - 1u ? len : cap - 1u) : 0u;
+  if (n)
+    memcpy(dst, src, n);
+  dst[n] = '\0';
+  return n;
+}
+
+static inline size_t sample_copy_str_(char *dst, size_t cap, const char *src) {
+  return sample_copy_span_(dst, cap, src, src ? strlen(src) : 0u);
+}
 
 static TimuiBorlandWorkbenchEditorView *
 sample_active_editor_view_(SampleApp *app, SampleModel *model,
@@ -507,11 +526,7 @@ static void sample_expire_status_(SampleApp *app, uint64_t now_ms) {
   }
 }
 static void sample_message_(SampleApp *app, const char *message, bool failed) {
-  size_t n = strlen(message);
-  if (n >= sizeof app->status)
-    n = sizeof app->status - 1u;
-  memcpy(app->status, message, n);
-  app->status[n] = 0;
+  size_t n = sample_copy_str_(app->status, sizeof app->status, message);
   app->status_set_ms = timui_now_ms();
   if (app->run_supported && !app->modal &&
       sample_status_is_transient_(app->status))
@@ -557,17 +572,10 @@ static int sample_model_(SampleApp *app, SampleModel *out) {
   return 1;
 }
 static void sample_active_(SampleModel *model, uint64_t window) {
-  size_t i;
-  model->value.workspace.active_window = 0;
-  model->value.workspace.focus = model->value.workspace.focus_generation = 0;
-  for (i = 0; i < model->value.workspace.window_count; ++i)
-    if (model->windows[i].id == window) {
-      model->value.workspace.active_window = window;
-      model->value.workspace.focus = model->windows[i].focus;
-      model->value.workspace.focus_generation =
-          model->windows[i].focus_generation;
-      break;
-    }
+  TimuiBorlandWindowState *w = sample_window_by_id_(model, window);
+  model->value.workspace.active_window = w ? window : 0;
+  model->value.workspace.focus = w ? w->focus : 0;
+  model->value.workspace.focus_generation = w ? w->focus_generation : 0;
 }
 static void sample_remove_view_(SampleModel *model, uint64_t view) {
   size_t i;
@@ -752,6 +760,36 @@ static void sample_draw_box_(TimuiCellBuffer *cells, TimuiRect box,
 #define SAMPLE_CARD_SELECT_STYLE                                               \
   ((TimuiStyle){0x000000u, 0x00aaaau, TIMUI_ATTR_BOLD})
 
+static size_t sample_dock_utf8_prefix_(const char *s, size_t len,
+                                       size_t max_bytes) {
+  size_t i = 0;
+  while (i < len) {
+    uint32_t cp;
+    int adv = timui_utf8_decode(s + i, len - i, &cp);
+    if (adv <= 0 || i + (size_t)adv > max_bytes)
+      break;
+    i += (size_t)adv;
+  }
+  return i;
+}
+
+static inline void sample_draw_text_clipped_(TimuiCellBuffer *cells, int x,
+                                             int y, const char *str, size_t len,
+                                             size_t max_cols,
+                                             TimuiStyle style) {
+  size_t clip = sample_dock_utf8_prefix_(str, len, max_cols);
+  if (clip > 0)
+    timui_draw_text(cells, x, y, (TimuiStr){str, clip}, style);
+}
+
+static inline void sample_draw_hotkey_label_(TimuiCellBuffer *buffer, int x,
+                                             int y, const char *label,
+                                             TimuiStyle style) {
+  timui_draw_text(buffer, x, y, (TimuiStr){label, strlen(label)}, style);
+  timui_draw_text(buffer, x, y, (TimuiStr){label, 1u},
+                  SAMPLE_CARD_HOTKEY_STYLE);
+}
+
 static inline TimuiRect
 sample_card_fill_interior_(TimuiCellBuffer *buffer,
                            const TimuiBorlandWindowState *mw) {
@@ -824,10 +862,7 @@ static inline void sample_first_line_(const char *src, size_t len, char *dst,
                                       size_t cap) {
   size_t flen = 0;
   (void)sample_line_span_(src, len, 0, &flen);
-  if (flen >= cap)
-    flen = cap - 1u;
-  memcpy(dst, src, flen);
-  dst[flen] = '\0';
+  (void)sample_copy_span_(dst, cap, src, flen);
 }
 
 static TimuiRect sample_window_area_(const SampleApp *app);
@@ -928,9 +963,7 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
     model->views[model->value.view_count - 1u].options.read_only = true;
     model->views[model->value.view_count - 1u].options.writable = false;
   }
-  /* Query and replacement are phases of one live modal scope. Only a newly
-   * opened dialog creates a new scope lifetime; its document/view may
-   * change. */
+  /* Query and replacement share one modal scope; only a new dialog bumps it. */
   if (!replace)
     ++app->dialog_generation;
   model->scopes[1] = (TimuiBorlandScope){
@@ -1016,9 +1049,7 @@ static int sample_refresh_files_(SampleApp *app) {
 }
 
 #include "borland_sample_menus.h"
-/* `bounds` is the desktop. The first windows start in it, or, when `docked`,
- * in the canvas that the docks leave. The frame wants the canvas; code that
- * builds the app by hand keeps the plain form below. */
+/* `bounds` is the desktop; when `docked`, windows start in the dock canvas. */
 static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
   SampleModel model;
   TimuiRect area = bounds;
@@ -1028,11 +1059,8 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
   TimuiBorlandFileEntry entries[SAMPLE_FILES];
   sample_ed_init_(app);
   SampleFile *file = &app->files[0];
-  app->ed.job = TURBO_C_JOB_INIT;
-  app->lsp_job = TURBO_C_JOB_INIT;
-  app->dbg.job = TURBO_C_JOB_INIT;
-  app->dock_left =
-      true; /* Left dock starts open; right and bottom docks start closed. */
+  app->ed.job = app->lsp_job = app->dbg.job = TURBO_C_JOB_INIT;
+  app->dock_left = true;
   memset(&model, 0, sizeof model);
   model.value.views = model.views;
   model.value.documents = model.documents;
@@ -1043,13 +1071,13 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
   model.value.scope_count = 1;
   file->id = sample_id_(app);
   file->generation = 1;
-  memcpy(file->path, app->args.path, strlen(app->args.path) + 1u);
+  (void)sample_copy_str_(file->path, sizeof file->path, app->args.path);
   sample_title_(file->path, file->title, sizeof file->title);
   if (!sample_load_(app, file->path, file->id, file->generation, &file->text))
     return 0;
   app->file_count = 1;
   if (docked) {
-    (void)sample_dock_frame_(app); /* the Left Dock shows for this file */
+    (void)sample_dock_frame_(app);
     area = sample_canvas_(app);
   }
   model.documents[0] = (TimuiBorlandWorkbenchDocument){file->id, 1, file->text};
@@ -1142,22 +1170,19 @@ static int sample_job_poll_(SampleApp *app) {
       if (app->compile_outcome == TURBO_C_JOB_EXITED && !app->compile_exit)
         app->run_phase = SAMPLE_RUN_READY;
       else {
-        const char *msg;
         char message[128];
-        bool failed = true;
-        if (app->compile_outcome == TURBO_C_JOB_CANCELLED) {
-          msg = "Run build cancelled";
-          failed = false;
-        } else if (app->compile_outcome == TURBO_C_JOB_TIMED_OUT)
-          msg = "Run build timed out";
-        else if (app->compile_outcome == TURBO_C_JOB_IO_FAILED)
-          msg = "Run build I/O failure";
-        else {
-          (void)snprintf(message, sizeof message, "Run build failed: %d",
-                         app->compile_exit);
-          msg = message;
-        }
-        sample_msg_and_log_(app, msg, failed);
+        const char *msg =
+            app->compile_outcome == TURBO_C_JOB_CANCELLED
+                ? "Run build cancelled"
+            : app->compile_outcome == TURBO_C_JOB_TIMED_OUT
+                ? "Run build timed out"
+            : app->compile_outcome == TURBO_C_JOB_IO_FAILED
+                ? "Run build I/O failure"
+                : (snprintf(message, sizeof message, "Run build failed: %d",
+                            app->compile_exit),
+                   message);
+        sample_msg_and_log_(app, msg,
+                            app->compile_outcome != TURBO_C_JOB_CANCELLED);
         if (app->run_supported)
           app->dock_bottom = true;
         sample_run_artifact_remove_(app);
@@ -1226,26 +1251,25 @@ static void sample_paint_chrome_extras_(SampleApp *app,
   /* Modified indicator on active dirty editor window and Workspace sidebar. */
   if (app->run_supported && !app->modal &&
       model.value.workspace.window_count > 0) {
-    const char *mod_glyph = app->args.ascii ? "*" : "\342\230\274";
-    size_t mod_len = app->args.ascii ? 1u : 3u;
     const TimuiBorlandWindowState *w =
         &model.windows[model.value.workspace.window_count - 1u];
-    if (w->scope_id == 1 && w->id == model.value.workspace.active_window) {
-      SampleFile *f = NULL;
-      if (sample_active_editor_view_(app, &model, &f, NULL) && f && f->text &&
-          timui_borland_text_dirty(f->text)) {
-        int by = w->rect.y + w->rect.h - 1;
-        int bx = w->rect.x + 2;
-        if (by > 0 && by < buffer->h - 1 && bx > 0 &&
-            bx + 2 < w->rect.x + w->rect.w && bx + 2 < buffer->w) {
-          TimuiCell *existing = timui_cells_get(buffer, bx, by);
-          if (existing &&
-              (existing->codepoint == 0x2550u || existing->codepoint == '-')) {
-            TimuiStyle ms = {existing->fg, existing->bg, existing->attrs};
-            timui_draw_text(buffer, bx, by, (TimuiStr){mod_glyph, mod_len}, ms);
-          }
-        }
-      }
+    SampleFile *f = NULL;
+    if (w->scope_id == 1 && w->id == model.value.workspace.active_window &&
+        sample_active_editor_view_(app, &model, &f, NULL) && f && f->text &&
+        timui_borland_text_dirty(f->text)) {
+      int bx = w->rect.x + 2, by = w->rect.y + w->rect.h - 1;
+      TimuiCell *existing =
+          (by > 0 && by < buffer->h - 1 && bx > 0 &&
+           bx + 2 < w->rect.x + w->rect.w && bx + 2 < buffer->w)
+              ? timui_cells_get(buffer, bx, by)
+              : NULL;
+      if (existing &&
+          (existing->codepoint == 0x2550u || existing->codepoint == '-'))
+        timui_draw_text(
+            buffer, bx, by,
+            (TimuiStr){app->args.ascii ? "*" : "\342\230\274",
+                       app->args.ascii ? 1u : 3u},
+            (TimuiStyle){existing->fg, existing->bg, existing->attrs});
     }
     if (app->dock_left && app->dock_layout.left.pane.w > 4) {
       TimuiRect lp = app->dock_layout.left.pane;
@@ -1253,42 +1277,34 @@ static void sample_paint_chrome_extras_(SampleApp *app,
       if (hc && hc->codepoint == 'W') {
         if (lp.w >= 14) {
           int bx = lp.x + lp.w - (app->args.ascii ? 5 : 4);
-          int bw = app->args.ascii ? 4 : 3;
+          int bw = app->args.ascii ? 4 : 3, k;
           bool clear = true;
-          int k;
           for (k = lp.x + 10; clear && k < bx + bw; ++k) {
             TimuiCell *tc = timui_cells_get(buffer, k, lp.y);
-            if (!tc || tc->codepoint != ' ' || tc->bg != hc->bg)
-              clear = false;
+            clear = tc && tc->codepoint == ' ' && tc->bg == hc->bg;
           }
-          if (clear) {
-            TimuiStyle hst = {hc->fg, hc->bg, hc->attrs};
-            sample_draw_dock_btn_(buffer, bx, lp.y, true, app->args.ascii, hst);
-          }
+          if (clear)
+            sample_draw_dock_btn_(buffer, bx, lp.y, true, app->args.ascii,
+                                  (TimuiStyle){hc->fg, hc->bg, hc->attrs});
         }
         for (i = 0; i < app->file_count && (int)i + 1 < lp.h; ++i) {
-          if (app->files[i].text &&
-              timui_borland_text_dirty(app->files[i].text)) {
-            int tx = lp.x + lp.w - 2;
-            int ty = lp.y + 1 + (int)i;
-            if (tx > lp.x + 1 + (int)strlen(app->files[i].title)) {
-              TimuiCell *c0 = timui_cells_get(buffer, lp.x, ty);
-              TimuiCell *c = timui_cells_get(buffer, tx, ty);
-              bool row_ok = c0 && c0->codepoint == ' ' && c &&
-                            c->codepoint == ' ' && c->bg == c0->bg;
-              int rx;
-              for (rx = lp.x + 1; row_ok && rx <= tx; ++rx) {
-                TimuiCell *rc = timui_cells_get(buffer, rx, ty);
-                if (!rc || rc->bg != c0->bg || rc->codepoint >= 0x2500u ||
-                    rc->codepoint == '|' || rc->codepoint == '+')
-                  row_ok = false;
-              }
-              if (row_ok) {
-                TimuiStyle s = {0xffff55u, c->bg, TIMUI_ATTR_BOLD};
-                timui_draw_text(buffer, tx, ty, (TimuiStr){"*", 1}, s);
-              }
-            }
+          int tx = lp.x + lp.w - 2, ty = lp.y + 1 + (int)i, rx;
+          if (!app->files[i].text ||
+              !timui_borland_text_dirty(app->files[i].text) ||
+              tx <= lp.x + 1 + (int)strlen(app->files[i].title))
+            continue;
+          TimuiCell *c0 = timui_cells_get(buffer, lp.x, ty);
+          TimuiCell *c = timui_cells_get(buffer, tx, ty);
+          bool row_ok = c0 && c0->codepoint == ' ' && c &&
+                        c->codepoint == ' ' && c->bg == c0->bg;
+          for (rx = lp.x + 1; row_ok && rx <= tx; ++rx) {
+            TimuiCell *rc = timui_cells_get(buffer, rx, ty);
+            row_ok = rc && rc->bg == c0->bg && rc->codepoint < 0x2500u &&
+                     rc->codepoint != '|' && rc->codepoint != '+';
           }
+          if (row_ok)
+            timui_draw_text(buffer, tx, ty, (TimuiStr){"*", 1},
+                            (TimuiStyle){0xffff55u, c->bg, TIMUI_ATTR_BOLD});
         }
       }
     }
@@ -1344,12 +1360,11 @@ static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root) {
                                    status.w, (int)nlines);
       timui_draw_fill(buffer, drect, status_style.style);
       timui_push_clip(frame, drect);
-      for (size_t r = 0; r < nlines; ++r) {
+      for (size_t r = 0; r < nlines; ++r)
         if (lens[r] > 0)
           timui_draw_text(buffer, drect.x + 1, drect.y + (int)r,
                           (TimuiStr){diag_buf + starts[r], lens[r]},
                           status_style.style);
-      }
       timui_pop_clip(frame);
     } else {
       timui_draw_fill(buffer, status, status_style.style);
@@ -1464,14 +1479,12 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
         sample_console_handle_(app, frame);
         sample_ed_input_handle_(app, frame);
         sample_complete_handle_(app, frame);
-      } else if (app->about_visible) {
-        sample_card_modal_handle_(app, frame, 0, NULL);
-      } else if (app->ed.config_visible) {
+      } else if (app->about_visible || app->outline.visible)
+        sample_card_modal_handle_(
+            app, frame, app->outline.visible ? app->outline.count : 0u,
+            app->outline.visible ? &app->outline.selected : NULL);
+      else if (app->ed.config_visible)
         sample_ed_config_handle_(app, frame);
-      } else if (app->outline.visible) {
-        sample_card_modal_handle_(app, frame, app->outline.count,
-                                  &app->outline.selected);
-      }
       result = timui_borland_workbench_reduce(app->workbench, frame, &input,
                                               &proposal);
       if (result != TIMUI_BORLAND_BUSY && result != TIMUI_BORLAND_OK) {
@@ -1568,12 +1581,21 @@ static TimuiResult sample_resize_(SampleApp *app, int output_fd,
   return TIMUI_OK;
 }
 #include "borland_sample_run.h"
+static inline void sample_clamp_wait_ms_(int *ms, uint64_t now,
+                                         uint64_t deadline) {
+  if (deadline <= now)
+    *ms = 0;
+  else if (deadline - now < (uint64_t)*ms)
+    *ms = (int)(deadline - now);
+}
 static void sample_wait_(SampleApp *app) {
   struct pollfd fds[5];
   int count = 0, milliseconds = 16;
-  uint64_t now = timui_now_ms(), deadline;
+  uint64_t now = timui_now_ms();
   TimuiInputStatus input;
   TimuiBorlandWorkbenchWakeup wakeup;
+  TurboCJob *const jobs[4] = {&app->job, &app->ed.job, &app->lsp_job,
+                              &app->dbg.job};
   if (app->retry || app->paste_receipt.paste_id) {
     (void)poll(NULL, 0, 16);
     return;
@@ -1583,27 +1605,13 @@ static void sample_wait_(SampleApp *app) {
   if (app->workbench &&
       timui_borland_workbench_wakeup(app->workbench, &wakeup) ==
           TIMUI_BORLAND_OK &&
-      wakeup.pending) {
-    deadline = wakeup.deadline_ms;
-    if (deadline <= now)
-      milliseconds = 0;
-    else if (deadline - now < (uint64_t)milliseconds)
-      milliseconds = (int)(deadline - now);
-  }
-  {
-    TurboCJob *const jobs[4] = {&app->job, &app->ed.job, &app->lsp_job,
-                                &app->dbg.job};
-    size_t j;
-    for (j = 0; j < 4u; ++j) {
-      if (jobs[j]->state != TURBO_C_JOB_IDLE) {
-        deadline = turbo_c_job_deadline(jobs[j]);
-        if (deadline <= now)
-          milliseconds = 0;
-        else if (deadline - now < (uint64_t)milliseconds)
-          milliseconds = (int)(deadline - now);
-        if (jobs[j]->pipe_fd >= 0)
-          fds[count++] = (struct pollfd){jobs[j]->pipe_fd, POLLIN, 0};
-      }
+      wakeup.pending)
+    sample_clamp_wait_ms_(&milliseconds, now, wakeup.deadline_ms);
+  for (size_t j = 0; j < 4u; ++j) {
+    if (jobs[j]->state != TURBO_C_JOB_IDLE) {
+      sample_clamp_wait_ms_(&milliseconds, now, turbo_c_job_deadline(jobs[j]));
+      if (jobs[j]->pipe_fd >= 0)
+        fds[count++] = (struct pollfd){jobs[j]->pipe_fd, POLLIN, 0};
     }
   }
   fds[count++] = (struct pollfd){
@@ -1660,8 +1668,8 @@ static void sample_cleanup_(SampleApp *app) {
     if (closed != TIMUI_OK || timui_close_release(&app->ui) != TIMUI_OK) {
       (void)timui_close_abandon(&app->ui, timui_now_ms(), &status);
       app->failed = true;
-      (void)snprintf(app->error, sizeof app->error,
-                     "Output close did not settle");
+      (void)sample_copy_str_(app->error, sizeof app->error,
+                             "Output close did not settle");
     }
   }
   timui_borland_workbench_proposal_release(&app->proposal);
@@ -1780,8 +1788,7 @@ static int borland_sample_run_profile(int argc, char **argv,
   while (!app->done && !sample_stop) {
     TimuiFrame *frame = NULL;
     TimuiOutputStatus status;
-    TimuiResult progress;
-    TimuiResult begun, resized;
+    TimuiResult progress, begun, resized;
     if (app->run_phase == SAMPLE_RUN_CLOSING ||
         app->run_phase == SAMPLE_RUN_RUNNING ||
         app->run_phase == SAMPLE_RUN_USER_SCREEN) {
@@ -1855,12 +1862,11 @@ finish:
            app->demo.save, app->demo.reopen, app->demo.close, app->demo.shared,
            app->demo.tiny);
     if (app->profile->has_toolchain && app->compile_finished) {
-      if (app->compile_outcome == TURBO_C_JOB_CANCELLED)
-        printf("compile=cancelled\n");
-      else if (app->compile_outcome == TURBO_C_JOB_TIMED_OUT)
-        printf("compile=timeout\n");
-      else if (app->compile_outcome == TURBO_C_JOB_IO_FAILED)
-        printf("compile=io-failure\n");
+      if (app->compile_outcome != TURBO_C_JOB_EXITED)
+        printf("compile=%s\n",
+               app->compile_outcome == TURBO_C_JOB_CANCELLED   ? "cancelled"
+               : app->compile_outcome == TURBO_C_JOB_TIMED_OUT ? "timeout"
+                                                               : "io-failure");
       else
         printf("compile=%d\n", app->compile_exit);
       printf("tool_text_bytes=%zu truncated=%d\n", app->tool_len,

@@ -19,10 +19,30 @@ static int sample_compile_stale_(SampleApp *app) {
          source.revision != app->compile_tag.revision ||
          file->save_serial != app->compile_tag.save_serial;
 }
+static inline bool sample_write_snapshot_(const char *path,
+                                          const TimuiBorlandTextSnapshot *src,
+                                          uint64_t req_id, bool *valid_out) {
+  TurboCSaveSnapshot snap = {src->bytes.ptr,  src->length,   src->document_id,
+                             src->generation, src->revision, req_id};
+  TurboCSaveReceipt receipt = {0};
+  bool ok = turbo_c_save_snapshot(path, &snap, &receipt) == TURBO_C_OK;
+  *valid_out = ok && receipt.document_id == src->document_id &&
+               receipt.generation == src->generation &&
+               receipt.revision == src->revision &&
+               receipt.request_id == req_id;
+  return ok;
+}
 #include "borland_sample_tool.h"
 #include "borland_sample_save_as.h"
 #include "borland_sample_help.h"
 #include "borland_sample_search.h"
+
+static inline bool sample_confirm_eq_(const SampleConfirmation *a,
+                                      const SampleConfirmation *b) {
+  return a->id == b->id && a->generation == b->generation &&
+         a->state_id == b->state_id && a->save_serial == b->save_serial &&
+         a->dirty == b->dirty;
+}
 
 static int sample_confirm_(SampleApp *app, SampleFile *file, int kind) {
   TimuiBorlandTextSnapshot source;
@@ -30,18 +50,14 @@ static int sample_confirm_(SampleApp *app, SampleFile *file, int kind) {
     return 1;
   if (timui_borland_text_snapshot(file->text, &source) != TIMUI_BORLAND_OK)
     return 0;
-  if (app->confirm_kind == kind && app->confirm_document == file->id &&
-      app->confirm_generation == file->generation &&
-      app->confirm_state == source.state_id &&
-      app->confirm_save == file->save_serial) {
+  SampleConfirmation cur = {file->id, file->generation, source.state_id,
+                            file->save_serial, true};
+  if (app->confirm_kind == kind && sample_confirm_eq_(&app->confirm, &cur)) {
     app->confirm_kind = 0;
     return 1;
   }
   app->confirm_kind = kind;
-  app->confirm_document = file->id;
-  app->confirm_generation = file->generation;
-  app->confirm_state = source.state_id;
-  app->confirm_save = file->save_serial;
+  app->confirm = cur;
   sample_message_(
       app, "Unsaved changes: F2 saves; repeat this command to discard", false);
   return 0;
@@ -59,14 +75,8 @@ static int sample_confirm_quit_(SampleApp *app) {
         file->id, file->generation, source.state_id, file->save_serial,
         timui_borland_text_dirty(file->text) != 0};
     dirty = dirty || current[i].dirty;
-    if (same) {
-      const SampleConfirmation *old = &app->quit_confirmation[i];
-      same = old->id == current[i].id &&
-             old->generation == current[i].generation &&
-             old->state_id == current[i].state_id &&
-             old->save_serial == current[i].save_serial &&
-             old->dirty == current[i].dirty;
-    }
+    if (same)
+      same = sample_confirm_eq_(&app->quit_confirmation[i], &current[i]);
   }
   if (!dirty || same) {
     app->quit_count = 0;
@@ -107,8 +117,7 @@ static int sample_open_path_(SampleApp *app, SampleModel *model,
                   : memchr(path.ptr, 0, path.len) != NULL))
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   memset(&candidate, 0, sizeof candidate);
-  memcpy(candidate.path, path.ptr, path.len);
-  candidate.path[path.len] = 0;
+  sample_copy_span_(candidate.path, sizeof candidate.path, path.ptr, path.len);
   existing = sample_file_by_path_(app, candidate.path);
   if (!from_modal && (!turbo_c_path_valid_(candidate.path) ||
                       (!existing && app->file_count >= SAMPLE_FILES)))
@@ -161,12 +170,6 @@ static int sample_accept_path_(SampleApp *app, SampleModel *model,
                            true);
 }
 
-/* Owned sidebar requests reach filesystem policy only after model acceptance.
- * Reuse an opened buffer; creating another view preserves its bytes/history. */
-static int sample_open_list_(SampleApp *app, SampleModel *model,
-                             const TimuiBorlandWorkbenchAction *action) {
-  return sample_open_path_(app, model, action, action->request.bytes, false);
-}
 static int sample_reopen_(SampleApp *app, SampleModel *model,
                           const TimuiBorlandWorkbenchAction *action) {
   SampleFile *file = sample_file_(app, action->request.document_id,
@@ -225,6 +228,8 @@ static int sample_close_(SampleApp *app, SampleModel *model,
                                   action->request.document_generation);
   size_t i, references = 0, before = model->value.view_count;
   bool found = false;
+  if (app->search.request)
+    return sample_search_submit_(app, model, action, false);
   if (app->modal && action->request.document_id == app->path_id) {
     sample_remove_modal_(app, model);
     if (sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK)
@@ -302,9 +307,7 @@ static int sample_save_(SampleApp *app,
   SampleFile *file = sample_file_(app, action->request.document_id,
                                   action->request.document_generation);
   TimuiBorlandTextSnapshot source;
-  TurboCSaveSnapshot snapshot;
-  TurboCSaveReceipt receipt;
-  TurboCResult result;
+  bool valid = false, wrote;
   if (!file || !action->save_snapshot ||
       timui_borland_text_owned_snapshot(action->save_snapshot, &source) !=
           TIMUI_BORLAND_OK ||
@@ -312,16 +315,13 @@ static int sample_save_(SampleApp *app,
                                     action->request.request_id) !=
           TIMUI_BORLAND_OK)
     return 0;
-  snapshot = (TurboCSaveSnapshot){
-      source.bytes.ptr,  source.length,   source.document_id,
-      source.generation, source.revision, action->request.request_id};
-  memset(&receipt, 0, sizeof receipt);
-  result = turbo_c_save_snapshot(file->path, &snapshot, &receipt);
-  if (timui_borland_text_save_complete(
-          file->text, action->save_snapshot, action->request.request_id,
-          result == TURBO_C_OK) != TIMUI_BORLAND_OK)
+  wrote = sample_write_snapshot_(file->path, &source,
+                                 action->request.request_id, &valid);
+  if (timui_borland_text_save_complete(file->text, action->save_snapshot,
+                                       action->request.request_id,
+                                       wrote) != TIMUI_BORLAND_OK)
     return 0;
-  if (result != TURBO_C_OK) {
+  if (!wrote) {
     char message[128];
     (void)snprintf(message, sizeof message,
                    "Save failed (dirty=%d): path or I/O refusal",
@@ -329,11 +329,7 @@ static int sample_save_(SampleApp *app,
     sample_message_(app, message, true);
     return 1;
   }
-  if (receipt.document_id != source.document_id ||
-      receipt.generation != source.generation ||
-      receipt.revision != source.revision ||
-      receipt.request_id != action->request.request_id ||
-      file->save_serial == UINT64_MAX)
+  if (!valid || file->save_serial == UINT64_MAX)
     return 0;
   ++file->save_serial;
   ++app->demo.save;
@@ -446,8 +442,8 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
     else if (action.request.kind == TIMUI_BORLAND_WORKBENCH_SAVE)
       ok = sample_save_(app, &action);
     else if (action.request.kind == TIMUI_BORLAND_WORKBENCH_OPEN)
-      ok =
-          sample_model_(app, &model) && sample_open_list_(app, &model, &action);
+      ok = sample_model_(app, &model) &&
+           sample_open_path_(app, &model, &action, action.request.bytes, false);
     else if (action.request.kind == TIMUI_BORLAND_WORKBENCH_SEARCH)
       ok = sample_model_(app, &model) &&
            sample_search_open_(app, &model, &action, &owned);
@@ -455,45 +451,16 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
       ok = sample_model_(app, &model) &&
            (app->tool_document && action.request.document_id == app->tool_id
                 ? sample_tool_close_(app, &model, &action)
-            : app->search.request
-                ? sample_search_submit_(app, &model, &action, false)
                 : sample_close_(app, &model, &action));
     } else if (action.request.kind == TIMUI_BORLAND_WORKBENCH_COMMAND) {
-      if (action.request.command_id == SAMPLE_CANCEL)
+      uint64_t cmd = action.request.command_id;
+      if (cmd == SAMPLE_CANCEL)
         ok = turbo_c_job_cancel(&app->job, timui_now_ms()) == TURBO_C_OK;
       else if (!sample_model_(app, &model))
         ok = 0;
-      else if (action.request.command_id == SAMPLE_OPEN)
-        ok = sample_open_dialog_(app, &model, &action);
-      else if (action.request.command_id == SAMPLE_SAVE_AS)
-        ok = sample_save_as_open_(app, &model, &action);
-      else if (action.request.command_id == SAMPLE_STACK)
-        ok = sample_stack_(app, &model, &action);
-      else if (sample_dock_command_(action.request.command_id))
+      else if (sample_dock_command_(cmd))
         ok = sample_dock_toggle_(app, &model, &action);
-      else if (action.request.command_id == SAMPLE_HELP)
-        ok = sample_help_(app, &model, &action);
-      else if (action.request.command_id == SAMPLE_ABOUT)
-        ok = sample_about_(app, &model, &action);
-      else if (action.request.command_id == SAMPLE_ASK_ED)
-        ok = sample_ask_ed_open_(app, &model, &action);
-      else if (action.request.command_id == SAMPLE_CONFIGURE_ED)
-        ok = sample_configure_ed_open_(app, &model, &action);
-      else if (action.request.command_id == SAMPLE_CONSOLE)
-        ok = sample_console_toggle_(app, &model, &action);
-      else if (action.request.command_id == SAMPLE_COMPLETE)
-        ok = sample_complete_open_(app, &model, &action);
-      else if (action.request.command_id == SAMPLE_GOTO_DEF)
-        ok = sample_goto_def_(app, &model, &action);
-      else if (action.request.command_id == SAMPLE_HOVER)
-        ok = sample_hover_(app, &model, &action);
-      else if (action.request.command_id == SAMPLE_QUICK_FIX)
-        ok = sample_quick_fix_(app, &model, &action);
-      else if (action.request.command_id == SAMPLE_OUTLINE)
-        ok = sample_outline_open_(app, &model, &action);
-      else if (action.request.command_id == SAMPLE_DBG_BREAKPOINT)
-        ok = sample_dbg_breakpoint_toggle_(app, &model, &action);
-      else if (action.request.command_id == SAMPLE_OPEN_ACCEPT) {
+      else if (cmd == SAMPLE_OPEN_ACCEPT) {
         if (app->about_visible)
           ok = sample_close_(app, &model, &action);
         else if (app->outline.visible)
@@ -506,17 +473,37 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
           ok = sample_configure_ed_submit_(app, &model, &action);
         else
           ok = sample_accept_path_(app, &model, &action);
-      } else if (action.request.command_id == SAMPLE_REOPEN)
-        ok = sample_reopen_(app, &model, &action);
-      else if (action.request.command_id == SAMPLE_MODAL_CANCEL)
-        ok = app->search.request
-                 ? sample_search_submit_(app, &model, &action, false)
-                 : sample_close_(app, &model, &action);
-      else if (action.request.command_id == SAMPLE_QUIT) {
+      } else if (cmd == SAMPLE_QUIT) {
         bool confirmed = sample_confirm_quit_(app) != 0;
         ok = sample_ack_(app, &model, &action, confirmed) == TIMUI_BORLAND_OK;
         if (ok && confirmed)
           app->done = true;
+      } else {
+        static const struct {
+          uint64_t id;
+          int (*fn)(SampleApp *, SampleModel *,
+                    const TimuiBorlandWorkbenchAction *);
+        } kCmds[] = {{SAMPLE_MODAL_CANCEL, sample_close_},
+                     {SAMPLE_OPEN, sample_open_dialog_},
+                     {SAMPLE_SAVE_AS, sample_save_as_open_},
+                     {SAMPLE_STACK, sample_stack_},
+                     {SAMPLE_HELP, sample_help_},
+                     {SAMPLE_ABOUT, sample_about_},
+                     {SAMPLE_ASK_ED, sample_ask_ed_open_},
+                     {SAMPLE_CONFIGURE_ED, sample_configure_ed_open_},
+                     {SAMPLE_CONSOLE, sample_console_toggle_},
+                     {SAMPLE_COMPLETE, sample_complete_open_},
+                     {SAMPLE_GOTO_DEF, sample_goto_def_},
+                     {SAMPLE_HOVER, sample_hover_},
+                     {SAMPLE_QUICK_FIX, sample_quick_fix_},
+                     {SAMPLE_OUTLINE, sample_outline_open_},
+                     {SAMPLE_DBG_BREAKPOINT, sample_dbg_breakpoint_toggle_},
+                     {SAMPLE_REOPEN, sample_reopen_}};
+        for (size_t i = 0; i < sizeof(kCmds) / sizeof(kCmds[0]); ++i)
+          if (kCmds[i].id == cmd) {
+            ok = kCmds[i].fn(app, &model, &action);
+            break;
+          }
       }
     }
     timui_borland_workbench_action_release(&owned);

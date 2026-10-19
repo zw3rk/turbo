@@ -121,8 +121,10 @@ typedef struct {
   const char *line;
 } SampleLineIter;
 
-static inline bool sample_line_next_(SampleLineIter *it) {
-  if (!it || !it->snap || !it->snap->bytes.ptr)
+static inline bool sample_line_next_(SampleLineIter *it,
+                                     const SampleSymbol *out, size_t count,
+                                     size_t cap) {
+  if (!it || !it->snap || !it->snap->bytes.ptr || !out || count >= cap)
     return false;
   while (it->next_idx < it->snap->line_count) {
     size_t idx = it->next_idx++, lstart = 0, lend = 0, ldend = 0;
@@ -159,6 +161,19 @@ static inline void sample_symbol_push_at_(SampleSymbol *out, size_t *count,
   sym->kind = kind;
 }
 
+static inline bool
+sample_symbol_push_ident_(SampleSymbol *out, size_t *count, size_t cap,
+                          const SampleLineIter *it, size_t pos, size_t sig_off,
+                          SampleSymbolKind kind, bool (*is_start)(char),
+                          bool (*is_char)(char)) {
+  if (!pos || pos >= it->len ||
+      (!is_start(it->line[pos]) && (unsigned char)it->line[pos] < 128u))
+    return false;
+  size_t end = sample_scan_ident_utf8_(it->line, it->len, pos + 1u, is_char);
+  sample_symbol_push_at_(out, count, cap, it, pos, end - pos, sig_off, kind);
+  return true;
+}
+
 static inline size_t sample_lex_quoted_(const char *s, size_t len, size_t off,
                                         char quote) {
   ++off;
@@ -176,41 +191,6 @@ static inline size_t sample_lex_quoted_(const char *s, size_t len, size_t off,
   return off;
 }
 
-static inline size_t sample_lex_line_comment_(const char *s, size_t len,
-                                              size_t off) {
-  while (off < len && s[off] != '\r' && s[off] != '\n')
-    ++off;
-  return off;
-}
-
-static inline size_t sample_lex_block_comment_(const char *s, size_t len,
-                                               size_t off, const char *open2,
-                                               const char *close2, bool nest) {
-  size_t depth = 1;
-  off += 2;
-  while (off < len && depth > 0) {
-    if (nest && off + 1 < len && s[off] == open2[0] && s[off + 1] == open2[1]) {
-      ++depth;
-      off += 2;
-    } else if (off + 1 < len && s[off] == close2[0] &&
-               s[off + 1] == close2[1]) {
-      --depth;
-      off += 2;
-    } else {
-      ++off;
-    }
-  }
-  return off;
-}
-
-static inline size_t sample_lex_skip_ws_(const char *s, size_t len,
-                                         size_t off) {
-  while (off < len &&
-         (s[off] == ' ' || s[off] == '\t' || s[off] == '\r' || s[off] == '\n'))
-    ++off;
-  return off;
-}
-
 static inline size_t sample_lex_number_(const char *s, size_t len, size_t off,
                                         const char *extra_chars) {
   while (off < len) {
@@ -225,41 +205,12 @@ static inline size_t sample_lex_number_(const char *s, size_t len, size_t off,
   return off;
 }
 
-static inline size_t sample_lex_utf8_step_(const char *s, size_t len,
-                                           size_t off) {
-  if ((unsigned char)s[off] >= 128u) {
-    uint32_t cp = 0;
-    int n = timui_utf8_decode(s + off, len - off, &cp);
-    return off + (n > 0 ? (size_t)n : 1u);
-  }
-  return off + 1u;
-}
-
-static inline void sample_lex_emit_(const TimuiBorlandTextSnapshot *s,
-                                    TimuiBorlandDecoration *spans,
-                                    size_t *count, size_t begin, size_t end,
-                                    TimuiBorlandSyntaxRole role) {
-  if (role == TIMUI_BORLAND_SYNTAX_PLAIN || begin >= end)
-    return;
-  if (spans) {
-    spans[*count] = (TimuiBorlandDecoration){s->document_id,
-                                             s->generation,
-                                             s->revision,
-                                             begin,
-                                             end,
-                                             TIMUI_BORLAND_DECORATION_SYNTAX,
-                                             role,
-                                             0};
-  }
-  ++(*count);
-}
-
-static inline void sample_scan_block_comment_(const char *line, size_t len,
+static inline bool sample_scan_block_comment_(const SampleLineIter *it,
                                               int *depth, const char *open2,
                                               const char *close2,
                                               const char *line_comment) {
-  size_t p = 0;
-  size_t lc_len = line_comment ? strlen(line_comment) : 0;
+  const char *line = it->line;
+  size_t p = 0, len = it->len, lc_len = line_comment ? strlen(line_comment) : 0;
   while (p < len) {
     if (*depth == 0 && lc_len > 0 && p + lc_len <= len &&
         !memcmp(line + p, line_comment, lc_len))
@@ -275,7 +226,31 @@ static inline void sample_scan_block_comment_(const char *line, size_t len,
       p++;
     }
   }
+  return *depth > 0 || it->indent >= len ||
+         (lc_len > 0 && it->indent + lc_len <= len &&
+          !memcmp(line + it->indent, line_comment, lc_len));
 }
+
+#define SAMPLE_LANG_PROFILE_(name, lid, lsp, cenv, cbin, cf, dbg, ext, alias,  \
+                             istart, ichar, tok, outl, docs, kw, irc)          \
+  {(name),                                                                     \
+   (lid),                                                                      \
+   (lsp),                                                                      \
+   (cenv),                                                                     \
+   (cbin),                                                                     \
+   (cf),                                                                       \
+   (dbg),                                                                      \
+   (ext),                                                                      \
+   (alias),                                                                    \
+   (istart),                                                                   \
+   (ichar),                                                                    \
+   (tok),                                                                      \
+   (outl),                                                                     \
+   (docs),                                                                     \
+   SAMPLE_ARRAY_LEN_(docs),                                                    \
+   (kw),                                                                       \
+   SAMPLE_ARRAY_LEN_(kw),                                                      \
+   (irc)}
 
 /* =========================================================================
  * 1. C11 PROFILE
@@ -288,10 +263,6 @@ static const char *const sample_c11_keywords_[] = {
     "true",     "false",    "NULL",    "return", "sizeof", "switch", "case",
     "break",    "continue", "default", "while",  "for",    "if",     "else"};
 
-static bool sample_intel_is_c_keyword_(const char *s, size_t len) {
-  return SAMPLE_KW_MATCH_(s, len, sample_c11_keywords_);
-}
-
 /* Fast structural AST / symbol outline parser for C11 source buffers.
  * Populates up to `cap` symbols in `out` and returns the count. */
 static size_t sample_outline_parse_(const TimuiBorlandTextSnapshot *snap,
@@ -300,25 +271,18 @@ static size_t sample_outline_parse_(const TimuiBorlandTextSnapshot *snap,
   int brace_depth = 0;
   bool in_block_comment = false;
   SampleLineIter it = {snap, 0, 0, 0, 0, 0, NULL};
-  if (!snap || !snap->bytes.ptr || !out || !cap)
-    return 0;
-  while (count < cap && sample_line_next_(&it)) {
+  while (sample_line_next_(&it, out, count, cap)) {
     /* Preprocessor directives at top level or indented */
     if (!in_block_comment && it.indent < it.len && it.line[it.indent] == '#') {
       size_t d = sample_skip_ws_(it.line, it.len, it.indent + 1);
       d = sample_match_kw_ws_(it.line, it.len, d, "define");
-      if (d && d < it.len && sample_intel_is_ident_start_(it.line[d])) {
-        size_t id_end =
-            sample_scan_ident_(it.line, it.len, d, sample_intel_is_ident_char_);
-        sample_symbol_push_at_(out, &count, cap, &it, d, id_end - d, it.indent,
-                               SAMPLE_SYM_MACRO);
-      }
+      (void)sample_symbol_push_ident_(
+          out, &count, cap, &it, d, it.indent, SAMPLE_SYM_MACRO,
+          sample_intel_is_ident_start_, sample_intel_is_ident_char_);
     }
     /* Top-level C declarations and function definitions (brace_depth == 0). */
     if (!in_block_comment && brace_depth == 0 && it.indent == 0 && it.len > 0 &&
-        it.line[0] != '#' &&
-        !(it.len >= 2 && it.line[0] == '/' &&
-          (it.line[1] == '/' || it.line[1] == '*'))) {
+        it.line[0] != '#') {
       static const SampleKwKind kC11Types[] = {{"typedef", SAMPLE_SYM_TYPEDEF},
                                                {"struct", SAMPLE_SYM_STRUCT},
                                                {"enum", SAMPLE_SYM_ENUM}};
@@ -336,11 +300,9 @@ static size_t sample_outline_parse_(const TimuiBorlandTextSnapshot *snap,
             }
           }
         }
-        size_t id_end =
-            sample_scan_ident_(it.line, it.len, p, sample_intel_is_ident_char_);
-        if (id_end > p && sample_intel_is_ident_start_(it.line[p]))
-          sample_symbol_push_at_(out, &count, cap, &it, p, id_end - p, 0,
-                                 tkind);
+        (void)sample_symbol_push_ident_(out, &count, cap, &it, p, 0, tkind,
+                                        sample_intel_is_ident_start_,
+                                        sample_intel_is_ident_char_);
       } else {
         /* Top-level function definition: identifier followed by '('. */
         const char *paren = (const char *)memchr(it.line, '(', it.len);
@@ -357,8 +319,8 @@ static size_t sample_outline_parse_(const TimuiBorlandTextSnapshot *snap,
             --name_start;
           if (name_end > name_start &&
               sample_intel_is_ident_start_(it.line[name_start]) &&
-              !sample_intel_is_c_keyword_(it.line + name_start,
-                                          name_end - name_start)) {
+              !SAMPLE_KW_MATCH_(it.line + name_start, name_end - name_start,
+                                sample_c11_keywords_)) {
             sample_symbol_push_at_(out, &count, cap, &it, name_start,
                                    name_end - name_start, 0,
                                    SAMPLE_SYM_FUNCTION);
@@ -367,7 +329,6 @@ static size_t sample_outline_parse_(const TimuiBorlandTextSnapshot *snap,
       }
     }
     /* Update brace depth & comment state across the line */
-    char quote = 0;
     for (size_t i = 0; i < it.len; ++i) {
       char c = it.line[i], next = (i + 1 < it.len) ? it.line[i + 1] : '\0';
       if (in_block_comment) {
@@ -375,18 +336,13 @@ static size_t sample_outline_parse_(const TimuiBorlandTextSnapshot *snap,
           in_block_comment = false;
           ++i;
         }
-      } else if (quote) {
-        if (c == '\\' && i + 1 < it.len)
-          ++i;
-        else if (c == quote)
-          quote = 0;
       } else if (c == '/' && next == '/') {
         break;
       } else if (c == '/' && next == '*') {
         in_block_comment = true;
         ++i;
       } else if (c == '"' || c == '\'') {
-        quote = c;
+        i = sample_lex_quoted_(it.line, it.len, i, c) - 1u;
       } else if (c == '{') {
         ++brace_depth;
       } else if (c == '}' && brace_depth > 0) {
@@ -448,25 +404,11 @@ static const char *const sample_c11_extensions_[] = {".c", ".h", NULL};
 static const char *const sample_c11_aliases_[] = {
     BORLAND_SAMPLE_LANG_C11_ALIASES, NULL};
 
-static const SampleLanguageProfile sample_language_c11_ = {
-    "C11",
-    "c",
-    "clangd",
-    "CC",
-    "cc",
-    "CFLAGS",
-    "lldb",
-    .extensions = sample_c11_extensions_,
-    sample_c11_aliases_,
-    sample_intel_is_ident_start_,
-    sample_intel_is_ident_char_,
-    timui_borland_syntax_c,
-    sample_outline_parse_,
-    sample_std_docs_,
-    SAMPLE_ARRAY_LEN_(sample_std_docs_),
-    sample_c11_keywords_,
-    SAMPLE_ARRAY_LEN_(sample_c11_keywords_),
-    .irc_channel = "#c11"};
+static const SampleLanguageProfile sample_language_c11_ = SAMPLE_LANG_PROFILE_(
+    "C11", "c", "clangd", "CC", "cc", "CFLAGS", "lldb", sample_c11_extensions_,
+    sample_c11_aliases_, sample_intel_is_ident_start_,
+    sample_intel_is_ident_char_, timui_borland_syntax_c, sample_outline_parse_,
+    sample_std_docs_, sample_c11_keywords_, "#c11");
 
 /* =========================================================================
  * 2. HASKELL PROFILE
@@ -486,15 +428,9 @@ sample_haskell_outline_parse_(const TimuiBorlandTextSnapshot *snap,
   size_t count = 0;
   int comment_depth = 0;
   SampleLineIter it = {snap, 0, 0, 0, 0, 0, NULL};
-  if (!snap || !snap->bytes.ptr || !out || !cap)
-    return 0;
-  while (count < cap && sample_line_next_(&it)) {
-    /* Track nested {- ... -} across line */
-    sample_scan_block_comment_(it.line, it.len, &comment_depth, "{-", "-}",
-                               "--");
-
-    if (comment_depth > 0 || it.len == 0 || it.indent > 0 ||
-        (it.len >= 2 && it.line[0] == '-' && it.line[1] == '-'))
+  while (sample_line_next_(&it, out, count, cap)) {
+    if (sample_scan_block_comment_(&it, &comment_depth, "{-", "-}", "--") ||
+        it.indent > 0)
       continue;
 
     /* Check data, newtype, type */
@@ -506,30 +442,24 @@ sample_haskell_outline_parse_(const TimuiBorlandTextSnapshot *snap,
     SampleSymbolKind tkind = SAMPLE_SYM_STRUCT;
     size_t td = sample_match_kw_kind_(it.line, it.len, 0, kHaskellTypes,
                                       SAMPLE_ARRAY_LEN_(kHaskellTypes), &tkind);
-    if (td && td < it.len && sample_intel_is_ident_start_(it.line[td])) {
-      size_t id_end = sample_scan_ident_(it.line, it.len, td,
-                                         sample_haskell_is_ident_char_);
-      sample_symbol_push_at_(out, &count, cap, &it, td, id_end - td, 0, tkind);
+    if (sample_symbol_push_ident_(out, &count, cap, &it, td, 0, tkind,
+                                  sample_intel_is_ident_start_,
+                                  sample_haskell_is_ident_char_))
       continue;
-    }
 
     /* Check class */
     size_t cd = sample_match_kw_ws_(it.line, it.len, 0, "class");
     if (cd) {
-      size_t k;
-      for (k = cd; k + 2 <= it.len; ++k) {
+      for (size_t k = cd; k + 2 <= it.len; ++k) {
         if (it.line[k] == '=' && it.line[k + 1] == '>') {
           cd = sample_skip_ws_(it.line, it.len, k + 2);
           break;
         }
       }
-      if (cd < it.len && sample_intel_is_ident_start_(it.line[cd])) {
-        size_t id_end = sample_scan_ident_(it.line, it.len, cd,
-                                           sample_haskell_is_ident_char_);
-        sample_symbol_push_at_(out, &count, cap, &it, cd, id_end - cd, 0,
-                               SAMPLE_SYM_STRUCT);
+      if (sample_symbol_push_ident_(
+              out, &count, cap, &it, cd, 0, SAMPLE_SYM_STRUCT,
+              sample_intel_is_ident_start_, sample_haskell_is_ident_char_))
         continue;
-      }
     }
 
     /* Function or value binding at column 0 */
@@ -576,25 +506,13 @@ static const char *const sample_haskell_keywords_[] = {
     "newtype", "class", "instance", "deriving",  "let",  "in",
     "do",      "case",  "of",       "if",        "then", "else"};
 
-static const SampleLanguageProfile sample_language_haskell_ = {
-    "Haskell",
-    "haskell",
-    "haskell-language-server-wrapper",
-    "GHC",
-    "ghc",
-    "GHCFLAGS",
-    NULL,
-    .extensions = sample_haskell_extensions_,
-    sample_haskell_aliases_,
-    sample_intel_is_ident_start_,
-    sample_haskell_is_ident_char_,
-    timui_borland_syntax_haskell,
-    sample_haskell_outline_parse_,
-    sample_haskell_docs_,
-    SAMPLE_ARRAY_LEN_(sample_haskell_docs_),
-    sample_haskell_keywords_,
-    SAMPLE_ARRAY_LEN_(sample_haskell_keywords_),
-    .irc_channel = "#haskell"};
+static const SampleLanguageProfile sample_language_haskell_ =
+    SAMPLE_LANG_PROFILE_(
+        "Haskell", "haskell", "haskell-language-server-wrapper", "GHC", "ghc",
+        "GHCFLAGS", NULL, sample_haskell_extensions_, sample_haskell_aliases_,
+        sample_intel_is_ident_start_, sample_haskell_is_ident_char_,
+        timui_borland_syntax_haskell, sample_haskell_outline_parse_,
+        sample_haskell_docs_, sample_haskell_keywords_, "#haskell");
 
 /* =========================================================================
  * 3. CHEZ SCHEME PROFILE
@@ -665,23 +583,59 @@ static size_t sample_lex_pass_(const TimuiBorlandTextSnapshot *s,
     TimuiBorlandSyntaxRole role = TIMUI_BORLAND_SYNTAX_PLAIN;
     unsigned char c = (unsigned char)p[off];
     if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
-      off = sample_lex_skip_ws_(p, len, off + 1);
+      while (++off < len && (p[off] == ' ' || p[off] == '\t' ||
+                             p[off] == '\r' || p[off] == '\n')) {
+      }
       continue;
     }
     if (c == (unsigned char)line_comment) {
-      off = sample_lex_line_comment_(p, len, off + 1);
+      while (++off < len && p[off] != '\r' && p[off] != '\n') {
+      }
       role = TIMUI_BORLAND_SYNTAX_COMMENT;
     } else if (off + 1 < len && p[off] == bopen[0] && p[off + 1] == bopen[1]) {
-      off = sample_lex_block_comment_(p, len, off, bopen, bclose, nest);
+      size_t depth = 1;
+      for (off += 2; off < len && depth > 0;) {
+        if (nest && off + 1 < len && p[off] == bopen[0] &&
+            p[off + 1] == bopen[1]) {
+          ++depth;
+          off += 2;
+        } else if (off + 1 < len && p[off] == bclose[0] &&
+                   p[off + 1] == bclose[1]) {
+          --depth;
+          off += 2;
+        } else {
+          ++off;
+        }
+      }
       role = TIMUI_BORLAND_SYNTAX_COMMENT;
     } else if (c == '"') {
       off = sample_lex_quoted_(p, len, off, '"');
       role = TIMUI_BORLAND_SYNTAX_STRING;
     } else {
       size_t next = step_fn(p, len, off, &role);
-      off = next > off ? next : sample_lex_utf8_step_(p, len, off);
+      if (next > off) {
+        off = next;
+      } else if (c >= 128u) {
+        uint32_t cp = 0;
+        int n = timui_utf8_decode(p + off, len - off, &cp);
+        off += (n > 0 ? (size_t)n : 1u);
+      } else {
+        ++off;
+      }
     }
-    sample_lex_emit_(s, spans, &count, begin, off, role);
+    if (role != TIMUI_BORLAND_SYNTAX_PLAIN && begin < off) {
+      if (spans) {
+        spans[count] = (TimuiBorlandDecoration){s->document_id,
+                                                s->generation,
+                                                s->revision,
+                                                begin,
+                                                off,
+                                                TIMUI_BORLAND_DECORATION_SYNTAX,
+                                                role,
+                                                0};
+      }
+      ++count;
+    }
   }
   return count;
 }
@@ -752,14 +706,10 @@ static size_t sample_scheme_outline_parse_(const TimuiBorlandTextSnapshot *snap,
   size_t count = 0;
   int comment_depth = 0;
   SampleLineIter it = {snap, 0, 0, 0, 0, 0, NULL};
-  if (!snap || !snap->bytes.ptr || !out || !cap)
-    return 0;
-  while (count < cap && sample_line_next_(&it)) {
+  while (sample_line_next_(&it, out, count, cap)) {
     size_t p = it.indent;
-    /* Update #| ... |# comment depth */
-    sample_scan_block_comment_(it.line, it.len, &comment_depth, "#|", "|#",
-                               ";");
-    if (comment_depth > 0 || p >= it.len || it.line[p] != '(')
+    if (sample_scan_block_comment_(&it, &comment_depth, "#|", "|#", ";") ||
+        it.line[p] != '(')
       continue;
 
     size_t d = sample_skip_ws_(it.line, it.len, p + 1);
@@ -777,14 +727,10 @@ static size_t sample_scheme_outline_parse_(const TimuiBorlandTextSnapshot *snap,
     if (pos) {
       if (pos < it.len && it.line[pos] == '(' && skind != SAMPLE_SYM_MACRO)
         pos = sample_skip_ws_(it.line, it.len, pos + 1);
-      if (pos < it.len && (sample_scheme_is_ident_start_(it.line[pos]) ||
-                           (unsigned char)it.line[pos] >= 128u)) {
-        size_t id_end = sample_scan_ident_utf8_(it.line, it.len, pos,
-                                                sample_scheme_is_ident_char_);
-        sample_symbol_push_at_(out, &count, cap, &it, pos, id_end - pos, p,
-                               skind);
+      if (sample_symbol_push_ident_(out, &count, cap, &it, pos, p, skind,
+                                    sample_scheme_is_ident_start_,
+                                    sample_scheme_is_ident_char_))
         continue;
-      }
     }
 
     /* (library (name ...) ...) */
@@ -820,25 +766,13 @@ static const SampleStdDoc sample_scheme_docs_[] = {
     {"newline", "(newline [port]) — Write newline to port"},
     {"format", "(format fmt obj ...) — Chez Scheme formatted string"}};
 
-static const SampleLanguageProfile sample_language_scheme_ = {
-    "Scheme",
-    "scheme",
-    "scheme-langserver",
-    "SCHEME",
-    "scheme",
-    "SCHEMEFLAGS",
-    NULL,
-    .extensions = sample_scheme_extensions_,
-    sample_scheme_aliases_,
-    sample_scheme_is_ident_start_,
-    sample_scheme_is_ident_char_,
-    sample_syntax_scheme_,
-    sample_scheme_outline_parse_,
-    sample_scheme_docs_,
-    SAMPLE_ARRAY_LEN_(sample_scheme_docs_),
-    sample_scheme_keywords_,
-    SAMPLE_ARRAY_LEN_(sample_scheme_keywords_),
-    .irc_channel = "#scheme"};
+static const SampleLanguageProfile sample_language_scheme_ =
+    SAMPLE_LANG_PROFILE_(
+        "Scheme", "scheme", "scheme-langserver", "SCHEME", "scheme",
+        "SCHEMEFLAGS", NULL, sample_scheme_extensions_, sample_scheme_aliases_,
+        sample_scheme_is_ident_start_, sample_scheme_is_ident_char_,
+        sample_syntax_scheme_, sample_scheme_outline_parse_,
+        sample_scheme_docs_, sample_scheme_keywords_, "#scheme");
 
 /* =========================================================================
  * 4. PROLOG PROFILE
@@ -896,22 +830,15 @@ static size_t sample_prolog_outline_parse_(const TimuiBorlandTextSnapshot *snap,
   size_t count = 0;
   int comment_depth = 0;
   SampleLineIter it = {snap, 0, 0, 0, 0, 0, NULL};
-  if (!snap || !snap->bytes.ptr || !out || !cap)
-    return 0;
-  while (count < cap && sample_line_next_(&it)) {
-    /* Update block comment state */
-    sample_scan_block_comment_(it.line, it.len, &comment_depth, "/*", "*/",
-                               "%");
-
-    if (comment_depth > 0 || it.len == 0 || it.indent > 0 || it.line[0] == '%')
+  while (sample_line_next_(&it, out, count, cap)) {
+    if (sample_scan_block_comment_(&it, &comment_depth, "/*", "*/", "%") ||
+        it.indent > 0)
       continue;
 
     /* Check :- module(name, ...) */
     if (it.len >= 2 && it.line[0] == ':' && it.line[1] == '-') {
       size_t d = sample_skip_ws_(it.line, it.len, 2);
-      if (d + 6 <= it.len && !memcmp(it.line + d, "module", 6) &&
-          (d + 6 == it.len || it.line[d + 6] == ' ' || it.line[d + 6] == '\t' ||
-           it.line[d + 6] == '(')) {
+      if (d + 6 <= it.len && !memcmp(it.line + d, "module", 6)) {
         d = sample_skip_ws_(it.line, it.len, d + 6);
         if (d < it.len && it.line[d] == '(') {
           d = sample_skip_ws_(it.line, it.len, d + 1);
@@ -966,25 +893,13 @@ static const SampleStdDoc sample_prolog_docs_[] = {
     {"consult", "consult(+File) — Load and compile Prolog source file"},
     {"trace", "trace/0 — Turn on the interactive Prolog debugger"}};
 
-static const SampleLanguageProfile sample_language_prolog_ = {
-    "Prolog",
-    "prolog",
-    "swipl",
-    "SWIPL",
-    "swipl",
-    "SWIPLFLAGS",
-    NULL,
-    .extensions = sample_prolog_extensions_,
-    sample_prolog_aliases_,
-    sample_intel_is_ident_start_,
-    sample_intel_is_ident_char_,
-    sample_syntax_prolog_,
-    sample_prolog_outline_parse_,
-    sample_prolog_docs_,
-    SAMPLE_ARRAY_LEN_(sample_prolog_docs_),
-    sample_prolog_keywords_,
-    SAMPLE_ARRAY_LEN_(sample_prolog_keywords_),
-    .irc_channel = "#prolog"};
+static const SampleLanguageProfile sample_language_prolog_ =
+    SAMPLE_LANG_PROFILE_("Prolog", "prolog", "swipl", "SWIPL", "swipl",
+                         "SWIPLFLAGS", NULL, sample_prolog_extensions_,
+                         sample_prolog_aliases_, sample_intel_is_ident_start_,
+                         sample_intel_is_ident_char_, sample_syntax_prolog_,
+                         sample_prolog_outline_parse_, sample_prolog_docs_,
+                         sample_prolog_keywords_, "#prolog");
 
 /* =========================================================================
  * 5. WORKBENCH PROFILES & LANGUAGE RESOLVER
@@ -998,16 +913,21 @@ static const SampleLanguageProfile *const sample_all_languages_[] = {
     &sample_language_c11_, &sample_language_haskell_, &sample_language_scheme_,
     &sample_language_prolog_};
 
-static const SampleWorkbenchProfile sample_profile_turbo_c_ = {
-    "turbo_c",
-    "Turbo C",
-    "About Turbo C",
-    "Turbo C IDE",
-    "new.c",
-    sample_turbo_c_languages_,
-    SAMPLE_ARRAY_LEN_(sample_turbo_c_languages_),
-    &sample_language_c11_,
-    true};
+#define SAMPLE_TURBO_PROFILE_(prog, name, file, langs, nlangs, def_lang)       \
+  {(prog),                                                                     \
+   "Turbo " name,                                                              \
+   "About Turbo " name,                                                        \
+   "Turbo " name " IDE",                                                       \
+   (file),                                                                     \
+   (langs),                                                                    \
+   (nlangs),                                                                   \
+   (def_lang),                                                                 \
+   true}
+
+static const SampleWorkbenchProfile sample_profile_turbo_c_ =
+    SAMPLE_TURBO_PROFILE_("turbo_c", "C", "new.c", sample_turbo_c_languages_,
+                          SAMPLE_ARRAY_LEN_(sample_turbo_c_languages_),
+                          &sample_language_c11_);
 
 static const SampleWorkbenchProfile sample_profile_editor_ = {
     "borland_editor",
@@ -1020,38 +940,23 @@ static const SampleWorkbenchProfile sample_profile_editor_ = {
     NULL,
     false};
 
-static const SampleWorkbenchProfile sample_profile_haskell_ = {
-    "turbo_haskell",
-    "Turbo Haskell",
-    "About Turbo Haskell",
-    "Turbo Haskell IDE",
-    "Main.hs",
-    &sample_all_languages_[1],
-    1u,
-    &sample_language_haskell_,
-    true};
+static const SampleWorkbenchProfile sample_profile_haskell_ =
+    SAMPLE_TURBO_PROFILE_("turbo_haskell", "Haskell", "Main.hs",
+                          &sample_all_languages_[1], 1u,
+                          &sample_language_haskell_);
 
-static const SampleWorkbenchProfile sample_profile_scheme_ = {
-    "turbo_scheme",
-    "Turbo Scheme",
-    "About Turbo Scheme",
-    "Turbo Scheme IDE",
-    "new.ss",
-    &sample_all_languages_[2],
-    1u,
-    &sample_language_scheme_,
-    true};
+static const SampleWorkbenchProfile sample_profile_scheme_ =
+    SAMPLE_TURBO_PROFILE_("turbo_scheme", "Scheme", "new.ss",
+                          &sample_all_languages_[2], 1u,
+                          &sample_language_scheme_);
 
-static const SampleWorkbenchProfile sample_profile_prolog_ = {
-    "turbo_prolog",
-    "Turbo Prolog",
-    "About Turbo Prolog",
-    "Turbo Prolog IDE",
-    "new.pl",
-    &sample_all_languages_[3],
-    1u,
-    &sample_language_prolog_,
-    true};
+static const SampleWorkbenchProfile sample_profile_prolog_ =
+    SAMPLE_TURBO_PROFILE_("turbo_prolog", "Prolog", "new.pl",
+                          &sample_all_languages_[3], 1u,
+                          &sample_language_prolog_);
+
+#undef SAMPLE_TURBO_PROFILE_
+#undef SAMPLE_LANG_PROFILE_
 
 static inline bool
 sample_language_matches_path_(const SampleLanguageProfile *lang,

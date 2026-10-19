@@ -81,34 +81,28 @@ static void sample_menu_config_(const SampleApp *app,
       SAMPLE_ITEM_(SAMPLE_DBG_STEP_INTO),  SAMPLE_ITEM_(SAMPLE_DBG_RUN_CURSOR)};
 #undef SAMPLE_ITEM_
 #undef SAMPLE_SEP_
-  static const TimuiBorlandMenuDefinition menus[] = {
+  bool is_sys = app && (app->tty_session || app->run_supported);
+  static TimuiBorlandMenuDefinition menus[] = {
       {1, root_classic, sizeof root_classic / sizeof root_classic[0]},
       {2, file, sizeof file / sizeof file[0]},
       {3, edit, sizeof edit / sizeof edit[0]},
       {4, search_sys, sizeof search_sys / sizeof search_sys[0]},
       {5, window, sizeof window / sizeof window[0]},
       {6, help, sizeof help / sizeof help[0]},
-      {7, compile_sys, 3}};
-  static TimuiBorlandMenuDefinition menus_sys[] = {
-      {1, root_sys_unicode,
-       sizeof root_sys_unicode / sizeof root_sys_unicode[0]},
-      {2, file, sizeof file / sizeof file[0]},
-      {3, edit, sizeof edit / sizeof edit[0]},
-      {4, search_sys, sizeof search_sys / sizeof search_sys[0]},
-      {5, window, sizeof window / sizeof window[0]},
-      {6, help, 2},
       {7, compile_sys, sizeof compile_sys / sizeof compile_sys[0]},
       {8, sys, sizeof sys / sizeof sys[0]},
       {9, lsp_sys, sizeof lsp_sys / sizeof lsp_sys[0]}};
-  if (app && (app->tty_session || app->run_supported)) {
-    menus_sys[0].entries =
-        (app && app->args.ascii) ? root_sys_ascii : root_sys_unicode;
-    config->menus = menus_sys;
-    config->menu_count = sizeof menus_sys / sizeof menus_sys[0];
-  } else {
-    config->menus = menus;
-    config->menu_count = sizeof menus / sizeof menus[0];
-  }
+  menus[0].entries = !is_sys           ? root_classic
+                     : app->args.ascii ? root_sys_ascii
+                                       : root_sys_unicode;
+  menus[0].entry_count =
+      is_sys ? sizeof root_sys_unicode / sizeof root_sys_unicode[0]
+             : sizeof root_classic / sizeof root_classic[0];
+  menus[5].entry_count = is_sys ? 2u : sizeof help / sizeof help[0];
+  menus[6].entry_count =
+      is_sys ? sizeof compile_sys / sizeof compile_sys[0] : 3u;
+  config->menus = menus;
+  config->menu_count = is_sys ? 9u : 7u;
   config->menu_root_id = 1;
   config->menu_bar = true;
 #undef SAMPLE_SYS_ROOT_ITEMS_
@@ -234,8 +228,7 @@ static void sample_menu_config_(const SampleApp *app,
   config->command_count = sizeof commands / sizeof commands[0];
   config->bindings = bindings;
   config->binding_count =
-      (sizeof bindings / sizeof bindings[0]) -
-      ((app && (app->tty_session || app->run_supported)) ? 0u : 4u);
+      (sizeof bindings / sizeof bindings[0]) - (is_sys ? 0u : 4u);
 }
 
 #endif

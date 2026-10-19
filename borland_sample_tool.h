@@ -65,7 +65,7 @@ static int sample_tool_sync_(SampleApp *app) {
   TimuiBorlandEditorState state;
   char title[sizeof app->tool_title];
   uint64_t id = app->tool_id;
-  size_t view, document, title_len;
+  size_t document, title_len;
   bool changed;
   int deferred;
   if (!app->tool_visible) {
@@ -94,34 +94,33 @@ static int sample_tool_sync_(SampleApp *app) {
       break;
   if (!tool_view || document == model.value.document_count)
     return 0;
-  view = (size_t)(tool_view - model.views);
   changed = old_source.length != app->tool_len ||
             memcmp(old_source.bytes.ptr, app->tool_text, app->tool_len) != 0;
   title_len = strlen(title);
-  if (!changed && model.views[view].title.len == title_len &&
-      memcmp(model.views[view].title.ptr, title, title_len) == 0)
+  if (!changed && tool_view->title.len == title_len &&
+      memcmp(tool_view->title.ptr, title, title_len) == 0)
     return 1;
-  if (model.views[view].epoch == UINT64_MAX)
+  if (tool_view->epoch == UINT64_MAX)
     return 0;
   if (changed) {
     if (!sample_tool_buffer_(app, &id, &candidate) ||
         timui_borland_text_snapshot(candidate, &new_source) != TIMUI_BORLAND_OK)
       goto refused;
-    state = model.views[view].state;
+    state = tool_view->state;
     state.document_id = id;
     state.document_generation = new_source.generation;
     state.revision = new_source.revision;
     state.preferred_valid = false;
     if (timui_borland_editor_reveal(&app->context, &new_source, &state,
-                                    &model.views[view].options,
+                                    &tool_view->options,
                                     &state) != TIMUI_BORLAND_OK)
       goto refused;
-    model.views[view].state = state;
+    tool_view->state = state;
     model.documents[document] =
         (TimuiBorlandWorkbenchDocument){id, 1, candidate};
   }
-  ++model.views[view].epoch;
-  model.views[view].title = (TimuiBorlandSpan){title, title_len};
+  ++tool_view->epoch;
+  tool_view->title = (TimuiBorlandSpan){title, title_len};
   /* replace copies title/state before invalidating current model borrows.
    * A refused replacement preserves the old model and its buffer owner. */
   if (timui_borland_workbench_editor_replace(app->workbench, &model.value) !=

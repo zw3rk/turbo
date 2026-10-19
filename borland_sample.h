@@ -154,7 +154,7 @@ typedef enum {
 
 typedef struct {
   SampleEdRole role;
-  char text[1024];
+  char text[16384];
   size_t len;
 } SampleEdTurn;
 
@@ -169,7 +169,7 @@ typedef struct {
   size_t cfg_cursor[3];
   bool paste_active;
   TurboCJob job;
-  char query[256];
+  char query[1024];
   char text[TURBO_C_OUTPUT_BYTES + 1u];
   size_t len;
   char cfg_buf[3][256];
@@ -177,6 +177,8 @@ typedef struct {
   char provider[32], endpoint[256], model[128], key_env[64];
   SampleEdTurn turns[SAMPLE_ED_TURNS_CAP];
   size_t turn_count;
+  int scroll_y, max_scroll_y;
+  bool show_borders, scroll_to_latest;
 } SampleEdState;
 
 typedef struct {
@@ -1219,6 +1221,30 @@ static void sample_paint_chrome_extras_(SampleApp *app,
     }
     if (app->dock_left && app->dock_layout.left.pane.w > 4) {
       TimuiRect lp = app->dock_layout.left.pane;
+      if (lp.w >= 14) {
+        TimuiCell *hc = timui_cells_get(buffer, lp.x + 1, lp.y);
+        int bx = lp.x + lp.w - (app->args.ascii ? 5 : 4);
+        int bw = app->args.ascii ? 4 : 3;
+        bool clear = (hc != NULL);
+        int k;
+        for (k = 0; clear && k < bw; ++k) {
+          TimuiCell *tc = timui_cells_get(buffer, bx + k, lp.y);
+          if (!tc || tc->codepoint != ' ' || tc->bg != hc->bg)
+            clear = false;
+        }
+        if (clear) {
+          TimuiStyle hst = {hc->fg, hc->bg, hc->attrs};
+          if (app->args.ascii) {
+            timui_draw_text(buffer, bx, lp.y, (TimuiStr){"[<-]", 4}, hst);
+          } else {
+            TimuiStyle ast = {0x00aaaau, hst.bg, TIMUI_ATTR_BOLD};
+            timui_draw_text(buffer, bx, lp.y, (TimuiStr){"[\342\206\220]", 5},
+                            hst);
+            timui_draw_text(buffer, bx + 1, lp.y, (TimuiStr){"\342\206\220", 3},
+                            ast);
+          }
+        }
+      }
       for (i = 0; i < app->file_count && (int)i + 1 < lp.h; ++i) {
         if (app->files[i].text &&
             timui_borland_text_dirty(app->files[i].text)) {

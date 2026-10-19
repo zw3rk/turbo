@@ -388,17 +388,7 @@ static inline TurboCResult turbo_c_ed_job_start(TurboCJob *job, const char *bin,
       "\"codesearch\":false,\"skill\":false}}}}'\n"
       "with tempfile.TemporaryDirectory(prefix='timui-ed-') as tmp:\n"
       "  empty_dir = os.path.join(tmp, 'empty')\n"
-      "  data_dir = os.path.join(tmp, 'data')\n"
-      "  oc_dir = os.path.join(data_dir, 'opencode')\n"
       "  os.makedirs(empty_dir, mode=0o700, exist_ok=True)\n"
-      "  os.makedirs(oc_dir, mode=0o700, exist_ok=True)\n"
-      "  home = env.get('HOME', '')\n"
-      "  if home:\n"
-      "    for name in ('auth.json', 'account.json'):\n"
-      "      src = os.path.join(home, '.local', 'share', 'opencode', name)\n"
-      "      if os.path.isfile(src):\n"
-      "        os.symlink(src, os.path.join(oc_dir, name))\n"
-      "  env['XDG_DATA_HOME'] = data_dir\n"
       "  env['XDG_CONFIG_HOME'] = empty_dir\n"
       "  r = subprocess.run([bin_path, 'run', '--pure', '--dir', empty_dir, "
       "'--title', 'Ed', '-m', model, prompt], env=env)\n"
@@ -436,34 +426,28 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
                       const char *api_key_env, const char *prompt,
                       TurboCJobOptions options, uint64_t now_ms) {
   static const char py_ed_http[] =
-      "import os, sys, json, urllib.request, urllib.error\n"
+      "import os, sys, json, shutil, subprocess, urllib.request, "
+      "urllib.error\n"
       "mode, ep, mod, key_spec, prompt = sys.argv[1:6]\n"
       "sys_msg = 'You are Ed, a Socratic educational programming tutor inside "
-      "a retro Borland IDE. Explain concepts, diagnostics, types, and runtime "
-      "behavior concisely so the user learns why, rather than writing code "
-      "for them.'\n"
+      "a retro IDE. Keep replies very brief and concise (1-3 short sentences, "
+      "suited for a narrow terminal side-pane). Explain concepts and "
+      "diagnostics so the user learns why, rather than writing code for "
+      "them.'\n"
       "if ep.startswith('simplex:') or mode == 'simplex':\n"
-      "  import shutil, subprocess\n"
-      "  target = ep[len('simplex:'):] if ep.startswith('simplex:') else ep\n"
-      "  if target.startswith('//'):\n"
-      "    target = target[2:]\n"
-      "  room = target if target else 'c11'\n"
-      "  room_tag = room if room.startswith('#') else ('#' + room)\n"
-      "  simplex_bin = shutil.which('simplex-chat')\n"
-      "  if not simplex_bin:\n"
+      "  target = (ep[8:] if ep.startswith('simplex:') else ep).lstrip('/')\n"
+      "  room = target or 'c11'\n"
+      "  tag = room if room.startswith('#') else ('#' + room)\n"
+      "  sb = shutil.which('simplex-chat')\n"
+      "  if not sb:\n"
       "    print(f\"SimpleX Chat client 'simplex-chat' is not installed or "
-      "running locally. To connect to language chatroom '{room_tag}' for peer "
-      "learning, install simplex-chat (e.g. brew install simplex-chat or "
-      "nix-env -iA nixpkgs.simplex-chat) and start the simplex-chat "
-      "daemon.\")\n"
+      "running locally. To connect to language chatroom '{tag}', install "
+      "simplex-chat and start the daemon.\")\n"
       "    sys.exit(0)\n"
       "  try:\n"
-      "    cmd = [simplex_bin, '-e', f'@{room} {prompt}']\n"
-      "    res = subprocess.run(cmd, stdout=subprocess.PIPE, "
-      "stderr=subprocess.PIPE, text=True, timeout=15)\n"
-      "    out = (res.stdout or res.stderr).strip()\n"
-      "    print(out if out else f'Sent message to {room_tag} via "
-      "simplex-chat.')\n"
+      "    r = subprocess.run([sb, '-e', f'@{room} {prompt}'], "
+      "capture_output=True, text=True, timeout=15)\n"
+      "    print((r.stdout or r.stderr).strip() or f'Sent to {tag}.')\n"
       "  except Exception as e:\n"
       "    print(f'SimpleX Chat error: {e}')\n"
       "  sys.exit(0)\n"
@@ -473,13 +457,14 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
       "  k = key_spec\n"
       "if mode == 'opencode-go' and (not k or k in ('OPENCODE_API_KEY', "
       "'OPENAI_API_KEY')):\n"
-      "  auth_p = os.path.expanduser('~/.local/share/opencode/auth.json')\n"
-      "  if os.path.isfile(auth_p):\n"
+      "  ap = os.path.expanduser('~/.local/share/opencode/auth.json')\n"
+      "  if os.path.isfile(ap):\n"
       "    try:\n"
-      "      k = json.load(open(auth_p)).get('opencode', {}).get('key', '')\n"
+      "      k = json.load(open(ap)).get('opencode', {}).get('key', '')\n"
       "    except Exception:\n"
       "      pass\n"
-      "headers = {'Content-Type': 'application/json'}\n"
+      "headers = {'Content-Type': 'application/json', 'User-Agent': "
+      "'opencode/1.19.0'}\n"
       "if mode == 'anthropic':\n"
       "  headers.update({'x-api-key': k, 'anthropic-version': '2023-06-01'})\n"
       "  body = {'model': mod, 'max_tokens': 4096, 'system': sys_msg, "
@@ -487,7 +472,8 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
       "else:\n"
       "  headers['Authorization'] = 'Bearer ' + k\n"
       "  if mode == 'opencode-go':\n"
-      "    headers['x-opencode-session'] = 'ses_timui_ed'\n"
+      "    headers.update({'x-opencode-session': 'ses_timui_ed', "
+      "'x-opencode-client': 'cli'})\n"
       "  body = {'model': mod, 'messages': [{'role': 'system', 'content': "
       "sys_msg}, {'role': 'user', 'content': prompt}]}\n"
       "req = urllib.request.Request(ep, data=json.dumps(body).encode('utf-8'), "
@@ -534,6 +520,14 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
       ++cli_bin;
     return turbo_c_ed_job_start(job, (cli_bin && cli_bin[0]) ? cli_bin : NULL,
                                 model, prompt, options, now_ms);
+  }
+
+  /* OpenCode's free tier (e.g. opencode/deepseek-v4.1-flash-free) requires the
+   * OpenCode CLI rather than direct HTTP calls to opencode.ai. */
+  if (strstr(ep_in, "opencode.ai") != NULL &&
+      (!model || !model[0] || strstr(model, "-free") != NULL ||
+       strstr(model, "big-pickle") != NULL)) {
+    return turbo_c_ed_job_start(job, NULL, model, prompt, options, now_ms);
   }
 
   is_simplex = !strncmp(ep_in, "simplex:", 8) ||

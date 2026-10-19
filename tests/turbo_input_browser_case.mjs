@@ -108,12 +108,12 @@ async function checkEditingPath(page) {
     "ArrowLeft and Delete act at the C caret after selection replacement");
 
   await press(page, "Control+End");
-  await press(page, "Control+Left");
+  await press(page, "Control+ArrowLeft");
   await insert(page, "W");
   state = await probe(page);
   assert.equal(state.document, `${baseline}\nindent alpha beta Wgamm`,
     "Control-Left moves by the parser's ASCII word boundary");
-  await press(page, "Control+Right");
+  await press(page, "Control+ArrowRight");
   await insert(page, "!");
   state = await probe(page);
   assert.equal(state.document, `${baseline}\nindent alpha beta Wgamm!`,

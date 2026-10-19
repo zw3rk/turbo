@@ -8,8 +8,7 @@
 /* Sample policy, never a library limit. Filesystem effects are synchronous.
  * Reads preserve every byte; the stock document separately validates text.
  * Refuse symlinks/special files and growth beyond this budget. This is not a
- * concurrent filesystem snapshot or a sandbox; selected paths stay app-owned.
- */
+ * concurrent filesystem snapshot or sandbox; paths stay app-owned. */
 #define BORLAND_SAMPLE_FILE_BYTES (1024u * 1024u)
 typedef struct {
   char *ptr;

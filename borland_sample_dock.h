@@ -170,67 +170,51 @@ static inline bool sample_text_append_cp_(char *buf, size_t *len, size_t cap,
   return true;
 }
 
-static inline size_t sample_ed_clean_(const char *src, size_t len, char *dst,
-                                      size_t cap) {
-  char raw[TURBO_C_OUTPUT_BYTES + 1u];
-  size_t i = 0, j = 0;
-  if (!src || !len || !dst || !cap) {
-    if (dst && cap)
-      dst[0] = 0;
+static size_t sample_ed_clean_(const char *src, size_t len, char *dst,
+                               size_t cap) {
+  size_t i = 0, j = 0, start = 0;
+  if (!dst || cap == 0)
     return 0;
-  }
-  while (i < len && j + 1 < sizeof raw) {
-    if ((unsigned char)src[i] == 033 && i + 1 < len) {
-      if (src[i + 1] == '[') {
-        i += 2;
-        while (i < len && (unsigned char)src[i] >= 0x20 &&
-               (unsigned char)src[i] <= 0x3f)
-          ++i;
-        if (i < len && (unsigned char)src[i] >= 0x40 &&
-            (unsigned char)src[i] <= 0x7e)
-          ++i;
-        continue;
-      } else if (src[i + 1] == ']') {
-        i += 2;
-        while (i < len) {
-          if ((unsigned char)src[i] == 0x07) {
-            ++i;
-            break;
-          }
-          if ((unsigned char)src[i] == 033 && i + 1 < len &&
-              src[i + 1] == '\\') {
-            i += 2;
-            break;
-          }
-          ++i;
-        }
+  while (i < len && j + 1 < cap) {
+    unsigned char c = (unsigned char)src[i];
+    if (c == 0x1bu && i + 1 < len && src[i + 1] == '[') {
+      i += 2;
+      while (i < len && !((unsigned char)src[i] >= 0x40u &&
+                          (unsigned char)src[i] <= 0x7eu))
+        ++i;
+      if (i < len)
+        ++i;
+      continue;
+    }
+    if (c == '\r') {
+      if (i + 1 < len && src[i + 1] == '\n') {
+        ++i;
         continue;
       }
+      dst[j++] = '\n';
+    } else if (c == '\n' || c == '\t' || (c >= 0x20u && c != 0x7fu)) {
+      dst[j++] = (char)c;
+    } else {
+      dst[j++] = ' ';
     }
-    raw[j++] = src[i++];
+    ++i;
   }
-  raw[j] = 0;
-  {
-    const char *body = raw;
-    size_t body_len = j;
-    while (body_len > 0 && (*body == '\n' || *body == '\r' || *body == ' ')) {
-      ++body;
-      --body_len;
-    }
-    if (body_len >= 7 && !memcmp(body, "> build", 7)) {
-      const char *nl = (const char *)memchr(body, '\n', body_len);
-      if (nl) {
-        size_t skip = (size_t)(nl - body) + 1u;
-        body += skip;
-        body_len -= skip;
-        while (body_len > 0 && (*body == '\n' || *body == '\r')) {
-          ++body;
-          --body_len;
-        }
-      }
-    }
-    return borland_sample_printable(body, body_len, dst, cap);
+  while (start < j && (dst[start] == '\n' || dst[start] == ' '))
+    ++start;
+  if (j - start >= 7 && !memcmp(dst + start, "> build", 7)) {
+    const char *nl = (const char *)memchr(dst + start, '\n', j - start);
+    start = nl ? (size_t)(nl - dst + 1) : j;
+    while (start < j && (dst[start] == '\n' || dst[start] == ' '))
+      ++start;
   }
+  if (start > 0 && start < j)
+    memmove(dst, dst + start, j - start);
+  j -= start;
+  while (j > 0 &&
+         (dst[j - 1] == ' ' || dst[j - 1] == '\n' || dst[j - 1] == '\t'))
+    --j;
+  dst[j] = '\0';
+  return j;
 }
 static size_t sample_ed_wrap_lines_(const char *text, size_t len,
                                     size_t max_cols, size_t *starts,
@@ -731,17 +715,14 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
 
   const SampleLanguageProfile *lang =
       sample_app_language_(app, active_file ? active_file->path : NULL);
-  const char *fence =
-      (lang && lang->lsp_language_id) ? lang->lsp_language_id : "";
+  const char *fence = lang ? lang->lsp_language_id : "";
 
   outline_buf[0] = '\0';
   if (active_file && active_file->text &&
       timui_borland_text_snapshot(active_file->text, &doc_snap) ==
           TIMUI_BORLAND_OK) {
     SampleSymbol syms[24];
-    size_t scount = (lang && lang->parse_outline)
-                        ? lang->parse_outline(&doc_snap, syms, 24)
-                        : 0;
+    size_t scount = lang ? lang->parse_outline(&doc_snap, syms, 24) : 0;
     doc_ptr = doc_snap.bytes.ptr;
     doc_bytes = doc_snap.length > 1800u ? 1800u : doc_snap.length;
     for (i = 0; i < scount && outline_at + 80 < sizeof(outline_buf); ++i) {
@@ -934,8 +915,29 @@ static void sample_ed_config_handle_(SampleApp *app, TimuiFrame *frame) {
           }
         }
       }
-    } else if (ev.kind == TIMUI_EVENT_KEY &&
-               ev.as.key.action != TIMUI_KEY_RELEASE) {
+      continue;
+    }
+    if (ev.kind == TIMUI_EVENT_KEY || ev.kind == TIMUI_EVENT_TEXT) {
+      uint32_t cp = ev.kind == TIMUI_EVENT_KEY ? ev.as.key.codepoint
+                                               : ev.as.text.codepoint;
+      char opt = sample_macos_option_key_(cp);
+      char alt_ch = opt ? opt
+                        : ((ev.kind == TIMUI_EVENT_KEY &&
+                            (ev.as.key.mods & TIMUI_MOD_ALT))
+                               ? (char)(cp | 0x20u)
+                               : 0);
+      if (alt_ch == 'e' || alt_ch == 'a' || alt_ch == 'm') {
+        app->ed.config_field = alt_ch == 'e' ? 0 : (alt_ch == 'a' ? 1 : 2);
+        (void)timui_frame_event_claim(frame, events[i].token);
+        timui_request_redraw(app->ui);
+        continue;
+      }
+      if (opt != 0) {
+        (void)timui_frame_event_claim(frame, events[i].token);
+        continue;
+      }
+    }
+    if (ev.kind == TIMUI_EVENT_KEY && ev.as.key.action != TIMUI_KEY_RELEASE) {
       if (sample_modal_dismiss_key_(&ev))
         break;
       if (ev.as.key.key == TIMUI_KEY_TAB || ev.as.key.key == TIMUI_KEY_DOWN ||
@@ -959,20 +961,6 @@ static void sample_ed_config_handle_(SampleApp *app, TimuiFrame *frame) {
         app->ed.cfg_len[fld] = 0;
         app->ed.cfg_buf[fld][0] = '\0';
         timui_request_redraw(app->ui);
-      } else if (ev.as.key.mods & TIMUI_MOD_ALT) {
-        if (ev.as.key.codepoint == 'e' || ev.as.key.codepoint == 'E') {
-          (void)timui_frame_event_claim(frame, events[i].token);
-          app->ed.config_field = 0;
-          timui_request_redraw(app->ui);
-        } else if (ev.as.key.codepoint == 'a' || ev.as.key.codepoint == 'A') {
-          (void)timui_frame_event_claim(frame, events[i].token);
-          app->ed.config_field = 1;
-          timui_request_redraw(app->ui);
-        } else if (ev.as.key.codepoint == 'm' || ev.as.key.codepoint == 'M') {
-          (void)timui_frame_event_claim(frame, events[i].token);
-          app->ed.config_field = 2;
-          timui_request_redraw(app->ui);
-        }
       }
     } else if (ev.kind == TIMUI_EVENT_TEXT) {
       (void)timui_frame_event_claim(frame, events[i].token);

@@ -26,9 +26,8 @@ static size_t sample_intel_word_at_lang_(const SampleLanguageProfile *lang,
                                          char *out_word, size_t cap,
                                          size_t *out_start, size_t *out_end) {
   size_t s, e;
-  bool (*is_id_char)(char) = (lang && lang->is_ident_char)
-                                 ? lang->is_ident_char
-                                 : sample_intel_is_ident_char_;
+  bool (*is_id_char)(char) =
+      lang ? lang->is_ident_char : sample_intel_is_ident_char_;
   if (!snap || !snap->bytes.ptr || !cap) {
     if (out_word && cap)
       out_word[0] = '\0';
@@ -95,14 +94,11 @@ static size_t sample_complete_collect_lang_(
   SampleSymbol syms[64];
   size_t sym_count;
   size_t (*parse_outline)(const TimuiBorlandTextSnapshot *, SampleSymbol *,
-                          size_t) =
-      (lang && lang->parse_outline) ? lang->parse_outline : NULL;
-  bool (*is_id_start)(char) = (lang && lang->is_ident_start)
-                                  ? lang->is_ident_start
-                                  : sample_intel_is_ident_start_;
-  bool (*is_id_char)(char) = (lang && lang->is_ident_char)
-                                 ? lang->is_ident_char
-                                 : sample_intel_is_ident_char_;
+                          size_t) = lang ? lang->parse_outline : NULL;
+  bool (*is_id_start)(char) =
+      lang ? lang->is_ident_start : sample_intel_is_ident_start_;
+  bool (*is_id_char)(char) =
+      lang ? lang->is_ident_char : sample_intel_is_ident_char_;
   const SampleStdDoc *builtin_docs = lang ? lang->builtin_docs : NULL;
   size_t builtin_doc_count = lang ? lang->builtin_doc_count : 0;
   const char *const *keywords = lang ? lang->keywords : NULL;
@@ -371,7 +367,7 @@ static void sample_syntax_(SampleApp *app,
             TIMUI_BORLAND_OK)
       continue;
     const SampleLanguageProfile *lang = sample_app_language_(app, path);
-    if (lang && lang->tokenize)
+    if (lang)
       r = lang->tokenize(&app->context, &snap, &app->scratch, &items[i].spans,
                          &items[i].scnt);
     if (r != TIMUI_BORLAND_OK) {
@@ -588,8 +584,15 @@ static void sample_complete_handle_(SampleApp *app, TimuiFrame *frame) {
                (ev.kind == TIMUI_EVENT_MOUSE && ev.as.mouse.pressed)) {
       app->complete.visible = false;
       timui_request_redraw(app->ui);
+      if (ev.kind == TIMUI_EVENT_TEXT &&
+          sample_macos_option_key_(ev.as.text.codepoint) != 0)
+        break;
     }
   }
+}
+
+static inline size_t sample_list_scroll_(size_t selected, size_t max_vis) {
+  return selected >= max_vis ? selected - max_vis + 1u : 0u;
 }
 
 static void sample_paint_outline_modal_(const SampleApp *app,
@@ -598,38 +601,31 @@ static void sample_paint_outline_modal_(const SampleApp *app,
   /* Symbol Outline (AST) modal card selection highlight & signature info. */
   if (app->outline.visible && app->outline.count > 0 && mw->rect.h >= 10 &&
       mw->rect.w >= 36) {
-    int sel_row = (int)app->outline.selected;
-    int max_vis = mw->rect.h - 6;
-    int scroll = 0;
-    if (max_vis < 1)
-      max_vis = 1;
-    if (sel_row >= max_vis)
-      scroll = sel_row - max_vis + 1;
-    {
-      int r;
-      (void)sample_card_fill_interior_(buffer, mw);
-      for (r = 0; r < max_vis && (size_t)(scroll + r) < app->outline.count;
-           ++r) {
-        size_t idx = (size_t)(scroll + r);
-        bool is_sel = (idx == app->outline.selected);
-        TimuiStyle st =
-            is_sel ? SAMPLE_CARD_SELECT_STYLE : SAMPLE_CARD_BASE_STYLE;
-        char line_buf[128];
-        int ry = mw->rect.y + 2 + r;
-        int rx = mw->rect.x + 3;
-        int rw = mw->rect.w - 6;
-        int ln =
-            snprintf(line_buf, sizeof line_buf, "%s L%-4zu [%s] %s",
-                     is_sel ? ">" : " ", app->outline.symbols[idx].line + 1u,
-                     sample_symbol_kind_tag_(app->outline.symbols[idx].kind),
-                     app->outline.symbols[idx].signature);
-        timui_draw_fill(buffer, (TimuiRect){rx, ry, rw, 1}, st);
-        if (ln > 0) {
-          size_t llen = (size_t)ln;
-          if ((int)llen > rw)
-            llen = (size_t)rw;
-          timui_draw_text(buffer, rx, ry, (TimuiStr){line_buf, llen}, st);
-        }
+    size_t max_vis = (size_t)(mw->rect.h - 6);
+    size_t scroll = sample_list_scroll_(app->outline.selected, max_vis);
+    int r;
+    (void)sample_card_fill_interior_(buffer, mw);
+    for (r = 0;
+         (size_t)r < max_vis && (scroll + (size_t)r) < app->outline.count;
+         ++r) {
+      size_t idx = scroll + (size_t)r;
+      bool is_sel = (idx == app->outline.selected);
+      TimuiStyle st =
+          is_sel ? SAMPLE_CARD_SELECT_STYLE : SAMPLE_CARD_BASE_STYLE;
+      char line_buf[128];
+      int ry = mw->rect.y + 2 + r;
+      int rx = mw->rect.x + 3;
+      int rw = mw->rect.w - 6;
+      int ln = snprintf(line_buf, sizeof line_buf, "%s L%-4zu [%s] %s",
+                        is_sel ? ">" : " ", app->outline.symbols[idx].line + 1u,
+                        sample_symbol_kind_tag_(app->outline.symbols[idx].kind),
+                        app->outline.symbols[idx].signature);
+      timui_draw_fill(buffer, (TimuiRect){rx, ry, rw, 1}, st);
+      if (ln > 0) {
+        size_t llen = (size_t)ln;
+        if ((int)llen > rw)
+          llen = (size_t)rw;
+        timui_draw_text(buffer, rx, ry, (TimuiStr){line_buf, llen}, st);
       }
     }
   }
@@ -640,106 +636,110 @@ static void sample_paint_intelligence_overlay_(SampleApp *app,
                                                TimuiCellBuffer *buffer) {
   /* Debugger Breakpoint (●) & Active Execution Line (▶) in Editor Gutter,
    * plus Floating Auto-Complete Popup (Ctrl-Space). */
-  if ((app->run_supported || app->tty_session) && !app->modal &&
-      model->value.workspace.window_count > 0) {
-    SampleFile *file = NULL;
-    TimuiBorlandWindowState *win = NULL;
-    TimuiBorlandWorkbenchEditorView *view =
-        sample_active_editor_view_(app, model, &file, &win);
-    TimuiBorlandTextSnapshot snap;
-    if (view && win && file && file->text &&
-        timui_borland_text_snapshot(file->text, &snap) == TIMUI_BORLAND_OK) {
-      if (app->dbg.breakpoint_count > 0 || app->dbg.active_line > 0) {
-        int r, content_h = win->rect.h - 2;
-        for (r = 0; r < content_h; ++r) {
-          size_t phys_line = view->state.scroll_y + (size_t)r + 1u;
-          int gy = win->rect.y + 1 + r;
-          int gx = win->rect.x + 1;
-          size_t b;
-          if (gy <= win->rect.y || gy >= win->rect.y + win->rect.h - 1 ||
-              gy >= buffer->h || gx + 2 >= buffer->w)
-            continue;
-          for (b = 0; b < app->dbg.breakpoint_count; ++b) {
-            if (app->dbg.breakpoints[b] == phys_line) {
-              TimuiCell *gc = timui_cells_get(buffer, gx, gy);
-              TimuiStyle bp_st = {0xff5555u, gc ? gc->bg : 0x0000aau,
-                                  TIMUI_ATTR_BOLD};
-              timui_draw_text(buffer, gx, gy,
-                              (TimuiStr){app->args.ascii ? "B" : "\342\227\217",
-                                         app->args.ascii ? 1u : 3u},
-                              bp_st);
-              break;
-            }
-          }
-          if (app->dbg.active_line == phys_line) {
-            TimuiCell *gc = timui_cells_get(buffer, gx + 1, gy);
-            TimuiStyle pc_st = {0xffff55u, gc ? gc->bg : 0x0000aau,
-                                TIMUI_ATTR_BOLD};
-            timui_draw_text(buffer, gx + 1, gy,
-                            (TimuiStr){app->args.ascii ? ">" : "\342\226\266",
-                                       app->args.ascii ? 1u : 3u},
-                            pc_st);
+  if (app->modal || model->value.workspace.window_count == 0)
+    return;
+  SampleFile *file = NULL;
+  TimuiBorlandWindowState *win = NULL;
+  TimuiBorlandWorkbenchEditorView *view =
+      sample_active_editor_view_(app, model, &file, &win);
+  TimuiBorlandTextSnapshot snap;
+  if (!view || !win || !file || !file->text ||
+      timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK)
+    return;
+  TimuiRect content = {win->rect.x + 1, win->rect.y + 1,
+                       win->rect.w > 2 ? win->rect.w - 2 : 0,
+                       win->rect.h > 2 ? win->rect.h - 2 : 0};
+
+  if ((app->run_supported || app->tty_session) && view->options.gutter &&
+      content.w > 6 &&
+      (app->dbg.breakpoint_count > 0 || app->dbg.active_line > 0)) {
+    int r;
+    for (r = 0; r < content.h; ++r) {
+      size_t phys_line = view->state.scroll_y + (size_t)r + 1u;
+      int gy = content.y + r;
+      int gx = content.x;
+      const char *mark = NULL;
+      TimuiStyle st = {0};
+      if (gy >= buffer->h || gx + 2 >= buffer->w)
+        continue;
+      if (app->dbg.active_line == phys_line) {
+        TimuiCell *gc = timui_cells_get(buffer, gx + 1, gy);
+        mark = app->args.ascii ? ">" : "\342\226\266";
+        st = (TimuiStyle){0xffff55u, gc ? gc->bg : 0x0000aau, TIMUI_ATTR_BOLD};
+        gx = gx + 1;
+      } else {
+        size_t b;
+        for (b = 0; b < app->dbg.breakpoint_count; ++b) {
+          if (app->dbg.breakpoints[b] == phys_line) {
+            TimuiCell *gc = timui_cells_get(buffer, gx, gy);
+            mark = app->args.ascii ? "B" : "\342\227\217";
+            st = (TimuiStyle){0xff5555u, gc ? gc->bg : 0x0000aau,
+                              TIMUI_ATTR_BOLD};
+            break;
           }
         }
       }
-      if (app->complete.visible && app->complete.count > 0) {
-        TimuiBorlandEditorPosition pos;
-        if (timui_borland_editor_position(&app->context, &snap, &view->state,
-                                          &view->options,
-                                          &pos) == TIMUI_BORLAND_OK) {
-          int cur_x = win->rect.x + 1 + 6 +
-                      (int)(pos.cell_column > view->state.scroll_x
-                                ? pos.cell_column - view->state.scroll_x
-                                : 0);
-          int cur_y = win->rect.y + 1 +
-                      (int)(pos.physical_row > view->state.scroll_y
+      if (mark)
+        timui_draw_text(buffer, gx, gy, (TimuiStr){mark, strlen(mark)}, st);
+    }
+  }
+
+  if (app->complete.visible && app->complete.count > 0 && content.w > 12 &&
+      content.h > 2) {
+    TimuiBorlandEditorPosition pos;
+    if (timui_borland_editor_position(&app->context, &snap, &view->state,
+                                      &view->options,
+                                      &pos) == TIMUI_BORLAND_OK) {
+      int cur_x = content.x + (view->options.gutter ? 6 : 0) +
+                  (int)(pos.cell_column > view->state.scroll_x
+                            ? pos.cell_column - view->state.scroll_x
+                            : 0);
+      int cur_y =
+          content.y + (int)(pos.physical_row > view->state.scroll_y
                                 ? pos.physical_row - view->state.scroll_y
                                 : 0);
-          int vis_items =
-              app->complete.count > 7u ? 7 : (int)app->complete.count;
-          int pw = 34, ph = vis_items + 2;
-          int px = cur_x;
-          int py = cur_y + 1;
-          int idx_scroll = 0;
-          int r;
-          TimuiStyle bdr_st = {0x000000u, 0xaaaaaau, 0};
-          TimuiStyle row_st = {0x000000u, 0xaaaaaau, 0};
-          TimuiStyle sel_st = {0x000000u, 0x00aaaau, TIMUI_ATTR_BOLD};
-          TimuiStyle tag_st = {0x0000aau, 0xaaaaaau, 0};
-          if (px + pw >= buffer->w - 1)
-            px = buffer->w - pw - 2;
-          if (px < 1)
-            px = 1;
-          if (py + ph >= buffer->h - 1)
-            py = cur_y - ph;
-          if (py < 1)
-            py = 1;
-          if ((int)app->complete.selected >= vis_items)
-            idx_scroll = (int)app->complete.selected - vis_items + 1;
-          sample_draw_box_(buffer, (TimuiRect){px, py, pw, ph},
-                           &app->style.appearance.border_inactive, bdr_st,
-                           &row_st, (TimuiStr){" Complete ", 10});
-          for (r = 0;
-               r < vis_items && (size_t)(idx_scroll + r) < app->complete.count;
-               ++r) {
-            size_t cidx = (size_t)(idx_scroll + r);
-            bool is_sel = (cidx == app->complete.selected);
-            TimuiStyle st = is_sel ? sel_st : row_st;
-            int ry = py + 1 + r;
-            size_t ilen = strlen(app->complete.items[cidx]);
-            size_t dlen = strlen(app->complete.details[cidx]);
-            if (is_sel)
-              timui_draw_fill(buffer, (TimuiRect){px + 1, ry, pw - 2, 1}, st);
-            if ((int)ilen > pw - 12)
-              ilen = (size_t)(pw - 12);
-            timui_draw_text(buffer, px + 2, ry,
-                            (TimuiStr){app->complete.items[cidx], ilen}, st);
-            if (dlen > 0 && (int)dlen < pw - 4)
-              timui_draw_text(buffer, px + pw - 2 - (int)dlen, ry,
-                              (TimuiStr){app->complete.details[cidx], dlen},
-                              is_sel ? sel_st : tag_st);
-          }
-        }
+      int vis_items = app->complete.count > 7u ? 7 : (int)app->complete.count;
+      int pw = 34, ph = vis_items + 2;
+      int px = cur_x;
+      int py = cur_y + 1;
+      size_t idx_scroll = 0;
+      int r;
+      TimuiStyle bdr_st = {0x000000u, 0xaaaaaau, 0};
+      TimuiStyle row_st = {0x000000u, 0xaaaaaau, 0};
+      TimuiStyle sel_st = {0x000000u, 0x00aaaau, TIMUI_ATTR_BOLD};
+      TimuiStyle tag_st = {0x0000aau, 0xaaaaaau, 0};
+      if (px + pw >= buffer->w - 1)
+        px = buffer->w - pw - 2;
+      if (px < 1)
+        px = 1;
+      if (py + ph >= buffer->h - 1)
+        py = cur_y - ph;
+      if (py < 1)
+        py = 1;
+      idx_scroll =
+          sample_list_scroll_(app->complete.selected, (size_t)vis_items);
+      sample_draw_box_(buffer, (TimuiRect){px, py, pw, ph},
+                       &app->style.appearance.border_inactive, bdr_st, &row_st,
+                       (TimuiStr){" Complete ", 10});
+      for (r = 0;
+           r < vis_items && (idx_scroll + (size_t)r) < app->complete.count;
+           ++r) {
+        size_t cidx = idx_scroll + (size_t)r;
+        bool is_sel = (cidx == app->complete.selected);
+        TimuiStyle st = is_sel ? sel_st : row_st;
+        int ry = py + 1 + r;
+        size_t ilen = strlen(app->complete.items[cidx]);
+        size_t dlen = strlen(app->complete.details[cidx]);
+        if (is_sel)
+          timui_draw_fill(buffer, (TimuiRect){px + 1, ry, pw - 2, 1}, st);
+        if ((int)ilen > pw - 12)
+          ilen = (size_t)(pw - 12);
+        timui_draw_text(buffer, px + 2, ry,
+                        (TimuiStr){app->complete.items[cidx], ilen}, st);
+        if (dlen > 0 && (int)dlen < pw - 4)
+          timui_draw_text(buffer, px + pw - 2 - (int)dlen, ry,
+                          (TimuiStr){app->complete.details[cidx], dlen},
+                          is_sel ? sel_st : tag_st);
       }
     }
   }
@@ -782,9 +782,8 @@ static int sample_intel_cursor_context_(SampleApp *app, SampleModel *model,
   if (!wlen)
     return -1;
   SampleSymbol syms[64];
-  size_t scount = (ctx->lang && ctx->lang->parse_outline)
-                      ? ctx->lang->parse_outline(&ctx->snap, syms, 64)
-                      : 0;
+  size_t scount =
+      ctx->lang ? ctx->lang->parse_outline(&ctx->snap, syms, 64) : 0;
   for (size_t i = 0; i < scount; ++i) {
     if (!strcmp(syms[i].name, ctx->word)) {
       ctx->sym = syms[i];
@@ -862,7 +861,7 @@ static int sample_hover_(SampleApp *app, SampleModel *model,
     sample_msg_and_log_(app, msg, false);
     return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
   }
-  if (ctx.lang && ctx.lang->builtin_docs) {
+  if (ctx.lang) {
     for (size_t i = 0; i < ctx.lang->builtin_doc_count; ++i) {
       if (!strcmp(ctx.lang->builtin_docs[i].name, ctx.word)) {
         sample_msg_and_log_(app, ctx.lang->builtin_docs[i].signature, false);
@@ -894,9 +893,7 @@ static int sample_outline_open_(SampleApp *app, SampleModel *model,
       timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK)
     return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
   const SampleLanguageProfile *lang = sample_app_language_(app, file->path);
-  scount = (lang && lang->parse_outline)
-               ? lang->parse_outline(&snap, app->outline.symbols, 32)
-               : 0;
+  scount = lang ? lang->parse_outline(&snap, app->outline.symbols, 32) : 0;
   app->outline.count = scount;
   app->outline.selected = 0;
   body[0] = '\0';

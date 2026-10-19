@@ -106,8 +106,7 @@ static int sample_search_submit_(SampleApp *app, SampleModel *model,
   outcome = timui_borland_workbench_search_complete(
       app->workbench, &search->request, &completion);
   /* Completion consumes on EVERY result. Only this authenticated ACK can
-   * retry after OOM; the accepted Search must never be invoked a second time.
-   */
+   * retry after OOM; an accepted Search is never invoked twice. */
   search->ack_pending = true;
   search->ack_owner = app->workbench;
   search->workbench_id = app->workbench_id;

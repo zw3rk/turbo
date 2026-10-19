@@ -383,8 +383,7 @@ static int sample_save_(SampleApp *app,
     }
     /* Ordinary saved-file semantics, not a hermetic build. Later app-observed
      * edit/save/owner reuse marks results stale; external file/header changes
-     * can also affect the selected compiler. The original filename stays argv.
-     */
+     * can also affect the compiler. The original filename stays argv. */
     app->compile_tag = (SampleCompileTag){file->id,
                                           file->generation,
                                           source.revision,

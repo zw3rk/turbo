@@ -1624,8 +1624,7 @@ static int borland_sample_run_profile(int argc, char **argv,
     return 1;
   }
   /* Scripted demo and bounded non-tty capture own an input pipe. Its writer
-   * remains open, so no EOF or inherited shell command can masquerade as keys.
-   */
+   * stays open, so no EOF or shell input can masquerade as keys. */
   if ((args.demo || (args.frames && !isatty(STDIN_FILENO))) &&
       (pipe(app->input_pipe) < 0 ||
        fcntl(app->input_pipe[0], F_SETFD, FD_CLOEXEC) < 0 ||

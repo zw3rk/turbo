@@ -166,6 +166,28 @@ static inline size_t sample_lex_block_comment_(const char *s, size_t len,
   return off;
 }
 
+static inline size_t sample_lex_skip_ws_(const char *s, size_t len,
+                                         size_t off) {
+  while (off < len &&
+         (s[off] == ' ' || s[off] == '\t' || s[off] == '\r' || s[off] == '\n'))
+    ++off;
+  return off;
+}
+
+static inline size_t sample_lex_number_(const char *s, size_t len, size_t off,
+                                        const char *extra_chars) {
+  while (off < len) {
+    char nc = s[off];
+    if ((nc >= '0' && nc <= '9') || (nc >= 'a' && nc <= 'f') ||
+        (nc >= 'A' && nc <= 'F') ||
+        (extra_chars && strchr(extra_chars, nc) != NULL))
+      ++off;
+    else
+      break;
+  }
+  return off;
+}
+
 static inline size_t sample_lex_utf8_step_(const char *s, size_t len,
                                            size_t off) {
   if ((unsigned char)s[off] >= 128u) {
@@ -269,30 +291,41 @@ static size_t sample_outline_parse_(const TimuiBorlandTextSnapshot *snap,
         it.line[0] != '#' &&
         !(it.len >= 2 && it.line[0] == '/' && it.line[1] == '/') &&
         !(it.len >= 2 && it.line[0] == '/' && it.line[1] == '*')) {
-      /* Check struct / enum / typedef */
-      size_t tok = 0;
-      if (it.len >= 7 && !memcmp(it.line, "typedef", 7) &&
-          (it.line[7] == ' ' || it.line[7] == '\t')) {
-        tok = sample_skip_ws_(it.line, it.len, 7);
-      }
-      if ((tok + 6 < it.len && !memcmp(it.line + tok, "struct", 6) &&
-           (it.line[tok + 6] == ' ' || it.line[tok + 6] == '\t')) ||
-          (tok + 4 < it.len && !memcmp(it.line + tok, "enum", 4) &&
-           (it.line[tok + 4] == ' ' || it.line[tok + 4] == '\t'))) {
-        bool is_enum = (it.line[tok] == 'e');
-        tok = sample_skip_ws_(it.line, it.len, tok + (is_enum ? 4 : 6));
-        if (tok < it.len && sample_intel_is_ident_start_(it.line[tok])) {
-          size_t id_start = tok;
-          tok = sample_scan_ident_(it.line, it.len, tok,
-                                   sample_intel_is_ident_char_);
-          sample_symbol_push_(out, &count, cap, it.line + id_start,
-                              tok - id_start, it.line, it.len, it.line_idx,
-                              it.lstart + id_start,
-                              is_enum ? SAMPLE_SYM_ENUM : SAMPLE_SYM_STRUCT);
+      static const struct {
+        const char *kw;
+        size_t len;
+        SampleSymbolKind kind;
+      } kC11Types[] = {{"typedef", 7, SAMPLE_SYM_TYPEDEF},
+                       {"struct", 6, SAMPLE_SYM_STRUCT},
+                       {"enum", 4, SAMPLE_SYM_ENUM}};
+      size_t ti;
+      bool matched_type = false;
+      for (ti = 0; ti < sizeof(kC11Types) / sizeof(kC11Types[0]); ++ti) {
+        size_t id_end =
+            sample_scan_ident_(it.line, it.len, 0, sample_intel_is_ident_char_);
+        if (id_end != kC11Types[ti].len ||
+            memcmp(it.line, kC11Types[ti].kw, id_end) != 0)
+          continue;
+        matched_type = true;
+        size_t p = sample_skip_ws_(it.line, it.len, id_end);
+        if (kC11Types[ti].kind == SAMPLE_SYM_TYPEDEF) {
+          id_end = sample_scan_ident_(it.line, it.len, p,
+                                      sample_intel_is_ident_char_);
+          if ((id_end - p == 6 && !memcmp(it.line + p, "struct", 6)) ||
+              (id_end - p == 4 && !memcmp(it.line + p, "enum", 4)) ||
+              (id_end - p == 5 && !memcmp(it.line + p, "union", 5)))
+            p = sample_skip_ws_(it.line, it.len, id_end);
         }
-      } else {
-        /* Check for top-level function definition: identifier followed by '('.
-         */
+        id_end =
+            sample_scan_ident_(it.line, it.len, p, sample_intel_is_ident_char_);
+        if (id_end > p && sample_intel_is_ident_start_(it.line[p]))
+          sample_symbol_push_(out, &count, cap, it.line + p, id_end - p,
+                              it.line, it.len, it.line_idx, it.lstart + p,
+                              kC11Types[ti].kind);
+        break;
+      }
+      if (!matched_type) {
+        /* Top-level function definition: identifier followed by '('. */
         const char *paren = (const char *)memchr(it.line, '(', it.len);
         const char *semi = (const char *)memchr(it.line, ';', it.len);
         const char *eq = (const char *)memchr(it.line, '=', it.len);
@@ -697,6 +730,11 @@ static size_t sample_syntax_scheme_lex_(const TimuiBorlandTextSnapshot *s,
     TimuiBorlandSyntaxRole role = TIMUI_BORLAND_SYNTAX_PLAIN;
     unsigned char c = (unsigned char)s->bytes.ptr[off];
 
+    if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+      off = sample_lex_skip_ws_(s->bytes.ptr, s->length, off + 1);
+      continue;
+    }
+
     if (c == ';') {
       off = sample_lex_line_comment_(s->bytes.ptr, s->length, off + 1);
       role = TIMUI_BORLAND_SYNTAX_COMMENT;
@@ -717,16 +755,7 @@ static size_t sample_syntax_scheme_lex_(const TimuiBorlandTextSnapshot *s,
     } else if ((c >= '0' && c <= '9') ||
                ((c == '+' || c == '-') && off + 1 < s->length &&
                 s->bytes.ptr[off + 1] >= '0' && s->bytes.ptr[off + 1] <= '9')) {
-      off++;
-      while (off < s->length &&
-             ((s->bytes.ptr[off] >= '0' && s->bytes.ptr[off] <= '9') ||
-              s->bytes.ptr[off] == '.' || s->bytes.ptr[off] == '/' ||
-              s->bytes.ptr[off] == 'e' || s->bytes.ptr[off] == 'E' ||
-              s->bytes.ptr[off] == '+' || s->bytes.ptr[off] == '-' ||
-              s->bytes.ptr[off] == 'x' || s->bytes.ptr[off] == 'X' ||
-              (s->bytes.ptr[off] >= 'a' && s->bytes.ptr[off] <= 'f') ||
-              (s->bytes.ptr[off] >= 'A' && s->bytes.ptr[off] <= 'F')))
-        off++;
+      off = sample_lex_number_(s->bytes.ptr, s->length, off + 1, ".+-/iI");
       role = TIMUI_BORLAND_SYNTAX_NUMBER;
     } else if (c == '+' || c == '-' || sample_scheme_is_ident_start_((char)c) ||
                c >= 128) {
@@ -942,6 +971,11 @@ static size_t sample_syntax_prolog_lex_(const TimuiBorlandTextSnapshot *s,
     TimuiBorlandSyntaxRole role = TIMUI_BORLAND_SYNTAX_PLAIN;
     unsigned char c = (unsigned char)s->bytes.ptr[off];
 
+    if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+      off = sample_lex_skip_ws_(s->bytes.ptr, s->length, off + 1);
+      continue;
+    }
+
     if (c == '%') {
       off = sample_lex_line_comment_(s->bytes.ptr, s->length, off + 1);
       role = TIMUI_BORLAND_SYNTAX_COMMENT;
@@ -958,18 +992,7 @@ static size_t sample_syntax_prolog_lex_(const TimuiBorlandTextSnapshot *s,
       off += 2;
       role = TIMUI_BORLAND_SYNTAX_DIRECTIVE;
     } else if (c >= '0' && c <= '9') {
-      off++;
-      while (off < s->length) {
-        if (s->bytes.ptr[off] >= '0' && s->bytes.ptr[off] <= '9') {
-          off++;
-        } else if (s->bytes.ptr[off] == '.' && off + 1 < s->length &&
-                   s->bytes.ptr[off + 1] >= '0' &&
-                   s->bytes.ptr[off + 1] <= '9') {
-          off += 2;
-        } else {
-          break;
-        }
-      }
+      off = sample_lex_number_(s->bytes.ptr, s->length, off + 1, ".xXoObB_");
       role = TIMUI_BORLAND_SYNTAX_NUMBER;
     } else if (sample_prolog_is_ident_start_((char)c) || c >= 128) {
       off++;
@@ -1248,18 +1271,19 @@ sample_language_for_path_(const char *path, bool turbo) {
       turbo ? &sample_profile_turbo_c_ : &sample_profile_editor_, NULL, path);
 }
 
+/* Resolves compiler binary and flags for the language profile, or NULL. */
 static inline const char *
 sample_lang_compiler_(const SampleLanguageProfile *lang) {
-  if (lang && lang->compiler_env && strcmp(lang->compiler_env, "CC") != 0) {
+  if (lang && lang->compiler_env) {
     const char *env_cc = getenv(lang->compiler_env);
-    return env_cc ? env_cc : lang->compiler_bin;
+    return (env_cc && env_cc[0]) ? env_cc : lang->compiler_bin;
   }
   return NULL;
 }
 
 static inline const char *
 sample_lang_cflags_(const SampleLanguageProfile *lang) {
-  return getenv(lang && lang->cflags_env ? lang->cflags_env : "CFLAGS");
+  return (lang && lang->cflags_env) ? getenv(lang->cflags_env) : NULL;
 }
 
 #endif /* TIMUI_BORLAND_SAMPLE_LANGUAGES_H */

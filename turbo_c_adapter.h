@@ -13,9 +13,8 @@
  * The UI must keep polling at the returned deadline and drain/cancel on exit.
  * It owns the PID until release succeeds; no other code may reap this child.
  * A process deliberately leaving its group is outside this sample's scope.
- * Captured output is untrusted text: paint controls as printable text through
- * the UI, never write these bytes directly to the terminal.
- */
+ * Diagnostics are sanitized before model insertion; never write raw output
+ * to the terminal. */
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -142,9 +141,10 @@ static inline TurboCResult turbo_c_tokens_(const char *text,
   }
   return TURBO_C_OK;
 }
-/* NULL selects $CC, defaulting to cc when unset/empty. Flags are explicit,
- * not read from an ambient shell. Quotes/backslashes only group literal
- * bytes; operators, substitutions, newlines and incomplete syntax refuse. */
+/* Parses tool command argv (defaulting to $CC or cc when cc is NULL). Flags are
+ * explicit, not read from an ambient shell. Quotes/backslashes only group
+ * literal bytes; operators, substitutions, newlines and incomplete syntax
+ * refuse. */
 static inline TurboCResult
 turbo_c_command_parse(const char *cc, const char *flags, TurboCCommand *out) {
   TurboCCommand value;
@@ -216,6 +216,16 @@ static inline int turbo_c_pipe_fd_(int *fd, int nonblocking) {
   }
   return 0;
 }
+static inline void turbo_c_close_fds_(int *fds, size_t count) {
+  size_t i;
+  for (i = 0; i < count; ++i) {
+    if (fds[i] >= 0) {
+      (void)close(fds[i]);
+      fds[i] = -1;
+    }
+  }
+}
+
 /* Shared nonblocking process-group spawner. Enforces IDLE ownership and full
  * deadline + kill_grace overflow bounds across all adapter entry points. */
 static inline TurboCResult turbo_c_spawn_argv_(TurboCJob *job,
@@ -303,10 +313,7 @@ failed:
     (void)posix_spawn_file_actions_destroy(&actions);
   if (attr_ready)
     (void)posix_spawnattr_destroy(&attr);
-  if (fds[0] >= 0)
-    (void)close(fds[0]);
-  if (fds[1] >= 0)
-    (void)close(fds[1]);
+  turbo_c_close_fds_(fds, 2);
   value.error_number = error;
   value.pid = 0;
   value.state = TURBO_C_JOB_DONE;
@@ -344,11 +351,7 @@ turbo_c_job_start(TurboCJob *job, const char *cc, const char *flags,
   char source_operand[TURBO_C_PATH_BYTES + 3u];
   char output_operand[TURBO_C_PATH_BYTES + 3u];
   size_t i;
-  if (!job || !turbo_c_path_valid_(source) || !turbo_c_path_valid_(output) ||
-      !options.timeout_ms || !options.kill_grace_ms || !options.output_limit ||
-      options.output_limit > TURBO_C_OUTPUT_BYTES ||
-      now_ms > UINT64_MAX - options.timeout_ms ||
-      now_ms + options.timeout_ms > UINT64_MAX - options.kill_grace_ms)
+  if (!job || !turbo_c_path_valid_(source) || !turbo_c_path_valid_(output))
     return TURBO_C_INVALID_ARGUMENT;
   if (job->state != TURBO_C_JOB_IDLE)
     return TURBO_C_BUSY;
@@ -884,8 +887,7 @@ static inline void turbo_c_job_reset(TurboCJob *job, uint64_t now_ms) {
  * On the supported POSIX hosts, close errors refuse the save. Do not retry:
  * POSIX.1-2017 leaves descriptor state unspecified for EINTR/EIO, and a retry
  * could close a reused descriptor. Unlink the temp path without publishing it.
- * https://pubs.opengroup.org/onlinepubs/9699919799/functions/close.html
- */
+ * Single-owner fd close helper; retries forbidden by POSIX.1-2008 close(). */
 static inline TurboCResult
 turbo_c_save_snapshot(const char *path, const TurboCSaveSnapshot *snapshot,
                       TurboCSaveReceipt *receipt) {

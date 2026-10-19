@@ -8,7 +8,7 @@ const canvas = document.querySelector("#terminal");
 const textarea = document.querySelector("#editor-input");
 const status = document.querySelector("#status");
 const restart = document.querySelector("#restart");
-const fullscreen = document.querySelector("#fullscreen");
+const expandButton = document.querySelector("#fullscreen");
 const windowElement = document.querySelector(".window");
 
 let modulePromise;
@@ -198,7 +198,7 @@ async function start() {
       canvas, textarea, sendBytes, report,
       hitTest: (...args) => renderer.hitTest(...args),
       isReady: () => live && renderer.mappingReady,
-      isFullscreen: () => document.fullscreenElement === windowElement
+      onEscape: restoreWindow
     });
     renderer.setAcceptedSize(size.cols, size.rows);
     if (testMode) exposeTestProbe();
@@ -241,25 +241,35 @@ function exposeTestProbe() {
   Object.defineProperty(window, "__turboPreview", { value: Object.freeze(access), enumerable: false, configurable: false, writable: false });
 }
 
-function syncFullscreen() {
-  const active = document.fullscreenElement === windowElement;
-  fullscreen.setAttribute("aria-pressed", String(active));
-  fullscreen.setAttribute("aria-label", active ? "Exit fullscreen" : "Enter fullscreen");
-  fullscreen.title = active ? "Exit fullscreen" : "Enter fullscreen";
+function syncWindowState() {
+  const active = windowElement.classList.contains("is-maximized");
+  expandButton.setAttribute("aria-pressed", String(active));
+  expandButton.setAttribute("aria-label", active ? "Restore editor" : "Expand editor");
+  expandButton.title = active ? "Restore editor" : "Expand editor";
+  windowElement.setAttribute("aria-label", active ? "Turbo C editor expanded in browser" : "Turbo C web preview");
   renderer?.remeasure();
-  if (live) input?.focus();
 }
 
-fullscreen.disabled = !("requestFullscreen" in windowElement) || !document.fullscreenEnabled;
-fullscreen.title = fullscreen.disabled ? "Fullscreen is unavailable in this browser" : "Enter fullscreen";
-fullscreen.addEventListener("click", () => {
-  if (fullscreen.disabled) return;
-  const transition = document.fullscreenElement === windowElement
-    ? document.exitFullscreen()
-    : windowElement.requestFullscreen();
-  Promise.resolve(transition).catch(error => report(`Fullscreen could not be changed: ${error.message}`));
+function setWindowExpanded(expanded) {
+  if (windowElement.classList.contains("is-maximized") === expanded) return false;
+  windowElement.classList.toggle("is-maximized", expanded);
+  syncWindowState();
+  return true;
+}
+
+function restoreWindow() {
+  return setWindowExpanded(false);
+}
+
+expandButton.addEventListener("click", () => {
+  if (setWindowExpanded(!windowElement.classList.contains("is-maximized")) && live) textarea.focus();
 });
-document.addEventListener("fullscreenchange", syncFullscreen);
+windowElement.addEventListener("pointermove", event => {
+  if (!windowElement.classList.contains("is-maximized")) return;
+  windowElement.classList.toggle("titlebar-at-edge", event.clientY <= 12);
+});
+windowElement.addEventListener("pointerleave", () => windowElement.classList.remove("titlebar-at-edge"));
+syncWindowState();
 restart.addEventListener("click", () => { void start(); });
 canvas.addEventListener("pointerdown", () => { if (live) input?.focus(); });
 window.addEventListener("pagehide", () => {

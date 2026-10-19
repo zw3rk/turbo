@@ -148,7 +148,7 @@ export { MAX_PENDING_BYTES, RELEASE_RESERVE_BYTES, MAX_PASTE_BYTES,
 
 export function createTerminalInput({
   canvas, textarea, sendBytes, report = () => {}, hitTest,
-  isReady = () => true, isFullscreen = () => false,
+  isReady = () => true, onEscape = () => false,
 }) {
   if (!canvas || !textarea || typeof sendBytes !== "function" || typeof hitTest !== "function") {
     throw new TypeError("canvas, textarea, sendBytes, and hitTest are required");
@@ -229,9 +229,13 @@ export function createTerminalInput({
     ignorePasteInput = null;
     handledBeforeInput = null;
     if (event.key === "Escape") {
-      let fullscreen = false;
-      try { fullscreen = Boolean(isFullscreen()); } catch { /* The browser still owns this key. */ }
-      if (fullscreen) return;
+      let restored = false;
+      try { restored = Boolean(onEscape()); } catch { /* Preserve ordinary Escape input. */ }
+      if (restored) {
+        event.preventDefault();
+        textarea.focus();
+        return;
+      }
     }
     /* Let native paste produce the real clipboard event, including Cmd/Ctrl-V. */
     if (((event.key || "").toLowerCase() === "v" && event.ctrlKey && !event.metaKey) ||

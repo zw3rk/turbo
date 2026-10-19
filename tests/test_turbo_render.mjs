@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
+
 import assert from "node:assert/strict";
 import { readSnapshot } from "../../www/turbo/render.js";
 

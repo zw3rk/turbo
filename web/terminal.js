@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
+
 import { createTerminalRenderer, readSnapshot } from "./render.js";
 
 const screen = document.querySelector("#screen");
@@ -7,7 +10,6 @@ const status = document.querySelector("#status");
 const restart = document.querySelector("#restart");
 const fullscreen = document.querySelector("#fullscreen");
 const windowElement = document.querySelector(".window");
-const MIN_GRID = { cols: 80, rows: 22 };
 
 let modulePromise;
 let moduleInstance;
@@ -20,8 +22,12 @@ let live = false;
 let stopping = false;
 let queuedResize = null;
 let loadGeneration = 0;
+let noticeTimer = 0;
+let snapshotGeneration = null;
+const testMode = new URLSearchParams(location.search).get("test") === "1";
 
 function show(message, detail = "", { canRestart = false, closed = false } = {}) {
+  clearTimeout(noticeTimer); noticeTimer = 0;
   status.classList.remove("notice");
   status.replaceChildren();
   const title = document.createElement("strong");
@@ -39,11 +45,13 @@ function show(message, detail = "", { canRestart = false, closed = false } = {})
 }
 
 function report(message) {
+  clearTimeout(noticeTimer);
   status.textContent = message;
   status.hidden = false;
   status.classList.add("notice");
-  window.setTimeout(() => {
-    if (status.textContent === message && live) status.hidden = true;
+  noticeTimer = window.setTimeout(() => {
+    noticeTimer = 0;
+    if (status.textContent === message && live) { status.hidden = true; status.classList.remove("notice"); }
   }, 3500);
 }
 
@@ -108,10 +116,11 @@ function stopSession() {
 function publish(pointer) {
   if (!pointer) return false;
   const frame = readSnapshot(moduleInstance, pointer);
+  snapshotGeneration = frame.generation;
   renderer.accept(frame);
   screen.classList.add("is-running");
   restart.hidden = true;
-  status.hidden = true;
+  if (!status.classList.contains("notice")) status.hidden = true;
   return true;
 }
 
@@ -129,10 +138,15 @@ function sendBytes(bytes) {
 }
 
 function applyResize(cols, rows, complete) {
-  if (!live || !handle) { queuedResize = { cols, rows, complete }; return; }
+  if (!live || !handle) {
+    if (!queuedResize) queuedResize = { cols, rows, completions: [] };
+    queuedResize.cols = cols; queuedResize.rows = rows; queuedResize.completions.push(complete);
+    return;
+  }
   try {
     const result = moduleInstance._turbo_c_resize(handle, cols, rows);
     if (result < 0) { complete(false); return; }
+    renderer.setAcceptedSize(cols, rows);
     complete(true);
   } catch (error) {
     report(`Resize failed: ${error.message}`);
@@ -164,13 +178,15 @@ function tick() {
 
 async function start() {
   stopSession();
+  snapshotGeneration = null;
   const generation = ++loadGeneration;
   show("Loading preview…", "Starting the local Turbo C session.");
   try {
     renderer ||= createTerminalRenderer({ canvas, screen, textarea, report, onResize: (cols, rows, done) => applyResize(cols, rows, done) });
+    const size = renderer.prepareRestart();
     const [mod, createTerminalInput] = await Promise.all([getModule(), getInputFactory()]);
     if (generation !== loadGeneration) return;
-    const session = mod._turbo_c_start(MIN_GRID.cols, MIN_GRID.rows);
+    const session = mod._turbo_c_start(size.cols, size.rows);
     if (!session) throw new Error("Turbo C could not open its initial screen.");
     handle = session;
     live = true;
@@ -180,14 +196,45 @@ async function start() {
       isReady: () => live && renderer.mappingReady,
       isFullscreen: () => document.fullscreenElement === windowElement
     });
+    renderer.setAcceptedSize(size.cols, size.rows);
+    if (testMode) exposeTestProbe();
     const resize = queuedResize;
     queuedResize = null;
-    if (resize) applyResize(resize.cols, resize.rows, resize.complete);
+    if (resize) {
+      const complete = (ok) => { for (const done of resize.completions) done(ok); };
+      if (resize.cols === size.cols && resize.rows === size.rows) complete(true);
+      else applyResize(resize.cols, resize.rows, complete);
+    }
     animation = requestAnimationFrame(tick);
   } catch (error) {
     stopSession();
     if (generation === loadGeneration) show("Preview unavailable", error.message || String(error), { canRestart: true });
   }
+}
+
+function exposeTestProbe() {
+  if (!testMode || window.__turboPreview) return;
+  const access = {};
+  Object.defineProperties(access, {
+    ready: { enumerable: true, get: () => Boolean(live && handle && renderer.mappingReady) },
+    running: { enumerable: true, get: () => Boolean(live && handle) },
+    pendingBytes: { enumerable: true, get: () => input?.pendingBytes ?? 0 },
+    geometry: { enumerable: true, get: () => renderer.acceptedSize },
+    snapshotGeneration: { enumerable: true, get: () => snapshotGeneration },
+    probe: { enumerable: true, value: () => {
+      if (!live || !handle || typeof moduleInstance._turbo_c_probe !== "function") throw new Error("The debug preview probe is unavailable.");
+      const pointer = moduleInstance._turbo_c_probe(handle);
+      if (!pointer) throw new Error("Turbo C could not create a debug probe snapshot.");
+      const heap = moduleInstance.HEAPU8;
+      if (pointer < 0 || pointer >= heap.byteLength) throw new Error("The debug probe pointer is outside WebAssembly memory.");
+      let end = pointer;
+      while (end < heap.byteLength && heap[end] !== 0) end++;
+      if (end === heap.byteLength) throw new Error("The debug probe is not NUL-terminated.");
+      const bytes = heap.slice(pointer, end);
+      return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    } }
+  });
+  Object.defineProperty(window, "__turboPreview", { value: Object.freeze(access), enumerable: false, configurable: false, writable: false });
 }
 
 function syncFullscreen() {
@@ -211,7 +258,7 @@ fullscreen.addEventListener("click", () => {
 document.addEventListener("fullscreenchange", syncFullscreen);
 restart.addEventListener("click", () => { void start(); });
 canvas.addEventListener("pointerdown", () => { if (live) input?.focus(); });
-window.addEventListener("pagehide", () => { loadGeneration++; stopSession(); renderer?.dispose(); }, { once: true });
+window.addEventListener("pagehide", () => { loadGeneration++; stopSession(); renderer?.dispose(); clearTimeout(noticeTimer); }, { once: true });
 window.addEventListener("resize", () => renderer?.remeasure());
 
 void start();

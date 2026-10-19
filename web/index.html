@@ -1,4 +1,6 @@
 <!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. -->
 <html lang="en">
   <head>
     <meta charset="utf-8">
@@ -12,13 +14,15 @@
     <main class="page">
       <section class="window" aria-label="Turbo C web preview">
         <header class="titlebar">
-          <div class="traffic-lights" aria-hidden="true">
-            <span class="light light-red"></span>
-            <span class="light light-yellow"></span>
+          <div class="window-controls">
+            <div class="traffic-lights" aria-hidden="true">
+              <span class="light light-red"></span>
+              <span class="light light-yellow"></span>
+            </div>
+            <button class="light light-green" id="fullscreen" type="button"
+              aria-label="Enter fullscreen" aria-pressed="false" title="Enter fullscreen"></button>
           </div>
           <h1>Turbo C — Preview</h1>
-          <button class="light light-green" id="fullscreen" type="button"
-            aria-label="Enter fullscreen" aria-pressed="false" title="Enter fullscreen"></button>
         </header>
         <p class="session-note">Files are kept in this browser session only. Reloading the page clears them.</p>
         <div class="screen" id="screen">

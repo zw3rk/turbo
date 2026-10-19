@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
+
 const ABI_VERSION = 1;
 const DESCRIPTOR_WORDS = 16;
 const CELL_WORDS = 6;
@@ -65,6 +68,7 @@ export function createTerminalRenderer({ canvas, screen, textarea, report, onRes
   let snapshot = null;
   let cellWidth = 9.6, cellHeight = 19, dpr = 1, cssWidth = 0, cssHeight = 0;
   let accepted = { cols: minCols, rows: minRows };
+  let requested = { cols: minCols, rows: minRows };
   let resizeObserver, dprQuery;
   const color = (rgb, fallback) => rgb === DEFAULT_COLOR ? fallback : `#${(rgb & 0xffffff).toString(16).padStart(6, "0")}`;
   const measure = () => {
@@ -132,6 +136,7 @@ export function createTerminalRenderer({ canvas, screen, textarea, report, onRes
     dpr = nextDpr;
     const cols = Math.max(minCols, Math.min(maxCols, Math.floor(availableWidth / cellWidth)));
     const rows = Math.max(minRows, Math.min(maxRows, Math.floor(availableHeight / cellHeight)));
+    requested = { cols, rows };
     canvas.style.minWidth = `${minCols * cellWidth}px`; canvas.style.minHeight = `${minRows * cellHeight}px`;
     if (cols === accepted.cols && rows === accepted.rows) { if (snapshot) draw(snapshot); return; }
     onResize(cols, rows, (ok) => {
@@ -159,7 +164,9 @@ export function createTerminalRenderer({ canvas, screen, textarea, report, onRes
   document.fonts?.addEventListener?.("loadingdone", remeasure);
   document.fonts?.ready?.then(remeasure).catch(() => {});
   remeasure();
-  return { accept, dispose, hitTest, get mappingReady() { return Boolean(snapshot); }, get acceptedSize() { return accepted; }, remeasure };
+  const prepareRestart = () => { remeasure(); snapshot = null; return { ...requested }; };
+  const setAcceptedSize = (cols, rows) => { accepted = { cols, rows }; };
+  return { accept, dispose, hitTest, get mappingReady() { return Boolean(snapshot); }, get acceptedSize() { return { ...accepted }; }, get requestedSize() { return { ...requested }; }, prepareRestart, setAcceptedSize, remeasure };
 }
 
 function blend(foreground, background, alpha) {

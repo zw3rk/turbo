@@ -97,13 +97,14 @@ export async function checkIme(page) {
     assert.equal(beforeEnterKey.document, beforeEnter.document,
       "the Enter scenario must begin with an uncommitted composition");
 
+    /* Leave nativeVirtualKeyCode unset: Return's native key code is platform-specific. */
     await session.send("Input.dispatchKeyEvent", {
       type: "keyDown", key: "Enter", code: "Enter",
-      windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
+      windowsVirtualKeyCode: 13,
     });
     await session.send("Input.dispatchKeyEvent", {
       type: "keyUp", key: "Enter", code: "Enter",
-      windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
+      windowsVirtualKeyCode: 13,
     });
     await page.waitForFunction(() => window.__turboImeAudit.audit.events.length > 0);
     const enterEvents = await page.evaluate(() => window.__turboImeAudit.audit.events);

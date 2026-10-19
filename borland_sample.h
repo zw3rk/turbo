@@ -280,6 +280,10 @@ typedef struct {
   SampleOutlineState outline;
   SampleDebugState dbg;
   TurboCJob lsp_job;
+  char lsp_diag_text[4096];
+  size_t lsp_diag_len;
+  uint64_t lsp_diag_rev, lsp_diag_pending_rev, lsp_diag_due_ms;
+  bool lsp_diag_mode;
   SampleDemo demo;
 } SampleApp;
 

@@ -199,38 +199,26 @@ static bool sample_lsp_utf16_pos_(const TimuiBorlandTextSnapshot *snap,
   return true;
 }
 
-/* Parse compiler diagnostic lines (`file:line:col: error|warning: ...`)
- * from `tool_text` and append `TIMUI_BORLAND_DECORATION_DIAGNOSTIC` spans for
- * matching lines in `snap`. */
-static size_t
-sample_diagnostics_decorations_(const SampleApp *app, const SampleFile *file,
-                                const TimuiBorlandTextSnapshot *snap,
-                                TimuiBorlandScratch *scratch,
-                                const TimuiBorlandDecoration **out_spans) {
-  TimuiBorlandDecoration temp[32];
-  size_t count = 0, pos = 0;
-  if (out_spans)
-    *out_spans = NULL;
-  if (!app || !file || !snap || !scratch || !app->tool_len)
-    return 0;
-  while (pos < app->tool_len && count < 32) {
+static size_t sample_parse_diag_source_(const char *src, size_t src_len,
+                                        const TimuiBorlandTextSnapshot *snap,
+                                        TimuiBorlandDecoration *temp,
+                                        size_t count, size_t cap) {
+  size_t pos = 0;
+  while (pos < src_len && count < cap) {
     size_t len = 0;
-    size_t next_pos =
-        sample_line_span_(app->tool_text, app->tool_len, pos, &len);
-    const char *line = app->tool_text + pos;
-    /* Look for :<line>:<col>: error: or warning: */
+    size_t next_pos = sample_line_span_(src, src_len, pos, &len);
+    const char *line = src + pos;
     const char *err_tag = NULL;
     size_t i;
     for (i = 0; i + 8 < len; ++i) {
       if (!memcmp(line + i, ": error:", 8) ||
-          !memcmp(line + i, ": fatal error:", 14) ||
-          !memcmp(line + i, ": warning:", 10)) {
+          (i + 14 <= len && !memcmp(line + i, ": fatal error:", 14)) ||
+          (i + 10 <= len && !memcmp(line + i, ": warning:", 10))) {
         err_tag = line + i;
         break;
       }
     }
     if (err_tag) {
-      /* Walk backwards from err_tag to parse :line:col */
       const char *p = err_tag;
       while (p > line && p[-1] >= '0' && p[-1] <= '9')
         --p;
@@ -265,6 +253,30 @@ sample_diagnostics_decorations_(const SampleApp *app, const SampleFile *file,
     }
     pos = next_pos;
   }
+  return count;
+}
+
+/* Parse compiler and live LSP diagnostic lines (`file:line:col:
+ * error|warning:`) from `tool_text` and `lsp_diag_text` and append
+ * `TIMUI_BORLAND_DECORATION_DIAGNOSTIC` spans for matching lines in `snap`. */
+static size_t
+sample_diagnostics_decorations_(const SampleApp *app, const SampleFile *file,
+                                const TimuiBorlandTextSnapshot *snap,
+                                TimuiBorlandScratch *scratch,
+                                const TimuiBorlandDecoration **out_spans) {
+  TimuiBorlandDecoration temp[32];
+  size_t count = 0;
+  if (out_spans)
+    *out_spans = NULL;
+  if (!app || !file || !snap || !scratch ||
+      (!app->tool_len && !app->lsp_diag_len))
+    return 0;
+  if (app->tool_len > 0)
+    count = sample_parse_diag_source_(app->tool_text, app->tool_len, snap, temp,
+                                      count, 32);
+  if (app->lsp_diag_len > 0)
+    count = sample_parse_diag_source_(app->lsp_diag_text, app->lsp_diag_len,
+                                      snap, temp, count, 32);
   if (!count)
     return 0;
   TimuiBorlandDecoration *alloc =
@@ -279,41 +291,90 @@ sample_diagnostics_decorations_(const SampleApp *app, const SampleFile *file,
 }
 
 static void sample_lsp_poll_(SampleApp *app) {
-  if (app->lsp_job.state == TURBO_C_JOB_IDLE)
+  if (app->lsp_job.state != TURBO_C_JOB_IDLE) {
+    TurboCResult poll_res = turbo_c_job_poll(&app->lsp_job, timui_now_ms());
+    if (poll_res == TURBO_C_IO_ERROR && !app->lsp_diag_mode) {
+      sample_msg_and_log_(app, "LSP poll: I/O failure", true);
+    }
+    if (app->lsp_job.state == TURBO_C_JOB_DONE) {
+      if (app->lsp_diag_mode) {
+        app->lsp_diag_mode = false;
+        app->lsp_diag_len = borland_sample_printable(
+            app->lsp_job.output, app->lsp_job.output_len, app->lsp_diag_text,
+            sizeof(app->lsp_diag_text));
+        while (app->lsp_diag_len > 0 &&
+               (app->lsp_diag_text[app->lsp_diag_len - 1] == '\n' ||
+                app->lsp_diag_text[app->lsp_diag_len - 1] == '\r' ||
+                app->lsp_diag_text[app->lsp_diag_len - 1] == ' '))
+          app->lsp_diag_text[--app->lsp_diag_len] = '\0';
+      } else if (app->lsp_job.output_len > 0) {
+        char clean[512];
+        size_t clen = borland_sample_printable(
+            app->lsp_job.output, app->lsp_job.output_len, clean, sizeof clean);
+        while (clen > 0 && (clean[clen - 1] == '\n' ||
+                            clean[clen - 1] == '\r' || clean[clen - 1] == ' '))
+          clean[--clen] = '\0';
+        if (clen > 0) {
+          if (!strncmp(clean, "DEF:", 4)) {
+            char msg[256];
+            (void)snprintf(msg, sizeof msg, "LSP definition: %s", clean + 4);
+            sample_msg_and_log_(app, msg, false);
+          } else {
+            char first_line[160];
+            size_t fl = 0;
+            while (fl < clen && fl + 1 < sizeof(first_line) &&
+                   clean[fl] != '\n')
+              ++fl;
+            memcpy(first_line, clean, fl);
+            first_line[fl] = '\0';
+            if (first_line[0])
+              sample_message_(app, first_line, false);
+            sample_log_message_(app, clean);
+          }
+        }
+      }
+      if (turbo_c_job_release(&app->lsp_job) != TURBO_C_OK)
+        return;
+      timui_request_redraw(app->ui);
+    }
     return;
-  TurboCResult poll_res = turbo_c_job_poll(&app->lsp_job, timui_now_ms());
-  if (poll_res == TURBO_C_IO_ERROR) {
-    sample_msg_and_log_(app, "LSP poll: I/O failure", true);
   }
-  if (app->lsp_job.state == TURBO_C_JOB_DONE) {
-    if (app->lsp_job.output_len > 0) {
-      char clean[512];
-      size_t clen = borland_sample_printable(
-          app->lsp_job.output, app->lsp_job.output_len, clean, sizeof clean);
-      while (clen > 0 && (clean[clen - 1] == '\n' || clean[clen - 1] == '\r' ||
-                          clean[clen - 1] == ' '))
-        clean[--clen] = '\0';
-      if (clen > 0) {
-        if (!strncmp(clean, "DEF:", 4)) {
-          char msg[256];
-          (void)snprintf(msg, sizeof msg, "LSP definition: %s", clean + 4);
-          sample_msg_and_log_(app, msg, false);
-        } else {
-          char first_line[160];
-          size_t fl = 0;
-          while (fl < clen && fl + 1 < sizeof(first_line) && clean[fl] != '\n')
-            ++fl;
-          memcpy(first_line, clean, fl);
-          first_line[fl] = '\0';
-          if (first_line[0])
-            sample_message_(app, first_line, false);
-          sample_log_message_(app, clean);
+  if (app->tty_session && !app->args.demo && app->file_count > 0 &&
+      app->files[0].text) {
+    TimuiBorlandTextSnapshot snap;
+    if (timui_borland_text_snapshot(app->files[0].text, &snap) ==
+        TIMUI_BORLAND_OK) {
+      uint64_t rev_tag = snap.revision + 1u;
+      uint64_t now = timui_now_ms();
+      if (app->lsp_diag_rev != rev_tag) {
+        if (app->lsp_diag_pending_rev != rev_tag) {
+          app->lsp_diag_pending_rev = rev_tag;
+          app->lsp_diag_due_ms = (app->lsp_diag_rev == 0) ? now : (now + 500u);
+        }
+        if (now >= app->lsp_diag_due_ms) {
+          const SampleLanguageProfile *lang =
+              sample_app_language_(app, app->files[0].path);
+          app->lsp_diag_rev = rev_tag;
+          if (lang && lang->lsp_server_bin && lang->lsp_language_id) {
+            char buf_copy[8192];
+            size_t copy_n = snap.length < sizeof(buf_copy) - 1u
+                                ? snap.length
+                                : sizeof(buf_copy) - 1u;
+            TurboCJobOptions opt = {4000, 80, TURBO_C_OUTPUT_BYTES};
+            if (copy_n > 0 && snap.bytes.ptr)
+              memcpy(buf_copy, snap.bytes.ptr, copy_n);
+            buf_copy[copy_n] = '\0';
+            app->lsp_diag_mode = true;
+            if (turbo_c_lsp_query_start_lang_buf_(
+                    &app->lsp_job, lang->lsp_server_bin, lang->lsp_language_id,
+                    "diag", app->files[0].path, 0, 0, buf_copy, opt,
+                    now) != TURBO_C_OK) {
+              app->lsp_diag_mode = false;
+            }
+          }
         }
       }
     }
-    if (turbo_c_job_release(&app->lsp_job) != TURBO_C_OK)
-      return;
-    timui_request_redraw(app->ui);
   }
 }
 
@@ -374,7 +435,8 @@ static void sample_syntax_(SampleApp *app,
       items[i].spans = NULL;
       items[i].scnt = 0;
     }
-    if ((app->run_supported || app->tty_session) && app->tool_len > 0) {
+    if ((app->run_supported || app->tty_session) &&
+        (app->tool_len > 0 || app->lsp_diag_len > 0)) {
       items[i].dcnt = sample_diagnostics_decorations_(
           app, &app->files[i], &snap, &app->scratch, &items[i].diags);
       total_diags += items[i].dcnt;
@@ -800,15 +862,36 @@ static bool sample_intel_lsp_fallback_(SampleApp *app,
                                        size_t cursor, const char *mode,
                                        const char *path) {
   size_t line0 = 0, utf16_col0 = 0;
+  char buf_copy[8192];
+  size_t copy_n;
   if (!lang || !lang->lsp_server_bin || !lang->lsp_language_id ||
       !sample_lsp_utf16_pos_(snap, cursor, &line0, &utf16_col0))
     return false;
+  copy_n = snap->length < sizeof(buf_copy) - 1u ? snap->length
+                                                : sizeof(buf_copy) - 1u;
+  if (copy_n > 0 && snap->bytes.ptr)
+    memcpy(buf_copy, snap->bytes.ptr, copy_n);
+  buf_copy[copy_n] = '\0';
   TurboCJobOptions opt = {5000, 80, TURBO_C_OUTPUT_BYTES};
+  if (app->lsp_job.state != TURBO_C_JOB_IDLE) {
+    int tries = 0;
+    (void)turbo_c_job_cancel(&app->lsp_job, timui_now_ms());
+    while (app->lsp_job.state != TURBO_C_JOB_IDLE && tries++ < 60) {
+      (void)turbo_c_job_poll(&app->lsp_job, timui_now_ms());
+      if (app->lsp_job.state == TURBO_C_JOB_DONE) {
+        (void)turbo_c_job_release(&app->lsp_job);
+        break;
+      }
+      struct pollfd fd = {app->lsp_job.pipe_fd, POLLIN, 0};
+      (void)poll(&fd, 1, 5);
+    }
+  }
   turbo_c_job_reset(&app->lsp_job, timui_now_ms());
+  app->lsp_diag_mode = false;
   if (app->lsp_job.state == TURBO_C_JOB_IDLE &&
-      turbo_c_lsp_query_start_lang(
+      turbo_c_lsp_query_start_lang_buf_(
           &app->lsp_job, lang->lsp_server_bin, lang->lsp_language_id, mode,
-          path, line0, utf16_col0, opt, timui_now_ms()) == TURBO_C_OK)
+          path, line0, utf16_col0, buf_copy, opt, timui_now_ms()) == TURBO_C_OK)
     return true;
   return false;
 }

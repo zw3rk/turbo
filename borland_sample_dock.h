@@ -1185,6 +1185,8 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
       sample_app_language_(app, active_file ? active_file->path : NULL);
   const char *fence = lang ? lang->lsp_language_id : "";
 
+  char sel_buf[1200];
+  sel_buf[0] = '\0';
   outline_buf[0] = '\0';
   if (active_file && active_file->text &&
       timui_borland_text_snapshot(active_file->text, &doc_snap) ==
@@ -1204,9 +1206,12 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
     }
     if (view) {
       size_t off = view->state.cursor;
+      size_t anc = view->state.anchor;
       size_t p, lstart = 0;
       if (off > doc_snap.length)
         off = doc_snap.length;
+      if (anc > doc_snap.length)
+        anc = doc_snap.length;
       for (p = 0; p < off; ++p) {
         if (doc_snap.bytes.ptr[p] == '\n') {
           cur_line++;
@@ -1214,28 +1219,44 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
         }
       }
       cur_col = (off - lstart) + 1;
+      if (off != anc && doc_snap.bytes.ptr) {
+        size_t s0 = off < anc ? off : anc;
+        size_t s1 = off < anc ? anc : off;
+        size_t sl0 = 1, sl1 = 1;
+        for (p = 0; p < s1 && p < doc_snap.length; ++p) {
+          if (doc_snap.bytes.ptr[p] == '\n') {
+            if (p < s0)
+              sl0++;
+            sl1++;
+          }
+        }
+        size_t slen = s1 - s0;
+        if (slen > 900u)
+          slen = 900u;
+        (void)snprintf(sel_buf, sizeof sel_buf,
+                       "SelectedCode (L%zu-L%zu):\n```%s\n%.*s\n```\n", sl0,
+                       sl1, fence, (int)slen, doc_snap.bytes.ptr + s0);
+      }
     }
   }
 
   {
-    char diag_buf[1100];
+    char diag_buf[1400];
     const char *ide_name =
         (app->profile && app->profile->title) ? app->profile->title : "Turbo C";
     const char *cc_bin = sample_lang_compiler_(lang);
-    if (app->tool_len > 0 || app->messages_len > 0) {
-      (void)snprintf(diag_buf, sizeof diag_buf,
-                     "CompilerDiagnostics:\n%.*s\nMessagesLog:\n%.*s\n",
-                     (int)(app->tool_len > 600u ? 600u : app->tool_len),
-                     app->tool_len > 0 ? app->tool_text
-                                       : "(none — 0 compiler warnings/errors)",
-                     (int)(app->messages_len > 400u ? 400u : app->messages_len),
-                     app->messages_len > 0 ? app->messages_text : "(empty)");
-    } else {
-      (void)snprintf(
-          diag_buf, sizeof diag_buf,
-          "CompilerDiagnostics: (none — not compiled yet, or last compile "
-          "succeeded with 0 warnings/errors)\n");
-    }
+    (void)snprintf(
+        diag_buf, sizeof diag_buf,
+        "LSPDiagnostics:\n%.*s\nCompilerDiagnostics:\n%.*s\nMessagesLog:\n%.*"
+        "s\n",
+        (int)(app->lsp_diag_len > 450u ? 450u : app->lsp_diag_len),
+        app->lsp_diag_len > 0 ? app->lsp_diag_text
+                              : "(none — 0 live LSP warnings/errors)",
+        (int)(app->tool_len > 450u ? 450u : app->tool_len),
+        app->tool_len > 0 ? app->tool_text
+                          : "(none — not compiled yet or 0 compiler warnings)",
+        (int)(app->messages_len > 350u ? 350u : app->messages_len),
+        app->messages_len > 0 ? app->messages_text : "(empty)");
     (void)snprintf(
         prompt, sizeof prompt,
         "System: You are Ed, a Socratic educational programming tutor inside "
@@ -1244,25 +1265,22 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
         "a narrow terminal side-pane). Explain concepts so the learner "
         "understands why rather than writing code for them.\n"
         "CRITICAL IDE FACTS (never contradict these):\n"
-        "- NO LIVE LSP SQUIGGLES: This IDE does NOT run a background LSP "
-        "diagnostic daemon and NEVER shows live as-you-type warning/error "
-        "squiggles or light-ups in the editor. Never tell the user they "
-        "should see a warning light up in the editor unless "
-        "CompilerDiagnostics below actually contains it.\n"
-        "- COMPILER & DIAGNOSTICS: Diagnostics only appear after the user "
-        "explicitly presses Alt-F9 (Compile) or Ctrl-F9 (Run). For C11, the "
-        "compiler runs `%s -std=c11 -Wall -Wextra -pedantic`. In C99/C11 "
-        "(ISO C11 5.1.2.2.3), reaching the closing `}` of `int main(void) {}` "
+        "- DIAGNOSTICS & LSP: Background LSP diagnostics (`clangd`/`hls` with "
+        "`%s -std=c11 -Wall -Wextra -pedantic` fallback) appear in "
+        "LSPDiagnostics below, and Alt-F9 (Compile) / Ctrl-F9 (Run) populates "
+        "CompilerDiagnostics. Matching lines light up (bold+underline) in the "
+        "editor ONLY when LSPDiagnostics or CompilerDiagnostics below is "
+        "non-empty. Never claim a warning is shown if both are `(none)`. In "
+        "C99/C11 (ISO C11 5.1.2.2.3), reaching `}` of `int main(void) {}` "
         "implicitly returns 0 and is 100%% valid with zero warnings.\n"
         "- IDE KEYS: Alt-F9 Compile, Ctrl-F9 Run, F2 Save, F3 Open, F5 Zoom, "
-        "F6 Next Window, F10 Menu, Alt-X Quit, Alt-G Go to Definition "
-        "(on-demand AST/LSP), Alt-I Symbol Info/Hover, Alt-O AST Outline, "
-        "Ctrl-Space Auto-complete, F9 Toggle Breakpoint, F7 Step Debugger, "
-        "Alt-0 Workspace dock ([<-]), Alt-1 Ed dock ([->]), Alt-A Ask Ed, "
-        "Alt-M Messages dock, Alt-`/F12 IRC Console.\n"
+        "F6 Next Window, F10 Menu, Alt-X Quit, Alt-G Go to Definition, "
+        "Alt-I Symbol Info/Hover, Alt-O AST Outline, Ctrl-Space Auto-complete, "
+        "F9 Toggle Breakpoint, F7 Step Debugger, Alt-0 Workspace ([<-]), "
+        "Alt-1 Ed ([->]), Alt-A Ask Ed, Alt-M Messages, Alt-`/F12 IRC.\n"
         "IDE State: Open files=%zu | Active=%s (%s, %s) | Cursor=%zu:%zu | "
         "Docks: Workspace=%s Ed=%s Messages=%s | Breakpoints=%zu\n"
-        "AST Outline:\n%s```%s\n%.*s\n```\n%s%s%sQuestion: %s\n",
+        "AST Outline:\n%s```%s\n%.*s\n```\n%s%s%s%sQuestion: %s\n",
         ide_name, cc_bin ? cc_bin : "cc", app->file_count,
         active_file ? active_file->path : "unnamed",
         lang ? lang->name : "Plain Text",
@@ -1274,8 +1292,8 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
         app->dock_right ? "open" : "closed",
         app->dock_bottom ? "open" : "closed", app->dbg.breakpoint_count,
         outline_buf[0] ? outline_buf : "  (none)\n", fence, (int)doc_bytes,
-        doc_ptr, diag_buf, history_buf[0] ? "Recent Chat:\n" : "", history_buf,
-        app->ed.query);
+        doc_ptr, sel_buf, diag_buf, history_buf[0] ? "Recent Chat:\n" : "",
+        history_buf, app->ed.query);
   }
 
   turbo_c_job_reset(&app->ed.job, timui_now_ms());
@@ -1416,6 +1434,65 @@ static bool sample_buf_edit_key_(char *buf, size_t *len, size_t *cursor,
   return false;
 }
 
+static bool sample_is_paste_key_(const TimuiEvent *ev) {
+  if (!ev)
+    return false;
+  if (ev->kind == TIMUI_EVENT_KEY && ev->as.key.action != TIMUI_KEY_RELEASE) {
+    uint32_t cp = ev->as.key.codepoint;
+    uint32_t mods = ev->as.key.mods;
+    char opt = sample_macos_option_key_(cp);
+    if (cp >= 'A' && cp <= 'Z')
+      cp += 32u;
+    if (ev->as.key.key == TIMUI_KEY_INSERT && (mods & TIMUI_MOD_SHIFT))
+      return true;
+    if ((mods & (TIMUI_MOD_CTRL | TIMUI_MOD_SUPER | TIMUI_MOD_ALT)) &&
+        (cp == 'v' || cp == 0x16u))
+      return true;
+    if ((mods & TIMUI_MOD_CTRL) && (cp == 'y' || cp == 0x19u))
+      return true;
+    if (opt == 'v')
+      return true;
+  } else if (ev->kind == TIMUI_EVENT_TEXT) {
+    if (sample_macos_option_key_(ev->as.text.codepoint) == 'v')
+      return true;
+  }
+  return false;
+}
+
+static bool sample_paste_from_clipboard_(SampleApp *app, char *buf, size_t *len,
+                                         size_t *cursor, size_t cap,
+                                         bool allow_newlines) {
+  char clip[1024];
+  size_t clen = 0;
+  if (!app || !buf || !len || !cursor)
+    return false;
+  if ((app->tty_session && !getenv("TIMUI_NO_OS_CLIPBOARD")) ||
+      getenv("TIMUI_CLIPBOARD_TEXT") != NULL) {
+    clen = turbo_c_clipboard_paste(clip, sizeof(clip));
+  }
+  if (clen == 0 && app->ed.copied_len > 0) {
+    clen = app->ed.copied_len < sizeof(clip) - 1u ? app->ed.copied_len
+                                                  : sizeof(clip) - 1u;
+    memcpy(clip, app->ed.copied, clen);
+    clip[clen] = '\0';
+  }
+  if (clen == 0 && app->workbench) {
+    TimuiBorlandWorkbenchModel raw;
+    if (timui_borland_workbench_snapshot(app->workbench, &raw) ==
+            TIMUI_BORLAND_OK &&
+        raw.clipboard.ptr && raw.clipboard.len > 0) {
+      clen = raw.clipboard.len < sizeof(clip) - 1u ? raw.clipboard.len
+                                                   : sizeof(clip) - 1u;
+      memcpy(clip, raw.clipboard.ptr, clen);
+      clip[clen] = '\0';
+    }
+  }
+  if (clen == 0)
+    return false;
+  return sample_buf_insert_bytes_(buf, len, cursor, cap, clip, clen,
+                                  allow_newlines);
+}
+
 static bool sample_buf_handle_paste_(char *buf, size_t *len, size_t *cursor,
                                      size_t cap, bool allow_newlines,
                                      TimuiFrame *frame,
@@ -1460,8 +1537,8 @@ static inline bool sample_buf_insert_cp_(char *buf, size_t *len, size_t *cursor,
                                   false);
 }
 
-/* Copies text into app->ed.copied and emits OSC 52 to the terminal clipboard
- * when running in an interactive TTY session. */
+/* Copies text into app->ed.copied, syncs to the OS clipboard when available,
+ * and emits OSC 52 to the terminal clipboard in an interactive TTY session. */
 static void sample_ed_copy_to_clipboard_(SampleApp *app, const char *src,
                                          size_t len) {
   static const char b64[] =
@@ -1474,6 +1551,8 @@ static void sample_ed_copy_to_clipboard_(SampleApp *app, const char *src,
   memcpy(app->ed.copied, src, copy_len);
   app->ed.copied[copy_len] = '\0';
   app->ed.copied_len = copy_len;
+  if (app->tty_session && !getenv("TIMUI_NO_OS_CLIPBOARD"))
+    (void)turbo_c_clipboard_copy(app->ed.copied, copy_len);
   if (app->tty_session && isatty(STDOUT_FILENO)) {
     char osc[6000];
     size_t pos = 0, i = 0;
@@ -1565,6 +1644,17 @@ static void sample_ed_input_handle_(SampleApp *app, TimuiFrame *frame) {
     if (events[i].claimed)
       continue;
     ev = events[i].event;
+    if (app->dock_right && (app->ed.input_focused || app->ed.paste_active)) {
+      if (sample_buf_handle_paste_(app->ed.input, &app->ed.input_len,
+                                   &app->ed.input_cursor, sizeof(app->ed.input),
+                                   false, frame, &events[i],
+                                   &app->ed.paste_active)) {
+        app->ed.used = true;
+        app->ed.input_focused = true;
+        timui_request_redraw(app->ui);
+        continue;
+      }
+    }
     if (ev.kind == TIMUI_EVENT_MOUSE) {
       if (ev.as.mouse.wheel_y != 0 && app->dock_right && pane.w > 0 &&
           ev.as.mouse.x >= pane.x && ev.as.mouse.x < pane.x + pane.w &&
@@ -1579,7 +1669,7 @@ static void sample_ed_input_handle_(SampleApp *app, TimuiFrame *frame) {
         continue;
       }
       if (app->ed.sel_dragging) {
-        if (ev.as.mouse.motion && ev.as.mouse.pressed) {
+        if (ev.as.mouse.motion && ev.as.mouse.button == 0) {
           (void)timui_frame_event_claim(frame, events[i].token);
           app->ed.sel_end_x = ev.as.mouse.x;
           app->ed.sel_end_y = ev.as.mouse.y;
@@ -1588,8 +1678,15 @@ static void sample_ed_input_handle_(SampleApp *app, TimuiFrame *frame) {
           timui_request_redraw(app->ui);
           continue;
         }
-        if (!ev.as.mouse.pressed) {
+        if (ev.as.mouse.released ||
+            (ev.as.mouse.motion && ev.as.mouse.button != 0)) {
           (void)timui_frame_event_claim(frame, events[i].token);
+          if (ev.as.mouse.released) {
+            app->ed.sel_end_x = ev.as.mouse.x;
+            app->ed.sel_end_y = ev.as.mouse.y;
+            app->ed.sel_active = (app->ed.sel_start_x != app->ed.sel_end_x ||
+                                  app->ed.sel_start_y != app->ed.sel_end_y);
+          }
           app->ed.sel_dragging = false;
           if (app->ed.sel_active)
             sample_ed_copy_selection_(app);
@@ -1603,8 +1700,9 @@ static void sample_ed_input_handle_(SampleApp *app, TimuiFrame *frame) {
         int lbtn_x = lp.x + lp.w - lbtn_w - 1;
         int rbtn_w = app->args.ascii ? 4 : 3;
         int rbtn_x = pane.x + pane.w - rbtn_w - 1;
-        if (app->dock_left && lp.w >= 12 && ev.as.mouse.y == lp.y &&
-            ev.as.mouse.x >= lbtn_x && ev.as.mouse.x < lp.x + lp.w) {
+        if (ev.as.mouse.button == 0 && app->dock_left && lp.w >= 12 &&
+            ev.as.mouse.y == lp.y && ev.as.mouse.x >= lbtn_x &&
+            ev.as.mouse.x < lp.x + lp.w) {
           SampleModel model;
           (void)timui_frame_event_claim(frame, events[i].token);
           if (sample_model_(app, &model)) {
@@ -1623,8 +1721,9 @@ static void sample_ed_input_handle_(SampleApp *app, TimuiFrame *frame) {
           timui_request_redraw(app->ui);
           continue;
         }
-        if (app->dock_right && pane.w >= 10 && ev.as.mouse.y == pane.y &&
-            ev.as.mouse.x >= rbtn_x && ev.as.mouse.x < pane.x + pane.w) {
+        if (ev.as.mouse.button == 0 && app->dock_right && pane.w >= 10 &&
+            ev.as.mouse.y == pane.y && ev.as.mouse.x >= rbtn_x &&
+            ev.as.mouse.x < pane.x + pane.w) {
           SampleModel model;
           (void)timui_frame_event_claim(frame, events[i].token);
           app->ed.input_focused = false;
@@ -1647,29 +1746,31 @@ static void sample_ed_input_handle_(SampleApp *app, TimuiFrame *frame) {
             (app->ed.used || app->ed.input_focused || app->run_supported ||
              app->tty_session) &&
             pane.w > 0 && ev.as.mouse.x >= pane.x &&
-            ev.as.mouse.x < pane.x + pane.w && ev.as.mouse.y > pane.y &&
-            ev.as.mouse.y < chat_bot) {
+            ev.as.mouse.x < pane.x + pane.w && ev.as.mouse.y >= pane.y &&
+            ev.as.mouse.y < pane.y + pane.h) {
           (void)timui_frame_event_claim(frame, events[i].token);
           app->ed.used = true;
           app->ed.input_focused = true;
-          app->ed.sel_dragging = true;
-          app->ed.sel_active = false;
-          app->ed.sel_start_x = ev.as.mouse.x;
-          app->ed.sel_start_y = ev.as.mouse.y;
-          app->ed.sel_end_x = ev.as.mouse.x;
-          app->ed.sel_end_y = ev.as.mouse.y;
+          if (ev.as.mouse.button == 1) {
+            (void)sample_paste_from_clipboard_(
+                app, app->ed.input, &app->ed.input_len, &app->ed.input_cursor,
+                sizeof(app->ed.input), false);
+          } else if (ev.as.mouse.button == 0 && ev.as.mouse.y > pane.y &&
+                     ev.as.mouse.y < chat_bot) {
+            app->ed.sel_dragging = true;
+            app->ed.sel_active = false;
+            app->ed.sel_start_x = ev.as.mouse.x;
+            app->ed.sel_start_y = ev.as.mouse.y;
+            app->ed.sel_end_x = ev.as.mouse.x;
+            app->ed.sel_end_y = ev.as.mouse.y;
+          } else if (ev.as.mouse.button == 0) {
+            app->ed.sel_active = false;
+          }
           timui_request_redraw(app->ui);
           continue;
         }
-        if (box.w > 0 && ev.as.mouse.x >= box.x &&
-            ev.as.mouse.x < box.x + box.w && ev.as.mouse.y >= box.y &&
-            ev.as.mouse.y < box.y + box.h) {
-          (void)timui_frame_event_claim(frame, events[i].token);
-          app->ed.used = true;
-          app->ed.input_focused = true;
-          app->ed.sel_active = false;
-          timui_request_redraw(app->ui);
-        } else if (app->ed.input_focused || app->ed.sel_active) {
+        if (ev.as.mouse.button == 0 &&
+            (app->ed.input_focused || app->ed.sel_active)) {
           app->ed.input_focused = false;
           app->ed.sel_active = false;
           timui_request_redraw(app->ui);
@@ -1679,16 +1780,42 @@ static void sample_ed_input_handle_(SampleApp *app, TimuiFrame *frame) {
       bool is_alt_a = false;
       bool is_other_hotkey = false;
 
+      if (sample_is_paste_key_(&ev)) {
+        (void)timui_frame_event_claim(frame, events[i].token);
+        if (sample_paste_from_clipboard_(app, app->ed.input, &app->ed.input_len,
+                                         &app->ed.input_cursor,
+                                         sizeof(app->ed.input), false))
+          timui_request_redraw(app->ui);
+        continue;
+      }
+
       if (ev.kind == TIMUI_EVENT_KEY) {
         char opt = sample_macos_option_key_(ev.as.key.codepoint);
         if (ev.as.key.mods & TIMUI_MOD_ALT) {
           if (ev.as.key.codepoint == 'a' || ev.as.key.codepoint == 'A' ||
               opt == 'a')
             is_alt_a = true;
-          else
+          else if (opt == 'c' || ev.as.key.codepoint == 'c' ||
+                   ev.as.key.codepoint == 'C') {
+            (void)timui_frame_event_claim(frame, events[i].token);
+            if (app->ed.sel_active)
+              sample_ed_copy_selection_(app);
+            else if (app->ed.len > 0)
+              sample_ed_copy_to_clipboard_(app, app->ed.text, app->ed.len);
+            timui_request_redraw(app->ui);
+            continue;
+          } else
             is_other_hotkey = true;
         } else if (opt == 'a') {
           is_alt_a = true;
+        } else if (opt == 'c') {
+          (void)timui_frame_event_claim(frame, events[i].token);
+          if (app->ed.sel_active)
+            sample_ed_copy_selection_(app);
+          else if (app->ed.len > 0)
+            sample_ed_copy_to_clipboard_(app, app->ed.text, app->ed.len);
+          timui_request_redraw(app->ui);
+          continue;
         } else if ((ev.as.key.key >= TIMUI_KEY_F1 &&
                     ev.as.key.key <= TIMUI_KEY_F12) ||
                    opt != 0) {
@@ -1698,7 +1825,15 @@ static void sample_ed_input_handle_(SampleApp *app, TimuiFrame *frame) {
         char opt = sample_macos_option_key_(ev.as.text.codepoint);
         if (opt == 'a')
           is_alt_a = true;
-        else if (opt != 0)
+        else if (opt == 'c') {
+          (void)timui_frame_event_claim(frame, events[i].token);
+          if (app->ed.sel_active)
+            sample_ed_copy_selection_(app);
+          else if (app->ed.len > 0)
+            sample_ed_copy_to_clipboard_(app, app->ed.text, app->ed.len);
+          timui_request_redraw(app->ui);
+          continue;
+        } else if (opt != 0)
           is_other_hotkey = true;
       }
 
@@ -1713,14 +1848,6 @@ static void sample_ed_input_handle_(SampleApp *app, TimuiFrame *frame) {
         continue;
       }
 
-      if (sample_buf_handle_paste_(app->ed.input, &app->ed.input_len,
-                                   &app->ed.input_cursor, sizeof(app->ed.input),
-                                   false, frame, &events[i],
-                                   &app->ed.paste_active)) {
-        timui_request_redraw(app->ui);
-        continue;
-      }
-
       if (ev.kind == TIMUI_EVENT_KEY && ev.as.key.action != TIMUI_KEY_RELEASE) {
         if (ev.as.key.key == TIMUI_KEY_ESCAPE) {
           (void)timui_frame_event_claim(frame, events[i].token);
@@ -1730,12 +1857,9 @@ static void sample_ed_input_handle_(SampleApp *app, TimuiFrame *frame) {
             app->ed.input_focused = false;
           timui_request_redraw(app->ui);
         } else if ((ev.as.key.mods & (TIMUI_MOD_CTRL | TIMUI_MOD_SUPER)) &&
-                   (ev.as.key.codepoint == 'y' || ev.as.key.codepoint == 'Y' ||
-                    ev.as.key.codepoint == 0x19u ||
-                    ((ev.as.key.codepoint == 'c' ||
-                      ev.as.key.codepoint == 'C' ||
-                      ev.as.key.codepoint == 0x03u) &&
-                     (app->ed.sel_active || app->ed.input_len == 0)))) {
+                   (ev.as.key.codepoint == 'c' || ev.as.key.codepoint == 'C' ||
+                    ev.as.key.codepoint == 0x03u) &&
+                   (app->ed.sel_active || app->ed.input_len == 0)) {
           (void)timui_frame_event_claim(frame, events[i].token);
           if (app->ed.sel_active)
             sample_ed_copy_selection_(app);
@@ -1907,6 +2031,15 @@ static void sample_console_handle_(SampleApp *app, TimuiFrame *frame) {
                                  sizeof(app->console.input), false, frame,
                                  &events[i], NULL)) {
       timui_request_redraw(app->ui);
+      continue;
+    }
+
+    if (sample_is_paste_key_(&ev)) {
+      (void)timui_frame_event_claim(frame, events[i].token);
+      if (sample_paste_from_clipboard_(
+              app, app->console.input, &app->console.input_len,
+              &app->console.input_cursor, sizeof(app->console.input), false))
+        timui_request_redraw(app->ui);
       continue;
     }
 
@@ -2113,6 +2246,21 @@ static void sample_ed_config_handle_(SampleApp *app, TimuiFrame *frame) {
     if (events[i].claimed)
       continue;
     ev = events[i].event;
+    if (sample_buf_handle_paste_(app->ed.cfg_buf[fld], &app->ed.cfg_len[fld],
+                                 &app->ed.cfg_cursor[fld],
+                                 sizeof(app->ed.cfg_buf[fld]), false, frame,
+                                 &events[i], &app->ed.paste_active)) {
+      timui_request_redraw(app->ui);
+      continue;
+    }
+    if (sample_is_paste_key_(&ev)) {
+      (void)timui_frame_event_claim(frame, events[i].token);
+      if (sample_paste_from_clipboard_(
+              app, app->ed.cfg_buf[fld], &app->ed.cfg_len[fld],
+              &app->ed.cfg_cursor[fld], sizeof(app->ed.cfg_buf[fld]), false))
+        timui_request_redraw(app->ui);
+      continue;
+    }
     if (ev.kind == TIMUI_EVENT_MOUSE) {
       if (ev.as.mouse.pressed && !ev.as.mouse.motion && card_rect.w >= 36 &&
           card_rect.h >= 11) {
@@ -2151,13 +2299,6 @@ static void sample_ed_config_handle_(SampleApp *app, TimuiFrame *frame) {
         (void)timui_frame_event_claim(frame, events[i].token);
         continue;
       }
-    }
-    if (sample_buf_handle_paste_(app->ed.cfg_buf[fld], &app->ed.cfg_len[fld],
-                                 &app->ed.cfg_cursor[fld],
-                                 sizeof(app->ed.cfg_buf[fld]), false, frame,
-                                 &events[i], &app->ed.paste_active)) {
-      timui_request_redraw(app->ui);
-      continue;
     }
     if (ev.kind == TIMUI_EVENT_KEY && ev.as.key.action != TIMUI_KEY_RELEASE) {
       if (sample_modal_dismiss_key_(&ev))

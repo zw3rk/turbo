@@ -660,27 +660,50 @@ turbo_c_debug_step_start(TurboCJob *job, const char *source_path,
 
 /* Queries LSP server via JSON-RPC over stdio using 0-based line and 0-based
  * UTF-16 character offset (`line0`, `utf16_col0`), matching the LSP 3.17
- * Position specification. Defaults to clangd and C language ID when null or
- * empty. */
-static inline TurboCResult turbo_c_lsp_query_start_lang(
+ * Position specification, or collects `textDocument/publishDiagnostics` when
+ * `mode` is `"diag"`. Defaults to clangd and C language ID when null or empty.
+ */
+static inline TurboCResult turbo_c_lsp_query_start_lang_buf_(
     TurboCJob *job, const char *lsp_bin, const char *lang_id, const char *mode,
     const char *source_path, size_t line0, size_t utf16_col0,
-    TurboCJobOptions options, uint64_t now_ms) {
+    const char *buf_text, TurboCJobOptions options, uint64_t now_ms) {
   static const char py_lsp[] =
-      "import sys, os, json, subprocess, urllib.parse\n"
+      "import sys, os, json, select, subprocess, urllib.parse\n"
       "lsp_bin, lang_id, mode, path, line, col = sys.argv[1], sys.argv[2], "
       "sys.argv[3], os.path.abspath(sys.argv[4]), int(sys.argv[5]), "
       "int(sys.argv[6])\n"
+      "override_text = sys.argv[7] if len(sys.argv) > 7 and sys.argv[7] else "
+      "None\n"
       "uri = 'file://' + urllib.parse.quote(path)\n"
       "root = 'file://' + urllib.parse.quote(os.path.dirname(path))\n"
       "try:\n"
-      "  text = open(path, 'r', errors='replace').read()\n"
+      "  text = override_text if override_text is not None else open(path, "
+      "'r', errors='replace').read()\n"
+      "except Exception:\n"
+      "  text = override_text or ''\n"
+      "def cc_diag():\n"
+      "  if mode != 'diag' or lang_id != 'c': return\n"
+      "  cc = os.environ.get('CC', 'cc')\n"
+      "  try:\n"
+      "    r = subprocess.run([cc, '-std=c11', '-Wall', '-Wextra', "
+      "'-pedantic', '-fsyntax-only', '-x', 'c', '-'], "
+      "input=text.encode('utf-8'), stdout=subprocess.PIPE, "
+      "stderr=subprocess.STDOUT, timeout=3)\n"
+      "    out = r.stdout.decode('utf-8', errors='replace').replace('<stdin>:',"
+      " path + ':')\n"
+      "    for l in out.splitlines():\n"
+      "      if ': error:' in l or ': warning:' in l or ': fatal error:' in "
+      "l:\n"
+      "        print(l)\n"
+      "  except Exception: pass\n"
+      "try:\n"
       "  cmd = [lsp_bin, '--log=error', '--background-index=false'] if "
       "os.path.basename(lsp_bin) == 'clangd' else [lsp_bin]\n"
       "  p = subprocess.Popen(cmd, stdin=subprocess.PIPE, "
       "stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)\n"
       "except Exception:\n"
-      "  sys.exit(1)\n"
+      "  cc_diag()\n"
+      "  sys.exit(0 if mode == 'diag' else 1)\n"
       "def send(msg):\n"
       "  b = json.dumps(msg).encode('utf-8')\n"
       "  p.stdin.write(f'Content-Length: {len(b)}\\r\\n\\r\\n'.encode('ascii') "
@@ -688,6 +711,9 @@ static inline TurboCResult turbo_c_lsp_query_start_lang(
       "  p.stdin.flush()\n"
       "def recv():\n"
       "  cl = 0\n"
+      "  if not select.select([p.stdout], [], [], 0.4 if mode == 'diag' else "
+      "2.0)[0]:\n"
+      "    return None\n"
       "  while True:\n"
       "    h = p.stdout.readline().decode('ascii', errors='replace').strip()\n"
       "    if not h: break\n"
@@ -696,21 +722,36 @@ static inline TurboCResult turbo_c_lsp_query_start_lang(
       "  if cl <= 0: return None\n"
       "  return json.loads(p.stdout.read(cl).decode('utf-8', "
       "errors='replace'))\n"
+      "init_opts = {'fallbackFlags':['-std=c11','-Wall','-Wextra','-pedantic']}"
+      " if lang_id == 'c' else {}\n"
       "send({'jsonrpc':'2.0','id':1,'method':'initialize','params':{'processId'"
-      ":None,'rootUri':root,'capabilities':{}}})\n"
+      ":None,'rootUri':root,'initializationOptions':init_opts,'capabilities':{"
+      "}}})\n"
       "recv()\n"
       "send({'jsonrpc':'2.0','method':'initialized','params':{}})\n"
       "send({'jsonrpc':'2.0','method':'textDocument/didOpen','params':{"
       "'textDocument':{'uri':uri,'languageId':lang_id,'version':1,'text':text}}"
       "})\n"
-      "m = 'textDocument/hover' if mode == 'hover' else "
+      "if mode != 'diag':\n"
+      "  m = 'textDocument/hover' if mode == 'hover' else "
       "'textDocument/definition'\n"
-      "send({'jsonrpc':'2.0','id':2,'method':m,'params':{'textDocument':{'uri':"
-      "uri},'position':{'line':line,'character':col}}})\n"
+      "  send({'jsonrpc':'2.0','id':2,'method':m,'params':{'textDocument':{"
+      "'uri':uri},'position':{'line':line,'character':col}}})\n"
+      "got_diag = False\n"
       "for _ in range(20):\n"
       "  r = recv()\n"
       "  if not r: break\n"
-      "  if r.get('id') == 2:\n"
+      "  if mode == 'diag' and r.get('method') == "
+      "'textDocument/publishDiagnostics':\n"
+      "    got_diag = True\n"
+      "    for d in r.get('params', {}).get('diagnostics', []):\n"
+      "      st = d.get('range', {}).get('start', {})\n"
+      "      ln, ch = st.get('line', 0) + 1, st.get('character', 0) + 1\n"
+      "      sev = 'error' if d.get('severity', 1) == 1 else 'warning'\n"
+      "      msg = (d.get('message') or 'issue').splitlines()[0].strip()\n"
+      "      print(f'{path}:{ln}:{ch}: {sev}: {msg}')\n"
+      "    break\n"
+      "  if mode != 'diag' and r.get('id') == 2:\n"
       "    res = r.get('result')\n"
       "    if mode == 'hover' and isinstance(res, dict):\n"
       "      c = res.get('contents', {})\n"
@@ -728,7 +769,9 @@ static inline TurboCResult turbo_c_lsp_query_start_lang(
       "try:\n"
       "  p.kill()\n"
       "except Exception:\n"
-      "  pass\n";
+      "  pass\n"
+      "if mode == 'diag' and not got_diag:\n"
+      "  cc_diag()\n";
   const char *bin = (lsp_bin && lsp_bin[0]) ? lsp_bin : "clangd";
   const char *lang = (lang_id && lang_id[0]) ? lang_id : "c";
   if (!mode || !mode[0] || !turbo_c_path_valid_(source_path))
@@ -737,9 +780,23 @@ static inline TurboCResult turbo_c_lsp_query_start_lang(
   char line_arg[32], col_arg[32];
   (void)snprintf(line_arg, sizeof line_arg, "%zu", line0);
   (void)snprintf(col_arg, sizeof col_arg, "%zu", utf16_col0);
-  char *py_args[] = {(char *)bin,         (char *)lang, (char *)mode,
-                     (char *)source_path, line_arg,     col_arg};
-  return turbo_c_spawn_python_(job, py_lsp, py_args, 6, options, now_ms);
+  char *py_args[] = {(char *)bin,
+                     (char *)lang,
+                     (char *)mode,
+                     (char *)source_path,
+                     line_arg,
+                     col_arg,
+                     (char *)(buf_text ? buf_text : "")};
+  return turbo_c_spawn_python_(job, py_lsp, py_args, 7, options, now_ms);
+}
+
+static inline TurboCResult turbo_c_lsp_query_start_lang(
+    TurboCJob *job, const char *lsp_bin, const char *lang_id, const char *mode,
+    const char *source_path, size_t line0, size_t utf16_col0,
+    TurboCJobOptions options, uint64_t now_ms) {
+  return turbo_c_lsp_query_start_lang_buf_(job, lsp_bin, lang_id, mode,
+                                           source_path, line0, utf16_col0, NULL,
+                                           options, now_ms);
 }
 
 static inline uint64_t turbo_c_add_ms_(uint64_t now, uint64_t delta) {
@@ -1026,5 +1083,138 @@ static inline void turbo_c_remove_tree_(const char *path, unsigned depth) {
     (void)closedir(dir);
   }
   (void)rmdir(path);
+}
+
+static inline bool turbo_c_clipboard_copy(const char *src, size_t len) {
+  int pfd[2];
+  pid_t pid;
+  int st = 0;
+  if (!src || len == 0)
+    return false;
+  if (pipe(pfd) < 0)
+    return false;
+  pid = fork();
+  if (pid < 0) {
+    (void)close(pfd[0]);
+    (void)close(pfd[1]);
+    return false;
+  }
+  if (pid == 0) {
+    int null_fd = open("/dev/null", O_WRONLY);
+    (void)close(pfd[1]);
+    (void)dup2(pfd[0], STDIN_FILENO);
+    if (null_fd >= 0) {
+      (void)dup2(null_fd, STDOUT_FILENO);
+      (void)dup2(null_fd, STDERR_FILENO);
+      if (null_fd > STDERR_FILENO)
+        (void)close(null_fd);
+    }
+    (void)close(pfd[0]);
+    {
+      char *const a0[] = {(char *)"pbcopy", NULL};
+      char *const a1[] = {(char *)"wl-copy", NULL};
+      char *const a2[] = {(char *)"xclip", (char *)"-selection",
+                          (char *)"clipboard", (char *)"-in", NULL};
+      char *const a3[] = {(char *)"xsel", (char *)"--clipboard",
+                          (char *)"--input", NULL};
+      (void)execvp(a0[0], a0);
+      (void)execvp(a1[0], a1);
+      (void)execvp(a2[0], a2);
+      (void)execvp(a3[0], a3);
+    }
+    _exit(127);
+  }
+  (void)close(pfd[0]);
+  {
+    size_t off = 0;
+    while (off < len) {
+      ssize_t w = write(pfd[1], src + off, len - off);
+      if (w < 0) {
+        if (errno == EINTR)
+          continue;
+        break;
+      }
+      if (w == 0)
+        break;
+      off += (size_t)w;
+    }
+  }
+  (void)close(pfd[1]);
+  while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
+  }
+  return WIFEXITED(st) && WEXITSTATUS(st) == 0;
+}
+
+static inline size_t turbo_c_clipboard_paste(char *dst, size_t cap) {
+  const char *env_clip = getenv("TIMUI_CLIPBOARD_TEXT");
+  int pfd[2];
+  pid_t pid;
+  size_t total = 0;
+  int st = 0;
+  if (!dst || cap < 2)
+    return 0;
+  dst[0] = '\0';
+  if (env_clip && env_clip[0]) {
+    size_t elen = strlen(env_clip);
+    if (elen >= cap)
+      elen = cap - 1u;
+    memcpy(dst, env_clip, elen);
+    dst[elen] = '\0';
+    return elen;
+  }
+  if (pipe(pfd) < 0)
+    return 0;
+  pid = fork();
+  if (pid < 0) {
+    (void)close(pfd[0]);
+    (void)close(pfd[1]);
+    return 0;
+  }
+  if (pid == 0) {
+    int null_fd = open("/dev/null", O_RDWR);
+    (void)close(pfd[0]);
+    (void)dup2(pfd[1], STDOUT_FILENO);
+    if (null_fd >= 0) {
+      (void)dup2(null_fd, STDIN_FILENO);
+      (void)dup2(null_fd, STDERR_FILENO);
+      if (null_fd > STDERR_FILENO)
+        (void)close(null_fd);
+    }
+    (void)close(pfd[1]);
+    {
+      char *const a0[] = {(char *)"pbpaste", NULL};
+      char *const a1[] = {(char *)"wl-paste", (char *)"--no-newline", NULL};
+      char *const a2[] = {(char *)"xclip", (char *)"-selection",
+                          (char *)"clipboard", (char *)"-out", NULL};
+      char *const a3[] = {(char *)"xsel", (char *)"--clipboard",
+                          (char *)"--output", NULL};
+      (void)execvp(a0[0], a0);
+      (void)execvp(a1[0], a1);
+      (void)execvp(a2[0], a2);
+      (void)execvp(a3[0], a3);
+    }
+    _exit(127);
+  }
+  (void)close(pfd[1]);
+  while (total + 1u < cap) {
+    ssize_t r = read(pfd[0], dst + total, (cap - 1u) - total);
+    if (r < 0) {
+      if (errno == EINTR)
+        continue;
+      break;
+    }
+    if (r == 0)
+      break;
+    total += (size_t)r;
+  }
+  (void)close(pfd[0]);
+  while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
+  }
+  if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+    dst[0] = '\0';
+    return 0;
+  }
+  dst[total] = '\0';
+  return total;
 }
 #endif

@@ -445,7 +445,7 @@ async function failureSmoke(browser, assetFailure) {
     if (assetFailure === "corrupt-wasm") {
       assert.ok(server.requests.some(item => item.pathname === "/turbo/turbo_c.wasm" && item.status === 200 && item.assetFailure === "corrupt-wasm"), "the server returned corrupt Wasm with a successful HTTP status");
       const failureText = await page.locator("#status").innerText();
-      assert.match(failureText, /WebAssembly|Wasm|preview/i, "instantiation failure has useful visible context");
+      assert.match(failureText, /WebAssembly|Wasm|instantiate|compile|expected magic|invalid module/i, "instantiation failure has useful visible context beyond the generic preview heading");
       server.setAssetFailure("");
       await page.locator("#restart").click();
       await page.waitForFunction(() => window.__turboPreview?.ready === true, null, { timeout: timeoutMs });

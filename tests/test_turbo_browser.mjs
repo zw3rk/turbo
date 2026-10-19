@@ -8,6 +8,7 @@ import { mkdir, readFile, stat } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkIme } from "./turbo_ime_case.mjs";
+import { checkBrowserInput } from "./turbo_input_browser_case.mjs";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const webRoot = resolve(root, "www");
@@ -210,6 +211,7 @@ async function normalSmoke(browser) {
     await assertIdle(edited, "ordinary text input");
 
     await checkIme(page);
+    await checkBrowserInput(page);
 
     const largeText = `/* PASTE_BEGIN */\n${"paste-row\n".repeat(1600)}/* PASTE_END */`;
     await page.evaluate(async text => navigator.clipboard.writeText(text), largeText);

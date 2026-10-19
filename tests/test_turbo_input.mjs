@@ -1,0 +1,277 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  MAX_PENDING_BYTES,
+  MAX_PASTE_BYTES,
+  createTerminalInput,
+  keyBytes,
+  normalizePaste,
+  pasteBytes,
+} from "../../www/turbo/input.js";
+
+class Target {
+  listeners = new Map();
+  value = "";
+  focusCount = 0;
+  captures = [];
+  releases = [];
+
+  addEventListener(type, listener) {
+    const list = this.listeners.get(type) || [];
+    list.push(listener);
+    this.listeners.set(type, list);
+  }
+
+  removeEventListener(type, listener) {
+    this.listeners.set(type, (this.listeners.get(type) || []).filter((item) => item !== listener));
+  }
+
+  dispatch(type, properties = {}) {
+    const event = {
+      type,
+      cancelable: true,
+      defaultPrevented: false,
+      preventDefault() { if (this.cancelable) this.defaultPrevented = true; },
+      getModifierState() { return false; },
+      ...properties,
+    };
+    for (const listener of [...(this.listeners.get(type) || [])]) listener(event);
+    return event;
+  }
+
+  focus() { this.focusCount++; }
+  setSelectionRange() {}
+  setPointerCapture(id) { this.captures.push(id); }
+  releasePointerCapture(id) { this.releases.push(id); }
+}
+
+function fixture({ blocked = false, ready = true, fullscreen = false, maxChunk = Infinity } = {}) {
+  const view = new Target();
+  const canvas = new Target();
+  canvas.ownerDocument = { defaultView: view };
+  const textarea = new Target();
+  const accepted = [];
+  const messages = [];
+  let canSend = !blocked;
+  const bridge = createTerminalInput({
+    canvas,
+    textarea,
+    sendBytes(data) {
+      if (!canSend) return 0;
+      const chunk = data.slice(0, maxChunk);
+      accepted.push(chunk);
+      return chunk.length;
+    },
+    report: (message) => messages.push(message),
+    hitTest: (x, y, { clamp }) => {
+      const cx = Math.floor(x);
+      const cy = Math.floor(y);
+      return clamp
+        ? { x: Math.max(0, Math.min(9, cx)), y: Math.max(0, Math.min(4, cy)), cols: 10, rows: 5 }
+        : { x: cx, y: cy, cols: 10, rows: 5 };
+    },
+    isReady: () => ready,
+    isFullscreen: () => fullscreen,
+  });
+  return {
+    bridge, canvas, textarea, view, accepted, messages,
+    allowSend() { canSend = true; },
+  };
+}
+
+const textOf = (list) => new TextDecoder().decode(Uint8Array.from(list.flatMap((chunk) => [...chunk])));
+
+test("key encodings match the input parser's CSI, SS3, back-tab, and control forms", () => {
+  assert.equal(keyBytes({ key: "ArrowLeft", shiftKey: true }), "\x1b[1;2D");
+  assert.equal(keyBytes({ key: "ArrowRight", ctrlKey: true }), "\x1b[1;5C");
+  assert.equal(keyBytes({ key: "Home", altKey: true }), "\x1b[1;3H");
+  assert.equal(keyBytes({ key: "F1" }), "\x1bOP");
+  assert.equal(keyBytes({ key: "F3", shiftKey: true }), "\x1b[13;2~");
+  assert.equal(keyBytes({ key: "F12", ctrlKey: true }), "\x1b[24;5~");
+  assert.equal(keyBytes({ key: "Tab", shiftKey: true }), "\x1b[Z");
+  assert.equal(keyBytes({ key: "k", ctrlKey: true }), "\x0b");
+  assert.equal(keyBytes({ key: "Dead", code: "KeyE", altKey: true }), null);
+  assert.equal(keyBytes({ key: "å", code: "KeyA", altKey: true }), "\x1ba");
+  assert.equal(keyBytes({ key: "Å", code: "KeyA", altKey: true, shiftKey: true }), "\x1bA");
+  assert.equal(keyBytes({ key: "≥", code: "Period", altKey: true }), "\x1b.");
+  assert.equal(keyBytes({ key: "º", code: "Digit0", altKey: true }), "\x1b0");
+  assert.equal(keyBytes({ key: "v", ctrlKey: true }), "\x16");
+});
+
+test("ordinary committed input and its matching input event are sent once", () => {
+  const f = fixture();
+  const before = f.textarea.dispatch("beforeinput", { inputType: "insertText", data: "λ", cancelable: true });
+  assert.equal(before.defaultPrevented, true);
+  f.textarea.dispatch("input", { inputType: "insertText", data: "λ" });
+  assert.equal(textOf(f.accepted), "λ");
+  assert.equal(f.bridge.pendingBytes, 0);
+});
+
+test("noncancelable replacement input uses the input event fallback", () => {
+  const f = fixture();
+  f.textarea.dispatch("beforeinput", { inputType: "insertReplacementText", data: "word", cancelable: false });
+  f.textarea.dispatch("input", { inputType: "insertReplacementText", data: "word" });
+  assert.equal(textOf(f.accepted), "word");
+});
+
+test("composition commits once and live composition updates stay local", () => {
+  const f = fixture();
+  f.textarea.dispatch("compositionstart");
+  f.textarea.dispatch("input", { inputType: "insertCompositionText", data: "に", isComposing: true });
+  f.textarea.dispatch("compositionend", { data: "日本" });
+  f.textarea.dispatch("beforeinput", { inputType: "insertFromComposition", data: "日本" });
+  f.textarea.dispatch("input", { inputType: "insertText", data: "日本" });
+  f.textarea.dispatch("keydown", { key: "a" });
+  f.textarea.dispatch("beforeinput", { inputType: "insertText", data: "日本", cancelable: true });
+  assert.equal(textOf(f.accepted), "日本日本");
+});
+
+test("paste is normalized, enveloped atomically, and unsafe or oversized text is refused", () => {
+  assert.equal(normalizePaste("a\r\nb\rc"), "a\nb\nc");
+  const encoded = pasteBytes("a\r\nb");
+  assert.equal(new TextDecoder().decode(encoded.bytes), "\x1b[200~a\nb\x1b[201~");
+  assert.equal(pasteBytes("é".repeat(MAX_PASTE_BYTES / 2)).payloadBytes, MAX_PASTE_BYTES);
+  assert.equal(pasteBytes("é".repeat(MAX_PASTE_BYTES / 2 + 1)).error,
+    "Paste exceeds the 256 KiB limit.");
+  assert.equal(pasteBytes("a\x1bb").error, "Paste contains unsupported control characters.");
+  assert.equal(pasteBytes("x".repeat(MAX_PASTE_BYTES + 1)).error, "Paste exceeds the 256 KiB limit.");
+
+  const f = fixture();
+  const acceptedPaste = f.textarea.dispatch("paste", {
+    clipboardData: { getData: () => "first\r\nsecond" },
+  });
+  assert.equal(acceptedPaste.defaultPrevented, true);
+  f.textarea.dispatch("beforeinput", { inputType: "insertFromPaste", data: "first\nsecond" });
+  f.textarea.dispatch("input", { inputType: "insertFromPaste", data: "first\nsecond" });
+  assert.equal(textOf(f.accepted), "\x1b[200~first\nsecond\x1b[201~");
+
+  f.textarea.dispatch("paste", { clipboardData: { getData: () => "bad\u0085text" } });
+  f.textarea.dispatch("paste", { clipboardData: { getData: () => "x".repeat(MAX_PASTE_BYTES + 1) } });
+  assert.equal(f.accepted.length, 1);
+  assert.equal(f.messages.length, 2);
+
+  const fallback = fixture();
+  fallback.textarea.dispatch("beforeinput", { inputType: "insertFromPaste", data: "fallback\rtext", cancelable: false });
+  fallback.textarea.dispatch("input", { inputType: "insertFromPaste", data: "fallback\rtext" });
+  assert.equal(textOf(fallback.accepted), "\x1b[200~fallback\ntext\x1b[201~");
+});
+
+test("C1 controls in replacement input are rejected", () => {
+  const f = fixture();
+  const event = f.textarea.dispatch("beforeinput", { inputType: "insertReplacementText", data: "x\u009bA", cancelable: true });
+  assert.equal(event.defaultPrevented, true);
+  f.textarea.dispatch("input", { inputType: "insertReplacementText", data: "x\u009bA" });
+  assert.equal(f.accepted.length, 0);
+  assert.equal(f.messages.length, 1);
+});
+
+test("native paste shortcuts, Meta shortcuts, AltGraph, and fullscreen Escape remain browser-owned", () => {
+  const f = fixture({ fullscreen: true });
+  for (const key of [
+    { key: "v", ctrlKey: true },
+    { key: "v", metaKey: true },
+    { key: "Insert", shiftKey: true },
+    { key: "x", metaKey: true },
+    { key: "x", ctrlKey: true, getModifierState: (name) => name === "AltGraph" },
+    { key: "Escape" },
+  ]) {
+    const event = f.textarea.dispatch("keydown", key);
+    assert.equal(event.defaultPrevented, false);
+  }
+  assert.equal(f.accepted.length, 0);
+  const dead = f.textarea.dispatch("keydown", { key: "Dead", code: "KeyE", altKey: true });
+  assert.equal(dead.defaultPrevented, false);
+  const optionMenu = f.textarea.dispatch("keydown", { key: "å", code: "KeyA", altKey: true });
+  assert.equal(optionMenu.defaultPrevented, true);
+  assert.equal(textOf(f.accepted), "\x1ba");
+
+  const normal = fixture();
+  const escape = normal.textarea.dispatch("keydown", { key: "Escape" });
+  assert.equal(escape.defaultPrevented, true);
+  assert.equal(textOf(normal.accepted), "\x1b");
+});
+
+test("paste stays out of the textarea while a fresh grid mapping is unavailable", () => {
+  const f = fixture({ ready: false });
+  const event = f.textarea.dispatch("paste", { clipboardData: { getData: () => "not mapped" } });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(f.accepted.length, 0);
+  assert.match(f.messages[0], /not ready/);
+});
+
+test("queue preserves byte order across backpressure and refuses a whole oversized paste", () => {
+  const f = fixture({ blocked: true });
+  f.textarea.dispatch("beforeinput", { inputType: "insertText", data: "first", cancelable: true });
+  f.textarea.dispatch("keydown", { key: "ArrowRight" });
+  assert.equal(f.bridge.pendingBytes, 5 + 3);
+  f.allowSend();
+  f.bridge.flush();
+  assert.equal(textOf(f.accepted), "first\x1b[C");
+
+  const g = fixture({ blocked: true });
+  const ordinaryLimit = MAX_PENDING_BYTES - 256;
+  g.textarea.dispatch("beforeinput", {
+    inputType: "insertText", data: "z".repeat(ordinaryLimit), cancelable: true,
+  });
+  const event = g.textarea.dispatch("paste", { clipboardData: { getData: () => "small" } });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(g.bridge.pendingBytes, ordinaryLimit);
+  assert.match(g.messages[0], /queue is full/);
+
+  const partial = fixture({ maxChunk: 2 });
+  partial.textarea.dispatch("beforeinput", { inputType: "insertText", data: "abc", cancelable: true });
+  partial.textarea.dispatch("keydown", { key: "ArrowRight" });
+  assert.equal(textOf(partial.accepted), "abc\x1b[C");
+  assert.equal(partial.bridge.pendingBytes, 0);
+});
+
+test("pointer press, clamped drag, release, wheel, and cancellation use SGR cells", () => {
+  const f = fixture();
+  const press = f.canvas.dispatch("pointerdown", {
+    pointerId: 7, button: 0, clientX: 2, clientY: 3, shiftKey: true,
+  });
+  assert.equal(press.defaultPrevented, true);
+  assert.deepEqual(f.canvas.captures, [7]);
+  f.canvas.dispatch("pointermove", { pointerId: 7, clientX: 99, clientY: -3, shiftKey: true });
+  f.canvas.dispatch("pointerup", { pointerId: 7, clientX: 99, clientY: -3, shiftKey: true });
+  f.canvas.dispatch("lostpointercapture", { pointerId: 7, clientX: 99, clientY: -3 });
+  f.canvas.dispatch("wheel", { clientX: 4, clientY: 1, deltaY: -240, preventDefault() { this.defaultPrevented = true; } });
+  assert.equal(textOf(f.accepted),
+    "\x1b[<4;3;4M\x1b[<36;10;1M\x1b[<4;10;1m\x1b[<64;5;2M\x1b[<64;5;2M");
+  assert.deepEqual(f.canvas.releases, [7]);
+
+  f.canvas.dispatch("pointerdown", { pointerId: 8, button: 2, clientX: 1, clientY: 1 });
+  f.view.dispatch("blur");
+  f.canvas.dispatch("pointercancel", { pointerId: 8 });
+  assert.equal(textOf(f.accepted).endsWith("\x1b[<2;2;2m"), true);
+});
+
+test("release reports fit in reserved queue space when ordinary input reaches its limit", () => {
+  const f = fixture({ blocked: true });
+  const ordinaryLimit = MAX_PENDING_BYTES - 256;
+  f.textarea.dispatch("beforeinput", {
+    inputType: "insertText", data: "x".repeat(ordinaryLimit - 9), cancelable: true,
+  });
+  f.canvas.dispatch("pointerdown", { pointerId: 2, button: 0, clientX: 1, clientY: 2 });
+  assert.equal(f.bridge.pendingBytes, ordinaryLimit);
+  f.canvas.dispatch("pointerup", { pointerId: 2, clientX: 1, clientY: 2 });
+  assert.equal(f.bridge.pendingBytes, ordinaryLimit + 9);
+  f.canvas.dispatch("pointerdown", { pointerId: 3, button: 0, clientX: 1, clientY: 2 });
+  assert.equal(f.bridge.pendingBytes, ordinaryLimit + 9);
+  assert.match(f.messages.at(-1), /queue is full/);
+});
+
+test("canvas click focuses the proxy, drops are blocked, and dispose detaches handlers", () => {
+  const f = fixture();
+  f.canvas.dispatch("click");
+  assert.equal(f.textarea.focusCount, 1);
+  const drop = f.canvas.dispatch("drop", { dataTransfer: { types: ["text/plain"], getData() {} } });
+  assert.equal(drop.defaultPrevented, true);
+  f.bridge.dispose();
+  assert.equal(f.canvas.listeners.get("pointerdown").length, 0);
+  assert.equal(f.textarea.listeners.get("keydown").length, 0);
+  assert.equal(f.bridge.pendingBytes, 0);
+});

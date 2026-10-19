@@ -219,8 +219,87 @@ async function normalSmoke(browser) {
     assert.equal((edited.document.match(/browser-smoke-unique/g) || []).length, 1);
     await assertIdle(edited, "ordinary text input");
 
+    const lspBaseline = await page.evaluate(() => window.__turboPreview.probe());
+    const waitForLocalHoverInput = async (expectedDocument, label) => {
+      await waitFor(page, expected => {
+        const preview = window.__turboPreview;
+        const state = preview?.probe();
+        return state?.document === expected && preview.pendingBytes === 0 && state.input?.debt === false;
+      }, label, expectedDocument);
+    };
+    const assertLocalHoverState = async (state, expectedDocument, expectedStatus, label) => {
+      assert.equal(state.document, expectedDocument, `${label} does not edit the document`);
+      assert.equal(state.status, expectedStatus, `${label} sets the exact status`);
+      assertIdle(state, label);
+      assert.equal(state.input.debt, false, `${label} leaves no C input debt`);
+      assert.equal(await page.evaluate(() => window.__turboPreview.pendingBytes), 0, `${label} leaves no browser input debt`);
+    };
+    const waitForLocalHoverStatus = async (expectedStatus, label) => {
+      try {
+        await waitFor(page, message => {
+          const preview = window.__turboPreview;
+          const state = preview?.probe();
+          return state?.status === message && preview.pendingBytes === 0 && state.input?.debt === false;
+        }, label, expectedStatus);
+      } catch (error) {
+        const observed = await page.evaluate(() => ({
+          probeStatus: window.__turboPreview.probe().status,
+          documentTail: window.__turboPreview.probe().document.slice(-80),
+          inputDebt: window.__turboPreview.probe().input.debt,
+          snapshotGeneration: window.__turboPreview.snapshotGeneration,
+          keys: window.__localHoverKeys,
+        }));
+        throw new Error(`${error.message}; observed ${JSON.stringify(observed)}`);
+      }
+    };
+
+    await textarea.focus(); await page.keyboard.press("Control+End");
+    await page.keyboard.insertText("\nputs");
+    const knownDocument = `${lspBaseline.document}\nputs`;
+    await waitForLocalHoverInput(knownDocument, "known local symbol reaches the C document");
+    await page.evaluate(() => {
+      window.__localHoverKeys = [];
+      document.querySelector("#editor-input").addEventListener("keydown", event => {
+        window.__localHoverKeys.push({ key: event.key, code: event.code, alt: event.altKey, target: event.target.id, prevented: event.defaultPrevented });
+      });
+    });
+    const knownArrowGeneration = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
+    await page.keyboard.press("ArrowLeft");
+    await page.waitForFunction(generation => window.__turboPreview.snapshotGeneration > generation &&
+      window.__turboPreview.probe().input.debt === false, knownArrowGeneration, { timeout: timeoutMs });
+    await page.keyboard.press("Alt+i");
+    const knownStatus = "int puts(const char *s) — <stdio.h> Write string and newline";
+    await waitForLocalHoverStatus(knownStatus, "known local symbol hover completes");
+    const knownHover = await page.evaluate(() => window.__turboPreview.probe());
+    await assertLocalHoverState(knownHover, knownDocument, knownStatus, "known local symbol hover");
+
+    await page.keyboard.press("Control+End");
+    await page.keyboard.insertText("\nturbo_preview_missing_symbol");
+    const unknownDocument = `${knownDocument}\nturbo_preview_missing_symbol`;
+    await waitForLocalHoverInput(unknownDocument, "unknown local symbol reaches the C document");
+    const unknownArrowGeneration = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
+    await page.keyboard.press("ArrowLeft");
+    await page.waitForFunction(generation => window.__turboPreview.snapshotGeneration > generation &&
+      window.__turboPreview.probe().input.debt === false, unknownArrowGeneration, { timeout: timeoutMs });
+    await page.keyboard.press("Alt+i");
+    const unknownStatus = "Hover: no local doc for 'turbo_preview_missing_symbol'";
+    await waitForLocalHoverStatus(unknownStatus, "unknown local symbol hover completes");
+    const unknownHover = await page.evaluate(() => window.__turboPreview.probe());
+    await assertLocalHoverState(unknownHover, unknownDocument, unknownStatus, "unknown local symbol hover");
+
+    await page.keyboard.press("Control+End"); await page.keyboard.press("Shift+Home");
+    await page.keyboard.press("Backspace"); await page.keyboard.press("Backspace");
+    await waitForLocalHoverInput(knownDocument, "unknown hover fixture is removed");
+    await page.keyboard.press("Control+End"); await page.keyboard.press("Shift+Home");
+    await page.keyboard.press("Backspace"); await page.keyboard.press("Backspace");
+    await waitForLocalHoverInput(lspBaseline.document, "known hover fixture is removed");
+    const restoredLspDocument = await page.evaluate(() => window.__turboPreview.probe());
+    assert.equal(restoredLspDocument.document, lspBaseline.document, "local hover checks restore their temporary source fixture");
+    await assertIdle(restoredLspDocument, "local hover fixture cleanup");
+
     await checkIme(page);
     await checkBrowserInput(page);
+
 
     const largeText = `/* PASTE_BEGIN */\n${"paste-row\n".repeat(1600)}/* PASTE_END */`;
     await textarea.focus(); await page.keyboard.press("Control+End");

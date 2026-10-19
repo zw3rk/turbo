@@ -342,7 +342,7 @@ async function checkPointerAndRecovery(page, baseline) {
       await clean(() => otherSession.send("Emulation.setFocusEmulationEnabled", { enabled: true }),
         "other page focus emulation restore");
     }
-    await page.mouse.up().catch((error) => { cleanupError ??= error; });
+    await clean(() => page.mouse.up(), "held mouse release");
     if (otherSession) {
       await clean(() => otherSession.detach(), "blur watcher CDP session");
     }

@@ -33,12 +33,14 @@ async function closeBrowser(browser, browserServer) {
   catch (error) {
     failure ||= error;
     const child = browserServer.process();
-    if (child.exitCode === null && child.signalCode === null) browserServer.kill("SIGKILL");
     try {
-      await boundedClose(() => new Promise(resolveExit => {
-        if (child.exitCode !== null || child.signalCode !== null) return resolveExit();
-        child.once("exit", resolveExit);
-      }), "Chromium process after forced cleanup");
+      if (child.exitCode === null && child.signalCode === null) {
+        await boundedClose(() => browserServer.kill(), "Chromium browser server kill");
+        await boundedClose(() => new Promise(resolveExit => {
+          if (child.exitCode !== null || child.signalCode !== null) return resolveExit();
+          child.once("exit", resolveExit);
+        }), "Chromium process after forced cleanup");
+      }
     } catch (cleanupError) {
       throw new AggregateError([failure, cleanupError], "Chromium teardown timed out and forced cleanup did not finish.");
     }

@@ -1302,15 +1302,42 @@ static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root) {
         root.x, root.y + root.h - (app->run_supported || root.h < 4 ? 1 : 2),
         root.w, 1);
     int help_ok = 1;
-    timui_draw_fill(buffer, status, status_style.style);
-    timui_push_clip(frame, status);
-    if (app->status[0])
+    char diag_buf[512];
+    bool diag_err = false;
+    if (app->status[0]) {
+      timui_draw_fill(buffer, status, status_style.style);
+      timui_push_clip(frame, status);
       timui_draw_text(buffer, status.x, status.y,
                       (TimuiStr){app->status, strlen(app->status)},
                       status_style.style);
-    else
+      timui_pop_clip(frame);
+    } else if (sample_cursor_line_diag_(app, diag_buf, sizeof diag_buf,
+                                        &diag_err)) {
+      size_t starts[4], lens[4];
+      size_t max_w = status.w > 2 ? (size_t)(status.w - 1) : 1u;
+      size_t nlines = sample_ed_wrap_lines_(diag_buf, strlen(diag_buf), max_w,
+                                            starts, lens, 4);
+      if (nlines == 0)
+        nlines = 1;
+      if ((int)nlines > status.y - root.y + 1)
+        nlines = (size_t)(status.y - root.y + 1);
+      TimuiRect drect = TIMUI_RECT(status.x, status.y - (int)nlines + 1,
+                                   status.w, (int)nlines);
+      timui_draw_fill(buffer, drect, status_style.style);
+      timui_push_clip(frame, drect);
+      for (size_t r = 0; r < nlines; ++r) {
+        if (lens[r] > 0)
+          timui_draw_text(buffer, drect.x + 1, drect.y + (int)r,
+                          (TimuiStr){diag_buf + starts[r], lens[r]},
+                          status_style.style);
+      }
+      timui_pop_clip(frame);
+    } else {
+      timui_draw_fill(buffer, status, status_style.style);
+      timui_push_clip(frame, status);
       help_ok = sample_command_help_(app, frame, status, status_style.style);
-    timui_pop_clip(frame);
+      timui_pop_clip(frame);
+    }
     if (!help_ok)
       return 0;
   }

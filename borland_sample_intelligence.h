@@ -253,8 +253,10 @@ static bool sample_find_diag_in_src_(const char *src, size_t src_len,
                                      size_t query_line1, size_t *out_line1,
                                      bool *out_is_err, char *out_buf,
                                      size_t cap) {
-  size_t pos = 0;
+  size_t pos = 0, used = 0;
   bool found = false;
+  if (out_buf && cap > 0)
+    out_buf[0] = '\0';
   while (pos < src_len) {
     size_t len = 0, dline = 0, mlen = 0;
     size_t next_pos = sample_line_span_(src, src_len, pos, &len);
@@ -262,16 +264,28 @@ static bool sample_find_diag_in_src_(const char *src, size_t src_len,
     const char *msg = NULL;
     if (sample_parse_diag_line_(src + pos, len, &dline, &is_err, &msg, &mlen) &&
         (query_line1 == 0 || dline == query_line1)) {
-      if (!found || (is_err && out_is_err && !*out_is_err)) {
+      if (!found) {
         found = true;
         if (out_line1)
           *out_line1 = dline;
         if (out_is_err)
           *out_is_err = is_err;
-        if (out_buf && cap > 0 && msg)
-          (void)snprintf(out_buf, cap, "L%zu: %.*s", dline, (int)mlen, msg);
-        if (is_err)
+        if (out_buf && cap > 0 && msg) {
+          int n = snprintf(out_buf, cap, "L%zu: %.*s", dline, (int)mlen, msg);
+          if (n > 0)
+            used = (size_t)n < cap ? (size_t)n : cap - 1u;
+        }
+        if (query_line1 == 0)
           return true;
+      } else {
+        if (is_err && out_is_err)
+          *out_is_err = true;
+        if (out_buf && cap > used + 4u && msg) {
+          int n =
+              snprintf(out_buf + used, cap - used, " | %.*s", (int)mlen, msg);
+          if (n > 0)
+            used = used + (size_t)n < cap ? used + (size_t)n : cap - 1u;
+        }
       }
     }
     pos = next_pos;
@@ -293,6 +307,27 @@ static bool sample_find_diag_for_line_(const SampleApp *app, size_t query_line1,
                                out_is_err, out_buf, cap))
     return true;
   return false;
+}
+
+static bool sample_cursor_line_diag_(SampleApp *app, char *out_buf, size_t cap,
+                                     bool *out_is_err) {
+  SampleModel model;
+  SampleFile *file = NULL;
+  TimuiBorlandWorkbenchEditorView *view;
+  TimuiBorlandTextSnapshot snap;
+  TimuiBorlandEditorPosition pos;
+  if (!app || app->modal || (!app->run_supported && !app->tty_session) ||
+      (!app->lsp_diag_len && !app->tool_len) || !app->workbench ||
+      !sample_model_(app, &model))
+    return false;
+  view = sample_active_editor_view_(app, &model, &file, NULL);
+  if (!view || !file || !file->text ||
+      timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK ||
+      timui_borland_editor_position(&app->context, &snap, &view->state,
+                                    &view->options, &pos) != TIMUI_BORLAND_OK)
+    return false;
+  return sample_find_diag_for_line_(app, pos.physical_row + 1u, out_is_err,
+                                    out_buf, cap);
 }
 
 static size_t sample_parse_diag_source_(const char *src, size_t src_len,
@@ -367,7 +402,6 @@ static void sample_lsp_poll_(SampleApp *app) {
     }
     if (app->lsp_job.state == TURBO_C_JOB_DONE) {
       if (app->lsp_diag_mode) {
-        size_t old_diag_len = app->lsp_diag_len;
         app->lsp_diag_mode = false;
         app->lsp_diag_len = borland_sample_printable(
             app->lsp_job.output, app->lsp_job.output_len, app->lsp_diag_text,
@@ -377,17 +411,6 @@ static void sample_lsp_poll_(SampleApp *app) {
                 app->lsp_diag_text[app->lsp_diag_len - 1] == '\r' ||
                 app->lsp_diag_text[app->lsp_diag_len - 1] == ' '))
           app->lsp_diag_text[--app->lsp_diag_len] = '\0';
-        if (app->lsp_diag_len > 0 && !app->modal && !app->error[0]) {
-          char dmsg[160];
-          bool is_err = false;
-          if (sample_find_diag_in_src_(app->lsp_diag_text, app->lsp_diag_len, 0,
-                                       NULL, &is_err, dmsg, sizeof dmsg))
-            sample_message_(app, dmsg, false);
-        } else if (app->lsp_diag_len == 0 && old_diag_len > 0 &&
-                   app->status[0] == 'L' && app->status[1] >= '1' &&
-                   app->status[1] <= '9') {
-          app->status[0] = '\0';
-        }
       } else if (app->lsp_job.output_len > 0) {
         char clean[512];
         size_t clen = borland_sample_printable(

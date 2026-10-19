@@ -233,6 +233,7 @@ static inline TurboCResult turbo_c_spawn_argv_(TurboCJob *job,
                                                char *const argv[],
                                                TurboCJobOptions options,
                                                uint64_t now_ms) {
+#ifndef TURBO_C_NO_HOST
   TurboCJob value = TURBO_C_JOB_INIT;
   int fds[2] = {-1, -1}, error = 0, actions_ready = 0, attr_ready = 0;
   posix_spawn_file_actions_t actions;
@@ -303,6 +304,20 @@ failed:
   value.outcome = TURBO_C_JOB_IO_FAILED;
   *job = value;
   return TURBO_C_SPAWN_FAILED;
+#else
+  /* Keep argument and ownership errors useful to callers, but never create
+   * pipes or mutate an idle job in a browser build. */
+  (void)now_ms;
+  if (!job || !argv || !argv[0] || !argv[0][0] || !options.timeout_ms ||
+      !options.kill_grace_ms || !options.output_limit ||
+      options.output_limit > TURBO_C_OUTPUT_BYTES ||
+      now_ms > UINT64_MAX - options.timeout_ms ||
+      now_ms + options.timeout_ms > UINT64_MAX - options.kill_grace_ms)
+    return TURBO_C_INVALID_ARGUMENT;
+  if (job->state != TURBO_C_JOB_IDLE)
+    return TURBO_C_BUSY;
+  return TURBO_C_UNSUPPORTED;
+#endif
 }
 
 static inline TurboCResult
@@ -760,6 +775,13 @@ static inline uint64_t turbo_c_add_ms_(uint64_t now, uint64_t delta) {
 }
 static inline void turbo_c_stop_(TurboCJob *job, TurboCJobOutcome outcome,
                                  uint64_t now) {
+#ifdef TURBO_C_NO_HOST
+  /* A web session cannot own a process. Do not turn stale bookkeeping into
+   * a fabricated child lifecycle or issue process-group signals. */
+  (void)job;
+  (void)outcome;
+  (void)now;
+#else
   job->state = TURBO_C_JOB_STOPPING;
   job->outcome = outcome;
   job->kill_deadline_ms = turbo_c_add_ms_(now, job->options.kill_grace_ms);
@@ -767,6 +789,7 @@ static inline void turbo_c_stop_(TurboCJob *job, TurboCJobOutcome outcome,
       turbo_c_add_ms_(job->kill_deadline_ms, job->options.kill_grace_ms);
   if (kill(-job->pid, SIGTERM) < 0 && errno != ESRCH && !job->error_number)
     job->error_number = errno;
+#endif
 }
 static inline TurboCResult turbo_c_job_cancel(TurboCJob *job, uint64_t now_ms) {
   if (!job || job->state == TURBO_C_JOB_IDLE || now_ms < job->last_now_ms)
@@ -777,6 +800,7 @@ static inline TurboCResult turbo_c_job_cancel(TurboCJob *job, uint64_t now_ms) {
   return TURBO_C_OK;
 }
 static inline void turbo_c_drain_(TurboCJob *job) {
+#ifndef TURBO_C_NO_HOST
   char bytes[4096];
   size_t budget = TURBO_C_DRAIN_BYTES;
   while (job->pipe_fd >= 0 && budget) {
@@ -808,6 +832,9 @@ static inline void turbo_c_drain_(TurboCJob *job) {
       break;
     }
   }
+#else
+  (void)job;
+#endif
 }
 /* Each call has a fixed read budget and only nonblocking child observation.
  * WNOWAIT holds the leader's PID until group cleanup: no reused-PGID signal.
@@ -815,6 +842,13 @@ static inline void turbo_c_drain_(TurboCJob *job) {
  * SIGKILL may not complete promptly for an OS-stalled child; BUSY ownership
  * remains explicit instead of discarding its PID or blocking the UI. */
 static inline TurboCResult turbo_c_job_poll(TurboCJob *job, uint64_t now_ms) {
+#ifdef TURBO_C_NO_HOST
+  if (!job || job->state == TURBO_C_JOB_IDLE || now_ms < job->last_now_ms)
+    return TURBO_C_INVALID_ARGUMENT;
+  if (job->state == TURBO_C_JOB_DONE)
+    return TURBO_C_OK;
+  return TURBO_C_UNSUPPORTED;
+#else
   siginfo_t info;
   int status;
   pid_t waited;
@@ -881,6 +915,7 @@ static inline TurboCResult turbo_c_job_poll(TurboCJob *job, uint64_t now_ms) {
     }
   }
   return TURBO_C_OK;
+#endif
 }
 /* Return the next scheduling deadline; keep normal live jobs polling for
  * output as well. Do not busy-loop once a deadline has already been handled. */
@@ -1030,6 +1065,7 @@ static inline void turbo_c_remove_tree_(const char *path, unsigned depth) {
   (void)rmdir(path);
 }
 
+#ifndef TURBO_C_NO_HOST
 static inline pid_t turbo_c_clipboard_spawn_(int pfd[2], bool write_mode) {
   pid_t pid;
   if (pipe(pfd) < 0)
@@ -1132,4 +1168,16 @@ static inline size_t turbo_c_clipboard_paste(char *dst, size_t cap) {
   dst[total] = '\0';
   return total;
 }
+#else
+static inline bool turbo_c_clipboard_copy(const char *src, size_t len) {
+  (void)src;
+  (void)len;
+  return false;
+}
+static inline size_t turbo_c_clipboard_paste(char *dst, size_t cap) {
+  if (dst && cap)
+    dst[0] = '\0';
+  return 0;
+}
+#endif
 #endif

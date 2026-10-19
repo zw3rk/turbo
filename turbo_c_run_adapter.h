@@ -21,6 +21,7 @@ typedef struct {
 
 /* The parent is in the background while the program owns the terminal. POSIX
  * permits foreground handback/termios restoration with SIGTTOU blocked. */
+#ifndef TURBO_C_NO_HOST
 static inline int turbo_c_run_foreground_(int fd, pid_t group) {
   sigset_t blocked, previous;
   int result, error;
@@ -35,7 +36,13 @@ static inline int turbo_c_run_foreground_(int fd, pid_t group) {
   errno = error;
   return result;
 }
+#endif
 static inline TurboCResult turbo_c_run_restore_(TurboCRun *run) {
+#ifdef TURBO_C_NO_HOST
+  if (!run)
+    return TURBO_C_INVALID_ARGUMENT;
+  return run->terminal_fd < 0 ? TURBO_C_OK : TURBO_C_UNSUPPORTED;
+#else
   sigset_t blocked, previous;
   int error = 0;
   if (run->restored || run->terminal_fd < 0)
@@ -59,9 +66,11 @@ static inline TurboCResult turbo_c_run_restore_(TurboCRun *run) {
   }
   run->restored = 1;
   return TURBO_C_OK;
+#endif
 }
 /* The single-threaded sample normally ignores SIGPIPE already. Keep the gate
  * safe for independent callers too, and restore their exact disposition. */
+#ifndef TURBO_C_NO_HOST
 static inline int turbo_c_run_gate_(int fd) {
   struct sigaction ignored, previous;
   ssize_t count;
@@ -87,11 +96,20 @@ static inline void turbo_c_run_child_error_(int fd, int error) {
   } while (count < 0 && errno == EINTR);
   _exit(127);
 }
+#endif
 
 /* The child cannot exec/read the terminal until the parent owns its group and
  * assigns foreground access. Exact execv has no PATH or shell fallback. */
 static inline TurboCResult
 turbo_c_run_start(TurboCRun *run, const char *executable, uint64_t now_ms) {
+#ifdef TURBO_C_NO_HOST
+  if (!run || !turbo_c_path_valid_(executable))
+    return TURBO_C_INVALID_ARGUMENT;
+  if (run->job.state != TURBO_C_JOB_IDLE || run->terminal_fd >= 0)
+    return TURBO_C_BUSY;
+  (void)now_ms;
+  return TURBO_C_UNSUPPORTED;
+#else
   TurboCRun value = TURBO_C_RUN_INIT;
   int gate[2] = {-1, -1}, errors[2] = {-1, -1}, error = 0;
   pid_t child;
@@ -207,6 +225,7 @@ failed:
   turbo_c_close_fd_(&value.terminal_fd);
   errno = error;
   return TURBO_C_IO_ERROR;
+#endif
 }
 /* Retain ordinary program output until acknowledgement. Prompt ticks never
  * block: /dev/tty has its own nonblocking open description, and only bounded
@@ -214,6 +233,12 @@ failed:
  * shutdown path. The saved terminal state is restored before reopening. */
 static inline TurboCResult turbo_c_run_prompt_begin(TurboCRun *run,
                                                     const char *status) {
+#ifdef TURBO_C_NO_HOST
+  if (!run || !status || run->job.state != TURBO_C_JOB_DONE ||
+      run->terminal_fd < 0 || !run->restored)
+    return TURBO_C_INVALID_ARGUMENT;
+  return TURBO_C_UNSUPPORTED;
+#else
   struct termios prompt;
   int flags, length;
   if (!run || !status || run->job.state != TURBO_C_JOB_DONE ||
@@ -235,9 +260,16 @@ static inline TurboCResult turbo_c_run_prompt_begin(TurboCRun *run,
       tcsetattr(run->terminal_fd, TCSANOW, &prompt) < 0)
     return TURBO_C_IO_ERROR;
   return TURBO_C_OK;
+#endif
 }
 static inline TurboCResult turbo_c_run_prompt_poll(TurboCRun *run,
                                                    int *acknowledged) {
+#ifdef TURBO_C_NO_HOST
+  if (!run || !acknowledged || run->terminal_fd < 0 || !run->prompt_len)
+    return TURBO_C_INVALID_ARGUMENT;
+  *acknowledged = 0;
+  return TURBO_C_UNSUPPORTED;
+#else
   unsigned char bytes[64];
   ssize_t count;
   size_t i;
@@ -263,8 +295,17 @@ static inline TurboCResult turbo_c_run_prompt_poll(TurboCRun *run,
     if (bytes[i] == '\r' || bytes[i] == '\n' || bytes[i] == 27 || bytes[i] == 3)
       *acknowledged = 1;
   return TURBO_C_OK;
+#endif
 }
 static inline TurboCResult turbo_c_run_poll(TurboCRun *run, uint64_t now_ms) {
+#ifdef TURBO_C_NO_HOST
+  (void)now_ms;
+  if (!run || run->job.state == TURBO_C_JOB_IDLE)
+    return TURBO_C_INVALID_ARGUMENT;
+  if (run->job.state == TURBO_C_JOB_DONE)
+    return TURBO_C_OK;
+  return TURBO_C_UNSUPPORTED;
+#else
   siginfo_t info;
   if (!run || run->job.state == TURBO_C_JOB_IDLE)
     return TURBO_C_INVALID_ARGUMENT;
@@ -294,10 +335,20 @@ static inline TurboCResult turbo_c_run_poll(TurboCRun *run, uint64_t now_ms) {
   (void)turbo_c_job_poll(&run->job, now_ms);
   return run->job.state == TURBO_C_JOB_DONE ? turbo_c_run_restore_(run)
                                             : TURBO_C_OK;
+#endif
 }
 /* Never discard a live PID. A post-reap restoration error is explicit; close
  * the terminal reference only after the caller has decided to stop the app. */
 static inline TurboCResult turbo_c_run_release(TurboCRun *run) {
+#ifdef TURBO_C_NO_HOST
+  if (!run)
+    return TURBO_C_INVALID_ARGUMENT;
+  if (run->job.pid > 0 || run->job.state == TURBO_C_JOB_RUNNING ||
+      run->job.state == TURBO_C_JOB_STOPPING)
+    return TURBO_C_BUSY;
+  *run = TURBO_C_RUN_INIT;
+  return TURBO_C_OK;
+#else
   TurboCResult restored;
   if (!run)
     return TURBO_C_INVALID_ARGUMENT;
@@ -309,5 +360,6 @@ static inline TurboCResult turbo_c_run_release(TurboCRun *run) {
   turbo_c_close_fd_(&run->terminal_fd);
   *run = TURBO_C_RUN_INIT;
   return restored;
+#endif
 }
 #endif

@@ -27,13 +27,21 @@ async function loadPlaywright() {
   const requested = process.env.PLAYWRIGHT_MODULE;
   const candidates = requested ? [requested] : ["playwright", "playwright-core"];
   const require = createRequire(import.meta.url);
+  let lastError;
   for (const candidate of candidates) {
     try {
       const path = require.resolve(candidate);
-      return await import(pathToFileURL(path).href);
-    } catch {}
+      const loaded = await import(pathToFileURL(path).href);
+      const api = loaded.chromium?.launch ? loaded : loaded.default;
+      if (api?.chromium?.launch) return api;
+      throw new Error(`Resolved ${candidate} at ${path}, but it does not expose chromium.launch through either ESM or CommonJS exports.`);
+    } catch (error) {
+      lastError = error;
+      if (requested) throw error;
+    }
   }
-  throw new Error("Playwright is unavailable. Run this check inside the pinned web Nix shell or set PLAYWRIGHT_MODULE to its Node entry point.");
+  const detail = lastError ? ` Last resolution error: ${lastError.message}` : "";
+  throw new Error(`Playwright is unavailable. Run this check inside the pinned web Nix shell or set PLAYWRIGHT_MODULE to its Node entry point.${detail}`);
 }
 
 function contentType(path) {

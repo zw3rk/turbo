@@ -76,10 +76,11 @@ function contentType(path) {
 
 async function startServer({ assetFailure = "" } = {}) {
   const requests = [];
+  let currentAssetFailure = assetFailure;
   const server = createServer(async (request, response) => {
     const url = new URL(request.url || "/", "http://localhost");
     let pathname = decodeURIComponent(url.pathname);
-    requests.push({ pathname, status: 0 });
+    requests.push({ pathname, status: 0, assetFailure: currentAssetFailure });
     const record = requests.at(-1);
     if (pathname === "/__hold") {
       record.status = 200;
@@ -87,8 +88,15 @@ async function startServer({ assetFailure = "" } = {}) {
       response.end("<!doctype html><title>Turbo test hold page</title><p>Hold page</p>");
       return;
     }
-    if (assetFailure === "js" && pathname === "/turbo/turbo_c.js" || assetFailure === "wasm" && pathname === "/turbo/turbo_c.wasm") {
+    if (currentAssetFailure === "js" && pathname === "/turbo/turbo_c.js" || currentAssetFailure === "wasm" && pathname === "/turbo/turbo_c.wasm") {
       record.status = 404; response.writeHead(404, { "content-type": "text/plain; charset=utf-8" }); response.end("preview asset intentionally unavailable"); return;
+    }
+    if (currentAssetFailure === "corrupt-wasm" && pathname === "/turbo/turbo_c.wasm") {
+      const corrupt = "not a WebAssembly module";
+      record.status = 200;
+      response.writeHead(200, { "content-type": "application/wasm", "content-length": Buffer.byteLength(corrupt), "cache-control": "no-cache" });
+      response.end(corrupt);
+      return;
     }
     let file;
     if (pathname === "/turbo/turbo_c.js" || pathname === "/turbo/turbo_c.wasm") {
@@ -119,6 +127,7 @@ async function startServer({ assetFailure = "" } = {}) {
   return {
     base: `http://127.0.0.1:${address.port}`,
     requests,
+    setAssetFailure: value => { currentAssetFailure = value; },
     close: () => new Promise((resolveClose, reject) => {
       server.close(error => error ? reject(error) : resolveClose());
       server.closeAllConnections?.();
@@ -422,14 +431,35 @@ async function failureSmoke(browser, assetFailure) {
   try {
     context = await browser.newContext({ viewport: { width: 900, height: 620 } });
     const page = await context.newPage();
+    if (assetFailure === "no-wasm") {
+      await page.addInitScript(() => {
+        Object.defineProperty(window, "WebAssembly", { configurable: true, value: undefined });
+      });
+    }
     const response = await page.goto(`${server.base}/turbo/?test=1`, { waitUntil: "domcontentloaded", timeout: timeoutMs });
     assert.equal(response?.status(), 200);
     await page.waitForFunction(() => {
       const status = document.querySelector("#status");
       return status && !status.hidden && status.textContent.includes("Preview unavailable") && !document.querySelector("#restart").hidden;
     }, null, { timeout: timeoutMs });
-    const target = assetFailure === "js" ? "/turbo/turbo_c.js" : "/turbo/turbo_c.wasm";
-    assert.ok(server.requests.some(item => item.pathname === target && item.status === 404), `intentional ${assetFailure} failure reached the page`);
+    if (assetFailure === "corrupt-wasm") {
+      assert.ok(server.requests.some(item => item.pathname === "/turbo/turbo_c.wasm" && item.status === 200 && item.assetFailure === "corrupt-wasm"), "the server returned corrupt Wasm with a successful HTTP status");
+      const failureText = await page.locator("#status").innerText();
+      assert.match(failureText, /WebAssembly|Wasm|preview/i, "instantiation failure has useful visible context");
+      server.setAssetFailure("");
+      await page.locator("#restart").click();
+      await page.waitForFunction(() => window.__turboPreview?.ready === true, null, { timeout: timeoutMs });
+      const probe = await page.evaluate(() => window.__turboPreview.probe());
+      assert.match(probe.document, /#include|main\s*\(/, "retry loads and starts the genuine Turbo C module");
+      assertIdle(probe, "genuine module retry");
+      assert.ok(server.requests.some(item => item.pathname === "/turbo/turbo_c.wasm" && item.status === 200 && item.assetFailure === ""), "retry fetched the genuine Wasm after the corrupt response");
+    } else if (assetFailure === "no-wasm") {
+      assert.match(await page.locator("#status").innerText(), /WebAssembly|Wasm/i, "unsupported WebAssembly has a useful visible diagnostic");
+      assert.ok(server.requests.some(item => item.pathname === "/turbo/turbo_c.js" && item.status === 200), "the unsupported feature was exercised through the actual loader");
+    } else {
+      const target = assetFailure === "js" ? "/turbo/turbo_c.js" : "/turbo/turbo_c.wasm";
+      assert.ok(server.requests.some(item => item.pathname === target && item.status === 404), `intentional ${assetFailure} failure reached the page`);
+    }
   } finally {
     try {
       if (context) await boundedClose(() => context.close(), "browser context");
@@ -447,6 +477,8 @@ try {
   await normalSmoke(browser);
   await failureSmoke(browser, "js");
   await failureSmoke(browser, "wasm");
+  await failureSmoke(browser, "corrupt-wasm");
+  await failureSmoke(browser, "no-wasm");
 } finally {
   await closeBrowser(browser, browserServer);
 }

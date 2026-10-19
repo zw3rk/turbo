@@ -530,6 +530,7 @@ class Samples(unittest.TestCase):
                     os.write(fd, b"how does memory management and formatting work across multiple lines\r")
                     self.assertTrue(wait(lambda: b"looks" in wire and b"good" in wire))
                     self.assertTrue(wait(lambda: b">" in wire and b"memory" in wire))
+                    self.assertTrue(wait(lambda: b"[>You]" in wire and b"[Ed]" in wire))
                     if name == "turbo_c":
                         os.write(fd, b"\xe2\x89\x88")  # macOS Option-X (≈)
                     else:

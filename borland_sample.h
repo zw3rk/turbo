@@ -146,6 +146,19 @@ typedef struct SampleWorkbenchProfile {
   bool has_toolchain;
 } SampleWorkbenchProfile;
 #endif
+typedef enum {
+  SAMPLE_ED_ROLE_USER = 0,
+  SAMPLE_ED_ROLE_ASSISTANT = 1
+} SampleEdRole;
+
+typedef struct {
+  SampleEdRole role;
+  char text[1024];
+  size_t len;
+} SampleEdTurn;
+
+enum { SAMPLE_ED_TURNS_CAP = 16 };
+
 typedef struct {
   bool used, input_focused, config_visible;
   int config_field;
@@ -158,6 +171,8 @@ typedef struct {
   char cfg_buf[3][256];
   size_t cfg_len[3];
   char provider[32], endpoint[256], model[128], key_env[64];
+  SampleEdTurn turns[SAMPLE_ED_TURNS_CAP];
+  size_t turn_count;
 } SampleEdState;
 typedef struct {
   bool visible;
@@ -703,6 +718,8 @@ static inline char sample_macos_option_key_(uint32_t cp) {
     return 'x';
   case 0x00BAu:
     return '0';
+  case 0x00A1u:
+    return '1';
   case 0x00B5u:
     return 'm';
   case 0x0192u:

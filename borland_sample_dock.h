@@ -216,6 +216,47 @@ static size_t sample_ed_wrap_lines_(const char *text, size_t len,
   return count;
 }
 
+static size_t sample_utf8_cols_(const char *s, size_t len) {
+  size_t off = 0, cols = 0;
+  if (!s || !len)
+    return 0;
+  while (off < len) {
+    size_t n = timui_grapheme_next(s, len, off);
+    if (n <= off)
+      break;
+    int w = timui_grapheme_width(s + off, n - off);
+    if (w > 0)
+      cols += (size_t)w;
+    off = n;
+  }
+  return cols;
+}
+
+typedef struct {
+  SampleEdRole role;
+  const char *text;
+  size_t len;
+} SampleEdDisplayTurn;
+
+static void sample_ed_push_turn_(SampleApp *app, SampleEdRole role,
+                                 const char *text, size_t len) {
+  SampleEdTurn *turn;
+  size_t copy_len;
+  if (!app || !text || len == 0)
+    return;
+  if (app->ed.turn_count >= SAMPLE_ED_TURNS_CAP) {
+    memmove(&app->ed.turns[0], &app->ed.turns[1],
+            (SAMPLE_ED_TURNS_CAP - 1u) * sizeof(SampleEdTurn));
+    app->ed.turn_count = SAMPLE_ED_TURNS_CAP - 1u;
+  }
+  turn = &app->ed.turns[app->ed.turn_count++];
+  turn->role = role;
+  copy_len = len < sizeof(turn->text) - 1u ? len : sizeof(turn->text) - 1u;
+  memcpy(turn->text, text, copy_len);
+  turn->text[copy_len] = '\0';
+  turn->len = copy_len;
+}
+
 static TimuiRect sample_ed_input_rect_(const SampleApp *app, TimuiRect pane,
                                        size_t *starts, size_t *lens,
                                        size_t max_lines, size_t *out_lines,
@@ -335,15 +376,16 @@ static int sample_dock_paint_(SampleApp *app, TimuiFrame *frame) {
                     title.style);
     sample_dock_glyphs_(cells, l->right.separator, &glyphs->vertical,
                         rule.style);
-    if ((app->ed.used || app->ed.input_focused || app->run_supported) &&
+    if ((app->ed.used || app->ed.input_focused || app->run_supported ||
+         app->tty_session) &&
         pane.h > 1 && pane.w > 2) {
       size_t input_rows = 1;
       size_t in_starts[64], in_lens[64];
       size_t in_lines = 0;
       TimuiRect box = sample_ed_input_rect_(app, pane, in_starts, in_lens, 64,
                                             &in_lines, &input_rows);
-      int history_bottom = box.h > 0 ? box.y : pane.y + pane.h;
-      int history_top = pane.y + 1;
+      int chat_top = pane.y + 1;
+      int chat_bot = box.h > 0 ? box.y : (pane.y + pane.h);
       if (pane.w > 6) {
         char status_buf[160];
         const char *status_str;
@@ -360,39 +402,110 @@ static int sample_dock_paint_(SampleApp *app, TimuiFrame *frame) {
         sample_draw_text_clipped_(cells, pane.x + 3, pane.y, status_str, slen,
                                   (size_t)(pane.w - 3), title.style);
       }
-      if (app->ed.query[0]) {
-        char qbuf[sizeof(app->ed.query) + 4];
-        int qn = snprintf(qbuf, sizeof qbuf, "> %s", app->ed.query);
-        if (qn > 0 && history_top < history_bottom) {
-          sample_draw_text_clipped_(cells, pane.x + 1, history_top, qbuf,
-                                    (size_t)qn, (size_t)(pane.w - 2),
-                                    surface.style);
+      SampleEdDisplayTurn disp_turns[32];
+      size_t disp_count = 0;
+      size_t t;
+      if (app->ed.turn_count > 0) {
+        for (t = 0; t < app->ed.turn_count && disp_count < 32; ++t) {
+          disp_turns[disp_count].role = app->ed.turns[t].role;
+          disp_turns[disp_count].text = app->ed.turns[t].text;
+          disp_turns[disp_count].len = app->ed.turns[t].len;
+          disp_count++;
         }
-        ++history_top;
+      } else {
+        if (app->ed.query[0]) {
+          disp_turns[disp_count].role = SAMPLE_ED_ROLE_USER;
+          disp_turns[disp_count].text = app->ed.query;
+          disp_turns[disp_count].len = strlen(app->ed.query);
+          disp_count++;
+        }
+        if (app->ed.len > 0 && app->ed.job.state != TURBO_C_JOB_RUNNING) {
+          disp_turns[disp_count].role = SAMPLE_ED_ROLE_ASSISTANT;
+          disp_turns[disp_count].text = app->ed.text;
+          disp_turns[disp_count].len = app->ed.len;
+          disp_count++;
+        }
       }
-      if (history_bottom > history_top) {
-        if (app->ed.len == 0 && app->ed.job.state == TURBO_C_JOB_RUNNING) {
-          static const char waiting[] = "Waiting for opencode...";
-          sample_draw_text_clipped_(cells, pane.x + 1, history_top, waiting,
-                                    sizeof(waiting) - 1u, (size_t)(pane.w - 2),
-                                    surface.style);
-        } else if (app->ed.len > 0) {
-          size_t max_rows = (size_t)(history_bottom - history_top);
-          size_t max_cols = (size_t)(pane.w - 2);
+      if (app->ed.job.state == TURBO_C_JOB_RUNNING && disp_count < 32) {
+        const char *ptext = app->ed.len > 0 ? app->ed.text : "Thinking...";
+        disp_turns[disp_count].role = SAMPLE_ED_ROLE_ASSISTANT;
+        disp_turns[disp_count].text = ptext;
+        disp_turns[disp_count].len = strlen(ptext);
+        disp_count++;
+      }
+      if (pane.w >= 14 && chat_bot > chat_top) {
+        int cur_bot = chat_bot;
+        int i;
+        for (i = (int)disp_count - 1; i >= 0 && cur_bot > chat_top; --i) {
+          const char *t_ptr = disp_turns[i].text;
+          size_t t_len = disp_turns[i].len;
+          int max_in_w = pane.w - 6;
+          if (max_in_w < 4)
+            max_in_w = 4;
           size_t starts[64], lens[64];
-          size_t total = sample_ed_wrap_lines_(app->ed.text, app->ed.len,
-                                               max_cols, starts, lens, 64);
-          size_t visible = total > max_rows ? max_rows : total;
-          size_t skip = total > max_rows ? total - max_rows : 0;
-          size_t r;
-          for (r = 0; r < visible; ++r) {
-            size_t idx = skip + r;
-            if (idx < total && lens[idx] > 0) {
-              sample_draw_text_clipped_(cells, pane.x + 1, history_top + (int)r,
-                                        app->ed.text + starts[idx], lens[idx],
-                                        max_cols, surface.style);
-            }
+          size_t nlines = sample_ed_wrap_lines_(t_ptr, t_len, (size_t)max_in_w,
+                                                starts, lens, 64);
+          if (nlines == 0) {
+            starts[0] = 0;
+            lens[0] = 0;
+            nlines = 1;
           }
+          size_t max_lw = 6;
+          size_t k;
+          for (k = 0; k < nlines; ++k) {
+            size_t lw = sample_utf8_cols_(t_ptr + starts[k], lens[k]);
+            if (lw > max_lw)
+              max_lw = lw;
+          }
+          int bw = (int)max_lw + 4;
+          if (bw < 10)
+            bw = 10;
+          if (bw > pane.w - 2)
+            bw = pane.w - 2;
+          int bh = (int)nlines + 2;
+
+          TimuiStyle status_style = surface.style;
+          TimuiStyle bdr_st, txt_st;
+          TimuiStr badge;
+          int bx;
+          bool is_user = (disp_turns[i].role == SAMPLE_ED_ROLE_USER);
+          if (is_user) {
+            bx = pane.x + pane.w - 1 - bw;
+            bdr_st = (TimuiStyle){0x55ffffu, status_style.bg, 0};
+            txt_st = (TimuiStyle){0xffffffu, status_style.bg, 0};
+            badge = (TimuiStr){"[>You]", 6};
+          } else {
+            bx = pane.x + 1;
+            bdr_st = status_style;
+            txt_st = status_style;
+            badge = (TimuiStr){"[Ed]", 4};
+          }
+
+          int avail_h = cur_bot - chat_top;
+          if (avail_h < 3)
+            break;
+          int draw_h = bh <= avail_h ? bh : avail_h;
+          int by = cur_bot - draw_h;
+          size_t show_lines = (size_t)(draw_h - 2);
+          size_t skip = nlines > show_lines ? nlines - show_lines : 0;
+          sample_draw_box_(cells, (TimuiRect){bx, by, bw, draw_h}, glyphs,
+                           bdr_st, &status_style, badge);
+          timui_draw_text(cells, is_user ? (bx + bw - 2) : (bx + 1),
+                          by + draw_h - 1,
+                          (TimuiStr){app->args.ascii ? (is_user ? "v" : "^")
+                                                     : (is_user ? "◤" : "◥"),
+                                     app->args.ascii ? 1 : 3},
+                          bdr_st);
+          for (k = 0; k < show_lines; ++k) {
+            size_t idx = skip + k;
+            if (lens[idx] > 0)
+              sample_draw_text_clipped_(cells, bx + 2, by + 1 + (int)k,
+                                        t_ptr + starts[idx], lens[idx],
+                                        (size_t)(bw - 4), txt_st);
+          }
+          cur_bot -= draw_h;
+          if (draw_h < bh)
+            break;
         }
       }
       if (box.w > 0 && box.h >= 3) {
@@ -638,6 +751,8 @@ static void sample_ed_poll_(SampleApp *app) {
       memcpy(app->ed.text, no_resp, sizeof(no_resp));
       app->ed.len = sizeof(no_resp) - 1u;
     }
+    sample_ed_push_turn_(app, SAMPLE_ED_ROLE_ASSISTANT, app->ed.text,
+                         app->ed.len);
     if (turbo_c_job_release(&app->ed.job) != TURBO_C_OK)
       return;
     timui_request_redraw(app->ui);
@@ -660,6 +775,8 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
 
   (void)borland_sample_printable(raw_query, raw_len, app->ed.query,
                                  sizeof app->ed.query);
+  sample_ed_push_turn_(app, SAMPLE_ED_ROLE_USER, app->ed.query,
+                       strlen(app->ed.query));
 
   if (model) {
     SampleFile *f = NULL;

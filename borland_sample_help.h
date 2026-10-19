@@ -54,7 +54,7 @@ static int sample_help_(SampleApp *app, SampleModel *model,
         "  --- Compiler, Run & Docks --------------------------------------\n"
         "  F9 / Alt-F9 Compile / Make       Ctrl-F9     %s\n"
         "  Alt-0       Workspace dock       Alt-M       Messages dock\n"
-        "  Alt-E       Ed AI dock           Alt-A       Ask Ed\n"
+        "  Alt-1       Ed AI dock           Alt-A       Ask Ed\n"
         "%s",
         prof->has_toolchain ? "Build & Run program"
                             : "Run (toolchain required)",
@@ -91,7 +91,7 @@ static int sample_help_(SampleApp *app, SampleModel *model,
         "%s"
         "%sF11/F12 Undo/Redo are sample extensions.\n"
         "Reopen: File menu. Cancel compiler: Compile menu.\n"
-        "Alt-0 Workspace / Alt-E Ed / Alt-M Messages toggle docks.\n"
+        "Alt-0 Workspace / Alt-1 Ed / Alt-M Messages toggle docks.\n"
         "Alt-A Ask Ed (OpenCode deepseek-v4.1-flash-free).\n"
         "Alt-F/S/C/W/H or F10 opens menus; [x]/Alt-F3/Esc closes dialogs.\n"
         "Use arrows/PgUp/PgDn to scroll this Help.\n",

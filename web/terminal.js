@@ -78,6 +78,10 @@ function loadClassicScript(url) {
 async function getModule() {
   if (!modulePromise) {
     modulePromise = (async () => {
+      if (typeof WebAssembly !== "object" || typeof WebAssembly.instantiate !== "function" ||
+          typeof WebAssembly.Memory !== "function" || typeof WebAssembly.RuntimeError !== "function") {
+        throw new Error("This browser does not support WebAssembly.");
+      }
       await loadClassicScript("./turbo_c.js");
       if (typeof globalThis.TurboC !== "function") throw new Error("The Wasm loader did not provide the TurboC factory.");
       moduleInstance = await globalThis.TurboC();

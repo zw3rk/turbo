@@ -454,8 +454,8 @@ async function failureSmoke(browser, assetFailure) {
       assertIdle(probe, "genuine module retry");
       assert.ok(server.requests.some(item => item.pathname === "/turbo/turbo_c.wasm" && item.status === 200 && item.assetFailure === ""), "retry fetched the genuine Wasm after the corrupt response");
     } else if (assetFailure === "no-wasm") {
-      assert.match(await page.locator("#status").innerText(), /WebAssembly|Wasm/i, "unsupported WebAssembly has a useful visible diagnostic");
-      assert.ok(server.requests.some(item => item.pathname === "/turbo/turbo_c.js" && item.status === 200), "the unsupported feature was exercised through the actual loader");
+      assert.match(await page.locator("#status").innerText(), /This browser does not support WebAssembly\./, "unsupported WebAssembly has a specific visible diagnostic");
+      assert.ok(!server.requests.some(item => item.pathname === "/turbo/turbo_c.js" || item.pathname === "/turbo/turbo_c.wasm"), "unsupported feature detection avoids loading the generated module");
     } else {
       const target = assetFailure === "js" ? "/turbo/turbo_c.js" : "/turbo/turbo_c.wasm";
       assert.ok(server.requests.some(item => item.pathname === target && item.status === 404), `intentional ${assetFailure} failure reached the page`);

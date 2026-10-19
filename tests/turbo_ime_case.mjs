@@ -1,0 +1,135 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
+
+import assert from "node:assert/strict";
+
+const probe = (page) => page.evaluate(() => window.__turboPreview.probe());
+
+function occurrences(text, needle) {
+  return text.split(needle).length - 1;
+}
+
+export async function checkIme(page) {
+  /* This covers Chromium's native IME protocol path, not a physical OS IME. */
+  const editor = page.locator("#editor-input");
+  await editor.focus();
+  assert.equal(await editor.evaluate((element) => document.activeElement === element), true,
+    "the browser IME path needs the real editor textarea focused");
+
+  const initial = await probe(page);
+  const nonce = Date.now().toString(36);
+  const committed = `日本語IME-${nonce}`;
+  const draftOne = `候補一-${nonce}`;
+  const draftTwo = `候補二-${nonce}`;
+  const enterDraft = `確定候補-${nonce}`;
+  const session = await page.context().newCDPSession(page);
+
+  await page.evaluate(() => {
+    const editorElement = document.querySelector("#editor-input");
+    const audit = { composing: false, events: [] };
+    const start = () => { audit.composing = true; };
+    const end = () => { audit.composing = false; };
+    const keydown = (event) => {
+      if (event.key === "Enter") {
+        audit.events.push({
+          key: event.key,
+          isComposing: event.isComposing,
+          composing: audit.composing,
+        });
+      }
+    };
+    editorElement.addEventListener("compositionstart", start, true);
+    editorElement.addEventListener("compositionend", end, true);
+    editorElement.addEventListener("keydown", keydown, true);
+    window.__turboImeAudit = { audit, editorElement, start, end, keydown };
+  });
+
+  try {
+    const baseDocument = initial.document;
+    await session.send("Input.imeSetComposition", {
+      text: draftOne, selectionStart: draftOne.length, selectionEnd: draftOne.length,
+    });
+    await session.send("Input.imeSetComposition", {
+      text: draftTwo, selectionStart: draftTwo.length, selectionEnd: draftTwo.length,
+    });
+
+    const whileComposing = await probe(page);
+    assert.equal(whileComposing.document, baseDocument,
+      "IME candidate updates must stay in the textarea until committed");
+    assert.equal(occurrences(whileComposing.document, draftOne), 0);
+    assert.equal(occurrences(whileComposing.document, draftTwo), 0);
+
+    await session.send("Input.imeSetComposition", {
+      text: committed, selectionStart: committed.length, selectionEnd: committed.length,
+    });
+    await session.send("Input.insertText", { text: committed });
+    await page.waitForFunction((text) => {
+      return window.__turboPreview.probe().document.includes(text);
+    }, committed);
+    let afterCommit = await probe(page);
+    assert.equal(occurrences(afterCommit.document, committed), 1,
+      "the committed Japanese text must reach the C editor exactly once");
+    assert.equal(occurrences(afterCommit.document, draftOne), 0);
+    assert.equal(occurrences(afterCommit.document, draftTwo), 0);
+
+    /* An independent browser text insertion with identical contents must not
+     * be mistaken for a delayed duplicate from the preceding composition. */
+    await session.send("Input.dispatchKeyEvent", {
+      type: "keyDown", key: "ArrowLeft", code: "ArrowLeft",
+      windowsVirtualKeyCode: 37, nativeVirtualKeyCode: 37,
+    });
+    await session.send("Input.dispatchKeyEvent", {
+      type: "keyUp", key: "ArrowLeft", code: "ArrowLeft",
+      windowsVirtualKeyCode: 37, nativeVirtualKeyCode: 37,
+    });
+    await session.send("Input.insertText", { text: committed });
+    await page.waitForFunction(({ text, count }) => {
+      const documentText = window.__turboPreview.probe().document;
+      return documentText.split(text).length - 1 === count;
+    }, { text: committed, count: 2 });
+    afterCommit = await probe(page);
+    assert.equal(occurrences(afterCommit.document, committed), 2,
+      "a later identical browser text insertion must be accepted as new input");
+
+    const beforeEnter = await probe(page);
+    await session.send("Input.imeSetComposition", {
+      text: enterDraft, selectionStart: enterDraft.length, selectionEnd: enterDraft.length,
+    });
+    const beforeEnterKey = await probe(page);
+    assert.equal(beforeEnterKey.document, beforeEnter.document,
+      "the Enter scenario must begin with an uncommitted composition");
+
+    await session.send("Input.dispatchKeyEvent", {
+      type: "keyDown", key: "Enter", code: "Enter",
+      windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
+    });
+    await session.send("Input.dispatchKeyEvent", {
+      type: "keyUp", key: "Enter", code: "Enter",
+      windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
+    });
+    await page.waitForFunction(() => window.__turboImeAudit.audit.events.length > 0);
+    const enterEvents = await page.evaluate(() => window.__turboImeAudit.audit.events);
+    assert.ok(enterEvents.some((event) => event.isComposing || event.composing),
+      "Chromium must deliver Enter while its textarea composition is active");
+
+    const afterEnter = await probe(page);
+    assert.equal(afterEnter.document.replaceAll(enterDraft, ""), beforeEnterKey.document,
+      "Enter during composition must not run an editor command or insert a newline");
+    assert.ok(occurrences(afterEnter.document, enterDraft) <= 1,
+      "Enter may commit the active candidate at most once");
+    assert.deepEqual(afterEnter.jobs, beforeEnterKey.jobs,
+      "Enter during composition must not trigger a C editor job");
+    assert.equal(afterEnter.status, beforeEnterKey.status,
+      "Enter during composition must not change the editor status");
+  } finally {
+    await page.evaluate(() => {
+      const tracked = window.__turboImeAudit;
+      if (!tracked) return;
+      tracked.editorElement.removeEventListener("compositionstart", tracked.start, true);
+      tracked.editorElement.removeEventListener("compositionend", tracked.end, true);
+      tracked.editorElement.removeEventListener("keydown", tracked.keydown, true);
+      delete window.__turboImeAudit;
+    });
+    await session.detach();
+  }
+}

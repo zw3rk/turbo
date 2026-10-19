@@ -340,7 +340,7 @@ const char *turbo_c_probe(uintptr_t handle) {
   TimuiInputStatus input = {0};
   const char *doc_bytes = "";
   size_t doc_len = 0, used = 0;
-  int workbench_ok, input_debt, search_pending;
+  int capture_active, capture_kind, workbench_ok, input_debt, search_pending;
   if (!session || session->stopped || !session->probe_text || !session->app)
     return NULL;
   app = session->app;
@@ -355,11 +355,15 @@ const char *turbo_c_probe(uintptr_t handle) {
   workbench_ok = app->workbench &&
                  timui_borland_workbench_snapshot(app->workbench, &pending) ==
                      TIMUI_BORLAND_OK;
+  capture_kind = workbench_ok ? (int)pending.workspace.capture.kind : -1;
+  capture_active =
+      !workbench_ok || capture_kind != (int)TIMUI_BORLAND_GESTURE_NONE;
   search_pending = app->search.request != NULL || app->search.ack_pending;
   input_debt = session->ring_used != 0u || input.queued ||
                input.maintenance_pending || app->retry || app->proposal ||
                app->paste_receipt.paste_id != 0u || !workbench_ok ||
                pending.paste.active || pending.paste.draining || search_pending;
+  input_debt = input_debt || capture_active;
   session->probe_text[0] = '\0';
   if (!turbo_c_web_probe_append_(session->probe_text, session->probe_capacity,
                                  &used, "{\"document\":") ||
@@ -374,6 +378,7 @@ const char *turbo_c_probe(uintptr_t handle) {
           "\"ring\":%zu,\"retry\":%s,\"proposal\":%s,"
           "\"paste_receipt\":%s,\"paste_active\":%s,"
           "\"paste_draining\":%s,\"search_pending\":%s,"
+          "\"capture_kind\":%d,\"capture_active\":%s,"
           "\"workbench_ok\":%s,\"debt\":%s},\"status\":",
           turbo_c_web_job_state_(&app->job),
           turbo_c_web_job_state_(&app->ed.job),
@@ -386,7 +391,8 @@ const char *turbo_c_probe(uintptr_t handle) {
           app->paste_receipt.paste_id ? "true" : "false",
           pending.paste.active ? "true" : "false",
           pending.paste.draining ? "true" : "false",
-          search_pending ? "true" : "false", workbench_ok ? "true" : "false",
+          search_pending ? "true" : "false", capture_kind,
+          capture_active ? "true" : "false", workbench_ok ? "true" : "false",
           input_debt ? "true" : "false") ||
       !turbo_c_web_probe_string_(session->probe_text, session->probe_capacity,
                                  &used, app->status, strlen(app->status)) ||

@@ -77,17 +77,28 @@ static void start_and_check(const char *expected, size_t expected_len) {
          session->app->scratch.capacity == 128u * 1024u);
   assert(turbo_c_frame(handle) == 0);
   {
-    const char *probe = turbo_c_probe(handle);
+    TimuiBorlandWorkbench *workbench = session->app->workbench;
+    const char *probe;
     const char *document_prefix = expected_len == 0u ? "\"document\":\"\""
                                   : expected[0] == '#'
                                       ? "\"document\":\"#include <stdio.h>"
                                       : "\"document\":\"int main(void)";
+    probe = turbo_c_probe(handle);
     assert(probe != NULL && strlen(probe) < session->probe_capacity);
     assert(strstr(probe, document_prefix) != NULL);
     assert(strstr(probe, "\"compile\":\"idle\"") != NULL);
     assert(strstr(probe, "\"run_phase\":0") != NULL);
     assert(strstr(probe, "\"workbench_ok\":true") != NULL);
+    assert(strstr(probe, "\"capture_kind\":0") != NULL);
+    assert(strstr(probe, "\"capture_active\":false") != NULL);
     assert(strstr(probe, "\"debt\":false") != NULL);
+    session->app->workbench = NULL;
+    probe = turbo_c_probe(handle);
+    assert(strstr(probe, "\"capture_kind\":-1") != NULL);
+    assert(strstr(probe, "\"capture_active\":true") != NULL);
+    assert(strstr(probe, "\"workbench_ok\":false") != NULL);
+    assert(strstr(probe, "\"debt\":true") != NULL);
+    session->app->workbench = workbench;
   }
   assert(file_text(session->app, text, sizeof text) == expected_len);
   assert(memcmp(text, expected, expected_len) == 0);

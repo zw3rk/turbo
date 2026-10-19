@@ -9,6 +9,20 @@ async function probe(page) {
   return page.evaluate(() => window.__turboPreview.probe());
 }
 
+async function closeWithin(close, label) {
+  let timer;
+  try {
+    await Promise.race([
+      close(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} did not close within ${timeoutMs} ms`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function waitForInputIdle(page, label) {
   await page.waitForFunction(() => {
     const preview = window.__turboPreview;
@@ -42,7 +56,7 @@ async function clickCell(page, x, y) {
   await page.mouse.click(point.x, point.y);
 }
 
-async function caretCell(page) {
+async function caretCell(page, { click = true } = {}) {
   const point = await page.evaluate(() => {
     const canvas = document.querySelector("#terminal");
     const textarea = document.querySelector("#editor-input");
@@ -53,7 +67,7 @@ async function caretCell(page) {
     const cellHeight = rect.height / geometry.rows;
     return { x: caret.left + cellWidth / 2, y: caret.top + cellHeight / 2 };
   });
-  await page.mouse.click(point.x, point.y);
+  if (click) await page.mouse.click(point.x, point.y);
   return point;
 }
 
@@ -122,31 +136,57 @@ async function checkPointerAndRecovery(page, baseline) {
 
   /* The renderer positions its real input host at the C cursor. Clicking that
    * cell exercises CSS-pixel hit testing at the active DPR. */
-  const caret = await editor.boundingBox();
-  assert.ok(caret, "the real editor input host has a caret position");
-  await caretCell(page);
+  await press(page, "Control+End");
+  const endCell = await caretCell(page, { click: false });
+  await press(page, "ArrowLeft");
+  await page.mouse.click(endCell.x, endCell.y);
   await insert(page, "P");
   let state = await probe(page);
-  assert.notEqual(state.document, baseline, "a canvas pointer press moves the C caret before typing");
-  assert.equal((state.document.match(/P/g) || []).length,
-    (baseline.match(/P/g) || []).length + 1, "pointer-positioned typing inserts one character");
+  assert.equal(state.document, `${baseline}P`,
+    "clicking the canvas restores the known C caret at document end before typing");
   await press(page, "Control+Z");
   state = await probe(page);
   assert.equal(state.document, baseline, "undo restores the source after the pointer caret check");
 
   const rect = await canvas.boundingBox();
   assert.ok(rect, "the actual terminal canvas is laid out");
+  const beforeMenu = await probe(page);
   await clickCell(page, 2, 0);
   await press(page, "ArrowDown");
-  await press(page, "Escape");
+  await press(page, "Enter");
+  await page.waitForFunction(() => window.__turboPreview?.probe().status === "Saved exact requested snapshot",
+    null, { timeout: timeoutMs });
   state = await probe(page);
-  assert.equal(state.document, baseline, "a canvas click opens and dismisses a menu without editing source");
+  assert.equal(state.document, baseline, "the canvas File menu Save action preserves the C document");
+  assert.notEqual(state.status, beforeMenu.status,
+    "the pointer-opened File menu executes Save and reports its C save receipt");
 
+  await editor.focus();
+  await press(page, "Control+End");
+  await insert(page, "\n".repeat(30));
+  await press(page, "Control+End");
+  for (let index = 0; index < 10; index++) await press(page, "ArrowUp");
+  const wheelBefore = await editor.boundingBox();
+  assert.ok(wheelBefore, "the editor caret remains visible in the long scroll fixture");
+  const wheelGeometry = await page.evaluate(() => window.__turboPreview.geometry);
+  const cellHeight = rect.height / wheelGeometry.rows;
   await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
-  await page.mouse.wheel(0, 120);
+  await page.mouse.wheel(0, -100);
   await waitForInputIdle(page, "wheel input");
+  await page.waitForFunction((expectedY) => {
+    const caret = document.querySelector("#editor-input").getBoundingClientRect();
+    return Math.abs(caret.top - expectedY) >= 1;
+  }, wheelBefore.y, { timeout: timeoutMs, polling: 25 });
+  const wheelAfter = await editor.boundingBox();
+  assert.ok(Math.abs(wheelAfter.y - wheelBefore.y - cellHeight) < 1.5,
+    "a real wheel report scrolls the editor by one row while retaining the caret");
   state = await probe(page);
-  assert.equal(state.document, baseline, "wheel reports scroll without editing source");
+  assert.equal(state.document, `${baseline}${"\n".repeat(30)}`,
+    "wheel scrolling changes the editor viewport without changing document text");
+  await press(page, "Control+End");
+  for (let index = 0; index < 30; index++) await press(page, "Backspace");
+  state = await probe(page);
+  assert.equal(state.document, baseline, "the long wheel fixture is removed cleanly");
 
   /* Drag beyond the canvas, release there, then type at the resulting caret.
    * The later insertion and undo prove the capture was released and the editor
@@ -182,8 +222,11 @@ async function checkPointerAndRecovery(page, baseline) {
    * page; no synthetic blur event is dispatched. */
   const context = page.context();
   const otherPage = await context.newPage();
+  let blurWatcher;
+  let failed = false;
   try {
     await otherPage.goto("about:blank");
+    await page.bringToFront();
     await editor.focus();
     await press(page, "Control+End");
     const start = await page.evaluate(() => {
@@ -199,15 +242,30 @@ async function checkPointerAndRecovery(page, baseline) {
     });
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
-    const blurred = page.evaluate(() => new Promise(resolve => {
-      window.addEventListener("blur", () => resolve(true), { once: true });
-    }));
+    blurWatcher = page.evaluate((timeout) => new Promise(resolve => {
+      const finish = (value) => {
+        clearTimeout(timer);
+        window.removeEventListener("blur", onBlur);
+        resolve(value);
+      };
+      const onBlur = () => finish(true);
+      const timer = setTimeout(() => finish(false), timeout);
+      window.addEventListener("blur", onBlur, { once: true });
+    }), timeoutMs);
     await otherPage.bringToFront();
-    assert.equal(await blurred, true, "switching pages delivers the real browser blur event");
+    assert.equal(await blurWatcher, true, "switching pages delivers the real browser blur event within the deadline");
     await page.bringToFront();
     await waitForInputIdle(page, "window blur release");
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
-    await otherPage.close();
+    await page.mouse.up().catch(() => {});
+    try {
+      await closeWithin(() => otherPage.close(), "blur watcher page");
+    } catch (error) {
+      if (!failed) throw error;
+    }
   }
   await page.bringToFront();
   await editor.focus();
@@ -229,6 +287,7 @@ async function checkDprContexts(page) {
 
   for (const deviceScaleFactor of [1, 2]) {
     const context = await browser.newContext({ viewport, deviceScaleFactor });
+    let failed = false;
     try {
       const dprPage = await context.newPage();
       const response = await dprPage.goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs });
@@ -238,19 +297,27 @@ async function checkDprContexts(page) {
       const actualDpr = await dprPage.evaluate(() => window.devicePixelRatio);
       assert.equal(actualDpr, deviceScaleFactor, `the isolated context actually uses DPR ${deviceScaleFactor}`);
       const baseline = (await probe(dprPage)).document;
-      const caret = await dprPage.locator("#editor-input").boundingBox();
-      assert.ok(caret, `the DPR ${deviceScaleFactor} renderer publishes a caret mapping`);
-      await caretCell(dprPage);
+      await dprPage.locator("#editor-input").focus();
+      await press(dprPage, "Control+End");
+      const endCell = await caretCell(dprPage, { click: false });
+      await press(dprPage, "ArrowLeft");
+      await dprPage.mouse.click(endCell.x, endCell.y);
       await insert(dprPage, "D");
       let state = await probe(dprPage);
-      assert.notEqual(state.document, baseline, `pointer coordinates at DPR ${deviceScaleFactor} reach the C editor`);
-      assert.equal((state.document.match(/D/g) || []).length,
-        (baseline.match(/D/g) || []).length + 1, `DPR ${deviceScaleFactor} pointer typing inserts once`);
+      assert.equal(state.document, `${baseline}D`,
+        `canvas coordinates at DPR ${deviceScaleFactor} restore the known document-end caret`);
       await press(dprPage, "Control+Z");
       state = await probe(dprPage);
       assert.equal(state.document, baseline, `DPR ${deviceScaleFactor} caret editing can be undone exactly`);
+    } catch (error) {
+      failed = true;
+      throw error;
     } finally {
-      await context.close();
+      try {
+        await closeWithin(() => context.close(), `DPR ${deviceScaleFactor} browser context`);
+      } catch (error) {
+        if (!failed) throw error;
+      }
     }
   }
 }

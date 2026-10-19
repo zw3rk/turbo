@@ -35,8 +35,8 @@ async function closeBrowser(browser, browserServer) {
     failure ||= error;
     const child = browserServer.process();
     try {
+      await boundedClose(() => browserServer.kill(), "Chromium browser server kill");
       if (child.exitCode === null && child.signalCode === null) {
-        await boundedClose(() => browserServer.kill(), "Chromium browser server kill");
         await boundedClose(() => new Promise(resolveExit => {
           if (child.exitCode !== null || child.signalCode !== null) return resolveExit();
           child.once("exit", resolveExit);
@@ -361,8 +361,10 @@ async function normalSmoke(browser) {
 
         // The old view is detached after growth. Both reads below reacquire the
         // module's current heap and verify session-owned packed data survived.
-        const retainedFrame = readSnapshot(mod, pointer);
-        if (retainedFrame.generation !== initialFrame.generation) throw new Error("The published snapshot changed during heap growth.");
+        const retainedPointer = mod._turbo_c_snapshot(handle);
+        if (!retainedPointer) throw new Error("The retained snapshot is unavailable after heap growth.");
+        const retainedFrame = readSnapshot(mod, retainedPointer);
+        const retainedSnapshotMatches = JSON.stringify(retainedFrame) === JSON.stringify(initialFrame);
         result = 1;
         pointer = 0;
         for (let i = 0; i < 12 && result === 1; i++) {
@@ -372,14 +374,14 @@ async function normalSmoke(browser) {
         if (result !== 0 || !pointer) throw new Error(`A post-growth frame failed (${result}).`);
         const frame = readSnapshot(mod, pointer);
         const document = readProbe().document;
-        return { grew, cols: frame.cols, rows: frame.rows, generation: frame.generation, retainedGeneration: retainedFrame.generation, initialGeneration: initialFrame.generation, initialDocument, document };
+        return { grew, cols: frame.cols, rows: frame.rows, generation: frame.generation, retainedSnapshotMatches, initialDocument, document };
       } finally {
         if (allocation) mod._free(allocation);
         mod._turbo_c_stop(handle);
       }
     });
     assert.deepEqual([growth.grew, growth.cols, growth.rows], [true, 80, 22], "a live session remains readable after real Wasm heap growth");
-    assert.equal(growth.retainedGeneration, growth.initialGeneration, "the pre-growth published snapshot remains valid through heap growth");
+    assert.equal(growth.retainedSnapshotMatches, true, "the full pre-growth snapshot remains identical through heap growth");
     assert.equal(growth.document, growth.initialDocument, "the C session keeps its document intact through heap growth");
 
     // Back-forward cache may or may not be available in a headless build. If

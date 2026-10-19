@@ -938,8 +938,13 @@ static inline TurboCResult turbo_c_job_release(TurboCJob *job) {
   if (job->state == TURBO_C_JOB_RUNNING || job->state == TURBO_C_JOB_STOPPING ||
       job->pid > 0)
     return TURBO_C_BUSY;
+#ifdef TURBO_C_NO_HOST
+  /* Web jobs never own descriptors; discard only the inert bookkeeping. */
+  *job = TURBO_C_JOB_INIT;
+#else
   turbo_c_close_fd_(&job->pipe_fd);
   *job = TURBO_C_JOB_INIT;
+#endif
   return TURBO_C_OK;
 }
 

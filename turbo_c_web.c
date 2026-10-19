@@ -22,6 +22,9 @@
 #include "turbo_c_web.h"
 
 #include <limits.h>
+#ifdef TURBO_C_WEB_TESTING
+#include <stdarg.h>
+#endif
 
 #ifndef TURBO_C_WEB_CALLOC
 #define TURBO_C_WEB_CALLOC calloc
@@ -34,12 +37,30 @@
 #endif
 
 enum { TURBO_C_WEB_RING_BYTES = 1024 * 1024 };
-static const char turbo_c_web_hello_[] =
-    "#include <stdio.h>\n\n"
-    "int main(void) {\n"
-    "    puts(\"Hello, world!\");\n"
-    "    return 0;\n"
-    "}\n";
+enum {
+  TURBO_C_WEB_GRID_COLS_MAX = 160,
+  TURBO_C_WEB_GRID_ROWS_MAX = 60,
+  TURBO_C_WEB_CELL_WORDS = 6,
+  TURBO_C_WEB_ARENA_BYTES = 1024 * 1024
+};
+#define TURBO_C_WEB_CELL_COUNT_MAX                                             \
+  ((size_t)TURBO_C_WEB_GRID_COLS_MAX * (size_t)TURBO_C_WEB_GRID_ROWS_MAX)
+#define TURBO_C_WEB_CELL_BYTES_MAX                                             \
+  (TURBO_C_WEB_CELL_COUNT_MAX * (size_t)TURBO_C_WEB_CELL_WORDS *               \
+   sizeof(uint32_t))
+
+typedef struct {
+  uint32_t descriptor[16];
+  uint32_t *cells;
+  char *arena;
+  size_t cell_capacity, arena_capacity, arena_used, cell_count;
+} TurboCWebSnapshot;
+
+static const char turbo_c_web_hello_[] = "#include <stdio.h>\n\n"
+                                         "int main(void) {\n"
+                                         "    puts(\"Hello, world!\");\n"
+                                         "    return 0;\n"
+                                         "}\n";
 static const char turbo_c_web_seed_marker_[] = ".timui-turbo-c-seeded";
 
 typedef struct {
@@ -48,14 +69,20 @@ typedef struct {
   size_t ring_head, ring_used;
   int cols, rows;
   bool stopped;
+  bool snapshot_ready;
+  uint32_t generation;
+  TurboCWebSnapshot staging, published;
+#ifdef TURBO_C_WEB_TESTING
+  char *probe_text;
+  size_t probe_capacity;
+#endif
 } TurboCWebSession;
 
 static TurboCWebSession *turbo_c_web_session_(uintptr_t handle) {
   return (TurboCWebSession *)handle;
 }
 
-static int turbo_c_web_read_(TimuiTransport *transport, void *dst,
-                             size_t cap) {
+static int turbo_c_web_read_(TimuiTransport *transport, void *dst, size_t cap) {
   TurboCWebSession *session = (TurboCWebSession *)transport->ctx;
   size_t count, first;
   if (!session || !dst || !cap || !session->ring_used)
@@ -84,9 +111,7 @@ static int turbo_c_web_flush_(TimuiTransport *transport) {
   return 0;
 }
 
-static void turbo_c_web_close_(TimuiTransport *transport) {
-  (void)transport;
-}
+static void turbo_c_web_close_(TimuiTransport *transport) { (void)transport; }
 
 static int turbo_c_web_seed_fs_(void) {
   FILE *marker, *file;
@@ -118,10 +143,10 @@ static int turbo_c_web_seed_fs_(void) {
       if (fclose(file) != 0)
         ok = 0;
       if (!ok) {
-      saved_errno = errno;
-      (void)remove("new.c");
-      errno = saved_errno;
-      return 0;
+        saved_errno = errno;
+        (void)remove("new.c");
+        errno = saved_errno;
+        return 0;
       }
     }
   }
@@ -144,6 +169,246 @@ static int turbo_c_web_seed_fs_(void) {
   return 1;
 }
 
+static void turbo_c_web_snapshot_free_(TurboCWebSnapshot *snapshot) {
+  if (!snapshot)
+    return;
+  TURBO_C_WEB_FREE(snapshot->cells);
+  TURBO_C_WEB_FREE(snapshot->arena);
+  memset(snapshot, 0, sizeof *snapshot);
+}
+
+static int turbo_c_web_snapshot_init_(TurboCWebSnapshot *snapshot) {
+  if (!snapshot || TURBO_C_WEB_CELL_COUNT_MAX >
+                       SIZE_MAX / (TURBO_C_WEB_CELL_WORDS * sizeof(uint32_t)))
+    return 0;
+  memset(snapshot, 0, sizeof *snapshot);
+  snapshot->cell_capacity = TURBO_C_WEB_CELL_COUNT_MAX;
+  snapshot->arena_capacity = TURBO_C_WEB_ARENA_BYTES;
+  snapshot->cells = (uint32_t *)TURBO_C_WEB_MALLOC(TURBO_C_WEB_CELL_BYTES_MAX);
+  if (!snapshot->cells)
+    goto failed;
+  snapshot->arena = (char *)TURBO_C_WEB_MALLOC(snapshot->arena_capacity);
+  if (!snapshot->arena)
+    goto failed;
+  return 1;
+failed:
+  turbo_c_web_snapshot_free_(snapshot);
+  return 0;
+}
+
+static int turbo_c_web_pack_(TurboCWebSession *session, TimuiCellBuffer *buffer,
+                             int cursor_x, int cursor_y, int cursor_visible) {
+  TurboCWebSnapshot *snapshot;
+  size_t count, i;
+  TimuiTheme theme;
+  if (!session || !buffer || !buffer->cells || buffer->w < 1 || buffer->h < 1 ||
+      (size_t)buffer->w > SIZE_MAX / (size_t)buffer->h)
+    return 0;
+  count = (size_t)buffer->w * (size_t)buffer->h;
+  snapshot = &session->staging;
+  if (count > snapshot->cell_capacity)
+    return 0;
+  snapshot->arena_used = 0;
+  snapshot->cell_count = count;
+  for (i = 0; i < count; ++i) {
+    const TimuiCell *cell = &buffer->cells[i];
+    TimuiStr grapheme = timui_cell_grapheme(buffer, cell);
+    uint32_t *packed = snapshot->cells + i * TURBO_C_WEB_CELL_WORDS;
+    uint32_t metadata;
+    uint32_t offset = 0, length = 0;
+    if (cell->width > 255u)
+      return 0;
+    if (grapheme.len) {
+      if (!grapheme.ptr || grapheme.len > UINT32_MAX ||
+          snapshot->arena_used > snapshot->arena_capacity ||
+          grapheme.len > snapshot->arena_capacity - snapshot->arena_used ||
+          snapshot->arena_used > UINT32_MAX)
+        return 0;
+      offset = (uint32_t)snapshot->arena_used;
+      length = (uint32_t)grapheme.len;
+      memcpy(snapshot->arena + snapshot->arena_used, grapheme.ptr,
+             grapheme.len);
+      snapshot->arena_used += grapheme.len;
+    }
+    metadata = (cell->attrs & 0xffffu) | ((uint32_t)cell->width << 16);
+    if (cell->flags & TIMUI_CELL_CONTINUATION)
+      metadata |= 1u << 24;
+    packed[0] = cell->codepoint;
+    packed[1] = cell->fg;
+    packed[2] = cell->bg;
+    packed[3] = metadata;
+    packed[4] = offset;
+    packed[5] = length;
+  }
+  memset(snapshot->descriptor, 0, sizeof snapshot->descriptor);
+  snapshot->descriptor[0] = 1u;
+  snapshot->descriptor[1] = session->generation + 1u;
+  snapshot->descriptor[2] = (uint32_t)buffer->w;
+  snapshot->descriptor[3] = (uint32_t)buffer->h;
+  snapshot->descriptor[5] = TURBO_C_WEB_CELL_WORDS * sizeof(uint32_t);
+  snapshot->descriptor[6] = (uint32_t)count;
+  snapshot->descriptor[8] = (uint32_t)snapshot->arena_used;
+  snapshot->descriptor[9] = (uint32_t)(int32_t)cursor_x;
+  snapshot->descriptor[10] = (uint32_t)(int32_t)cursor_y;
+  snapshot->descriptor[11] = cursor_visible ? 1u : 0u;
+  theme = timui_borland_theme();
+  snapshot->descriptor[12] = theme.slots[TIMUI_SLOT_TEXT].fg;
+  snapshot->descriptor[13] = theme.slots[TIMUI_SLOT_TEXT].bg;
+#if defined(__wasm32__)
+  snapshot->descriptor[4] = (uint32_t)(uintptr_t)(void *)snapshot->cells;
+  snapshot->descriptor[7] = (uint32_t)(uintptr_t)(void *)snapshot->arena;
+#endif
+  return 1;
+}
+
+static int turbo_c_web_capture_(SampleApp *app, TimuiFrame *frame,
+                                void *userdata) {
+  TurboCWebSession *session = (TurboCWebSession *)userdata;
+  return session && app && app->ui &&
+         turbo_c_web_pack_(session, timui_frame_buffer(frame),
+                           app->ui->cursor_x, app->ui->cursor_y,
+                           app->ui->cursor_visible);
+}
+
+static void turbo_c_web_publish_(TurboCWebSession *session) {
+  TurboCWebSnapshot previous;
+  if (!session)
+    return;
+  previous = session->published;
+  session->published = session->staging;
+  session->staging = previous;
+  session->generation = session->published.descriptor[1];
+  session->snapshot_ready = true;
+}
+
+#ifdef TURBO_C_WEB_TESTING
+static const char *turbo_c_web_job_state_(const TurboCJob *job) {
+  if (!job)
+    return "none";
+  switch (job->state) {
+  case TURBO_C_JOB_IDLE:
+    return "idle";
+  case TURBO_C_JOB_RUNNING:
+    return "running";
+  case TURBO_C_JOB_STOPPING:
+    return "stopping";
+  case TURBO_C_JOB_DONE:
+    return "done";
+  }
+  return "unknown";
+}
+
+static int turbo_c_web_probe_append_(char *dst, size_t cap, size_t *used,
+                                     const char *format, ...) {
+  va_list args;
+  int n;
+  if (!dst || !used || *used >= cap)
+    return 0;
+  va_start(args, format);
+  n = vsnprintf(dst + *used, cap - *used, format, args);
+  va_end(args);
+  if (n < 0 || (size_t)n >= cap - *used)
+    return 0;
+  *used += (size_t)n;
+  return 1;
+}
+
+static int turbo_c_web_probe_string_(char *dst, size_t cap, size_t *used,
+                                     const char *bytes, size_t length) {
+  size_t i;
+  if (!turbo_c_web_probe_append_(dst, cap, used, "\""))
+    return 0;
+  for (i = 0; i < length; ++i) {
+    unsigned char c = (unsigned char)bytes[i];
+    if (c == '"' || c == '\\') {
+      if (!turbo_c_web_probe_append_(dst, cap, used, "\\%c", (int)c))
+        return 0;
+    } else if (c < 0x20u) {
+      if (!turbo_c_web_probe_append_(dst, cap, used, "\\u%04x", c))
+        return 0;
+    } else if (!turbo_c_web_probe_append_(dst, cap, used, "%c", (int)c))
+      return 0;
+  }
+  return turbo_c_web_probe_append_(dst, cap, used, "\"");
+}
+
+const char *turbo_c_probe(uintptr_t handle) {
+  TurboCWebSession *session = turbo_c_web_session_(handle);
+  SampleApp *app;
+  TimuiBorlandTextSnapshot document;
+  TimuiBorlandWorkbenchModel pending = {0};
+  TimuiInputStatus input = {0};
+  const char *doc_bytes = "";
+  size_t doc_len = 0, used = 0;
+  int workbench_ok, input_debt, search_pending;
+  if (!session || session->stopped || !session->probe_text || !session->app)
+    return NULL;
+  app = session->app;
+  if (app->file_count && app->files[0].text &&
+      timui_borland_text_snapshot(app->files[0].text, &document) ==
+          TIMUI_BORLAND_OK) {
+    doc_bytes = document.bytes.ptr;
+    doc_len = document.bytes.len;
+  }
+  if (app->ui)
+    (void)timui_input_status(app->ui, &input);
+  workbench_ok = app->workbench &&
+                 timui_borland_workbench_snapshot(app->workbench, &pending) ==
+                     TIMUI_BORLAND_OK;
+  search_pending = app->search.request != NULL || app->search.ack_pending;
+  input_debt = session->ring_used != 0u || input.queued ||
+               input.maintenance_pending || app->retry || app->proposal ||
+               app->paste_receipt.paste_id != 0u || !workbench_ok ||
+               pending.paste.active || pending.paste.draining || search_pending;
+  session->probe_text[0] = '\0';
+  if (!turbo_c_web_probe_append_(session->probe_text, session->probe_capacity,
+                                 &used, "{\"document\":") ||
+      !turbo_c_web_probe_string_(session->probe_text, session->probe_capacity,
+                                 &used, doc_bytes, doc_len) ||
+      !turbo_c_web_probe_append_(
+          session->probe_text, session->probe_capacity, &used,
+          ",\"jobs\":{\"compile\":\"%s\",\"ed\":\"%s\","
+          "\"lsp\":\"%s\",\"debugger\":\"%s\",\"run\":\"%s\"},"
+          "\"run_phase\":%d,\"cols\":%d,\"rows\":%d,"
+          "\"input\":{\"queued\":%s,\"maintenance\":%s,"
+          "\"ring\":%zu,\"retry\":%s,\"proposal\":%s,"
+          "\"paste_receipt\":%s,\"paste_active\":%s,"
+          "\"paste_draining\":%s,\"search_pending\":%s,"
+          "\"workbench_ok\":%s,\"debt\":%s},\"status\":",
+          turbo_c_web_job_state_(&app->job),
+          turbo_c_web_job_state_(&app->ed.job),
+          turbo_c_web_job_state_(&app->lsp_job),
+          turbo_c_web_job_state_(&app->dbg.job),
+          turbo_c_web_job_state_(&app->run.job), (int)app->run_phase,
+          session->cols, session->rows, input.queued ? "true" : "false",
+          input.maintenance_pending ? "true" : "false", session->ring_used,
+          app->retry ? "true" : "false", app->proposal ? "true" : "false",
+          app->paste_receipt.paste_id ? "true" : "false",
+          pending.paste.active ? "true" : "false",
+          pending.paste.draining ? "true" : "false",
+          search_pending ? "true" : "false", workbench_ok ? "true" : "false",
+          input_debt ? "true" : "false") ||
+      !turbo_c_web_probe_string_(session->probe_text, session->probe_capacity,
+                                 &used, app->status, strlen(app->status)) ||
+      !turbo_c_web_probe_append_(session->probe_text, session->probe_capacity,
+                                 &used, ",\"error\":") ||
+      !turbo_c_web_probe_string_(session->probe_text, session->probe_capacity,
+                                 &used, app->error, strlen(app->error)) ||
+      !turbo_c_web_probe_append_(session->probe_text, session->probe_capacity,
+                                 &used, ",\"ed_text\":") ||
+      !turbo_c_web_probe_string_(session->probe_text, session->probe_capacity,
+                                 &used, app->ed.text, app->ed.len) ||
+      !turbo_c_web_probe_append_(session->probe_text, session->probe_capacity,
+                                 &used, "}")) {
+    session->probe_text[0] = '{';
+    session->probe_text[1] = '}';
+    session->probe_text[2] = '\0';
+    return session->probe_text;
+  }
+  return session->probe_text;
+}
+#endif
+
 static void turbo_c_web_release_(TurboCWebSession *session) {
   if (!session || session->stopped)
     return;
@@ -153,6 +418,12 @@ static void turbo_c_web_release_(TurboCWebSession *session) {
     TURBO_C_WEB_FREE(session->app);
     session->app = NULL;
   }
+  turbo_c_web_snapshot_free_(&session->staging);
+  turbo_c_web_snapshot_free_(&session->published);
+#ifdef TURBO_C_WEB_TESTING
+  TURBO_C_WEB_FREE(session->probe_text);
+  session->probe_text = NULL;
+#endif
   TURBO_C_WEB_FREE(session->ring);
   session->ring = NULL;
   TURBO_C_WEB_FREE(session);
@@ -192,6 +463,15 @@ uintptr_t turbo_c_start(int cols, int rows) {
   session->ring = (unsigned char *)TURBO_C_WEB_MALLOC(TURBO_C_WEB_RING_BYTES);
   if (!session->ring)
     goto failed;
+  if (!turbo_c_web_snapshot_init_(&session->staging) ||
+      !turbo_c_web_snapshot_init_(&session->published))
+    goto failed;
+#ifdef TURBO_C_WEB_TESTING
+  session->probe_capacity = BORLAND_SAMPLE_FILE_BYTES * 6u + 256u * 1024u;
+  session->probe_text = (char *)TURBO_C_WEB_MALLOC(session->probe_capacity);
+  if (!session->probe_text)
+    goto failed;
+#endif
   session->cols = cols;
   session->rows = rows;
   app->profile = profile;
@@ -208,8 +488,7 @@ uintptr_t turbo_c_start(int cols, int rows) {
   if (br != TIMUI_BORLAND_OK)
     goto failed;
   app->context_initialized = true;
-  br = timui_borland_scratch_init(&app->scratch, &app->context,
-                                  128u * 1024u);
+  br = timui_borland_scratch_init(&app->scratch, &app->context, 128u * 1024u);
   if (br != TIMUI_BORLAND_OK)
     goto failed;
   app->scratch_initialized = true;
@@ -221,6 +500,9 @@ uintptr_t turbo_c_start(int cols, int rows) {
     goto failed;
   if (!sample_ui_attach_(app))
     goto failed;
+  timui_full_redraw(app->ui);
+  app->pre_end_capture = turbo_c_web_capture_;
+  app->pre_end_capture_userdata = session;
   return (uintptr_t)session;
 
 failed:
@@ -261,6 +543,14 @@ int turbo_c_frame(uintptr_t handle) {
     session->app->failed = true;
     return -1;
   }
+  if (session->app->frame_end_result == TIMUI_ERR_WOULD_BLOCK)
+    return 1;
+  if (session->app->frame_end_result != TIMUI_OK)
+    return -1;
+  if (session->app->frame_paint_ok && session->app->frame_snapshot_ok)
+    turbo_c_web_publish_(session);
+  else
+    return -1;
   if (session->app->done || timui_should_quit(session->app->ui))
     return 2;
   return session->app->retry ? 1 : 0;
@@ -298,9 +588,47 @@ int turbo_c_resize(uintptr_t handle, int cols, int rows) {
     return -1;
   session->cols = cols;
   session->rows = rows;
+  session->snapshot_ready = false;
   timui_full_redraw(session->app->ui);
   return 0;
 }
+
+const uint32_t *turbo_c_snapshot(uintptr_t handle) {
+  TurboCWebSession *session = turbo_c_web_session_(handle);
+  return session && !session->stopped && session->snapshot_ready
+             ? session->published.descriptor
+             : NULL;
+}
+
+#ifdef TURBO_C_WEB_TESTING
+const uint32_t *turbo_c_web_snapshot_cells(uintptr_t handle,
+                                           size_t *cell_count) {
+  TurboCWebSession *session = turbo_c_web_session_(handle);
+  if (!session || session->stopped || !session->snapshot_ready || !cell_count)
+    return NULL;
+  *cell_count = session->published.cell_count;
+  return session->published.cells;
+}
+
+const char *turbo_c_web_snapshot_arena(uintptr_t handle, size_t *byte_count) {
+  TurboCWebSession *session = turbo_c_web_session_(handle);
+  if (!session || session->stopped || !session->snapshot_ready || !byte_count)
+    return NULL;
+  *byte_count = session->published.arena_used;
+  return session->published.arena;
+}
+
+int turbo_c_web_snapshot_test_pack(uintptr_t handle, TimuiCellBuffer *buffer,
+                                   int cursor_x, int cursor_y,
+                                   int cursor_visible) {
+  TurboCWebSession *session = turbo_c_web_session_(handle);
+  if (!session || session->stopped ||
+      !turbo_c_web_pack_(session, buffer, cursor_x, cursor_y, cursor_visible))
+    return 0;
+  turbo_c_web_publish_(session);
+  return 1;
+}
+#endif
 
 void turbo_c_stop(uintptr_t handle) {
   turbo_c_web_release_(turbo_c_web_session_(handle));

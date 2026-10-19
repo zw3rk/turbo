@@ -13,7 +13,8 @@ static int sample_ui_attach_(SampleApp *app) {
     appearance.parts[TIMUI_BORLAND_PART_TITLE_INACTIVE].padding = 1;
   }
   result = app->ui ? TIMUI_OK : TIMUI_ERR_INVALID_ARGUMENT;
-  if (result != TIMUI_OK || timui_routed_input_configure(app->ui, true) != TIMUI_OK ||
+  if (result != TIMUI_OK ||
+      timui_routed_input_configure(app->ui, true) != TIMUI_OK ||
       timui_borland_style_install(&app->context, app->ui, &app->style, &theme,
                                   &appearance, NULL, 1,
                                   NULL) != TIMUI_BORLAND_OK) {
@@ -29,7 +30,6 @@ static int sample_ui_attach_(SampleApp *app) {
   }
   app->terminal_w = app->terminal_h = 0;
   app->terminal_px_w = app->terminal_px_h = 0;
-  timui_full_redraw(app->ui);
   return 1;
 }
 static int sample_ui_open_(SampleApp *app, const TimuiConfig *config,
@@ -44,6 +44,7 @@ static int sample_ui_open_(SampleApp *app, const TimuiConfig *config,
     return 0;
   if (app->run_supported && config->output_fd >= 0)
     (void)write(config->output_fd, "\x1b[?1036h\x1b[?1039h", 16);
+  timui_full_redraw(app->ui);
   return 1;
 }
 /* Called after a normal public frame: queued edits and paste receipts settle

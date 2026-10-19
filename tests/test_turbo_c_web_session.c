@@ -3,6 +3,7 @@
 #define _POSIX_C_SOURCE 200809L
 #define _XOPEN_SOURCE 700
 #define _DARWIN_C_SOURCE
+#define TURBO_C_WEB_TESTING
 #include <stdlib.h>
 
 static int web_alloc_calls;
@@ -59,7 +60,8 @@ static void start_and_check(const char *expected, size_t expected_len) {
   assert(session->app->profile == &sample_profile_turbo_c_);
   assert(session->app->args.path == sample_profile_turbo_c_.default_filename);
   assert(session->app->tty_session && session->app->run_supported);
-  assert(session->app->input_pipe[0] == -1 && session->app->input_pipe[1] == -1);
+  assert(session->app->input_pipe[0] == -1 &&
+         session->app->input_pipe[1] == -1);
   assert(session->app->job.state == TURBO_C_JOB_IDLE &&
          session->app->job.pipe_fd == -1);
   assert(session->app->ed.job.state == TURBO_C_JOB_IDLE &&
@@ -74,8 +76,124 @@ static void start_and_check(const char *expected, size_t expected_len) {
          session->app->scratch_initialized &&
          session->app->scratch.capacity == 128u * 1024u);
   assert(turbo_c_frame(handle) == 0);
+  {
+    const char *probe = turbo_c_probe(handle);
+    const char *document_prefix = expected_len == 0u ? "\"document\":\"\""
+                                  : expected[0] == '#'
+                                      ? "\"document\":\"#include <stdio.h>"
+                                      : "\"document\":\"int main(void)";
+    assert(probe != NULL && strlen(probe) < session->probe_capacity);
+    assert(strstr(probe, document_prefix) != NULL);
+    assert(strstr(probe, "\"compile\":\"idle\"") != NULL);
+    assert(strstr(probe, "\"run_phase\":0") != NULL);
+    assert(strstr(probe, "\"workbench_ok\":true") != NULL);
+    assert(strstr(probe, "\"debt\":false") != NULL);
+  }
   assert(file_text(session->app, text, sizeof text) == expected_len);
   assert(memcmp(text, expected, expected_len) == 0);
+  turbo_c_stop(handle);
+}
+
+static int fail_write_(TimuiTransport *transport, const void *src, size_t len) {
+  (void)transport;
+  (void)src;
+  (void)len;
+  return 0;
+}
+
+static void check_snapshot(void) {
+  static const char combining[] = "e\xCC\x81";
+  static const char zwj[] = "\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x92\xBB";
+  static const char wide[] = "\xE7\x95\x8C";
+  uintptr_t handle = turbo_c_start(80, 22);
+  TurboCWebSession *session;
+  const uint32_t *descriptor, *cells;
+  const char *arena;
+  size_t cell_count, arena_len, i;
+  TimuiCellBuffer buffer = {0};
+  TimuiAllocator allocator = timui_default_allocator();
+  TimuiStyle style = {0xffff55u, 0x0000aau, TIMUI_ATTR_BOLD};
+  TimuiCell scalar = {0};
+  unsigned char *payload;
+  int frame_result;
+  assert(handle != 0);
+  session = turbo_c_web_session_(handle);
+  assert(turbo_c_snapshot(handle) == NULL);
+  assert(turbo_c_frame(handle) == 0);
+  descriptor = turbo_c_snapshot(handle);
+  assert(descriptor != NULL);
+  assert(descriptor[0] == 1u && descriptor[1] == 1u);
+  assert(descriptor[2] == 80u && descriptor[3] == 22u);
+  assert(descriptor[4] == 0u && descriptor[5] == 24u);
+  assert(descriptor[6] == 80u * 22u && descriptor[7] == 0u);
+  assert(descriptor[8] == 0u && descriptor[11] == 1u);
+  assert(descriptor[12] == 0xffff55u && descriptor[13] == 0x0000aau);
+  assert(descriptor[14] == 0u && descriptor[15] == 0u);
+  assert(turbo_c_resize(handle, 79, 22) < 0);
+  assert(turbo_c_snapshot(handle)[1] == 1u);
+  assert(turbo_c_resize(handle, 81, 23) == 0);
+  assert(turbo_c_resize(handle, 81, 23) == 0);
+  assert(turbo_c_snapshot(handle) == NULL);
+  assert(turbo_c_frame(handle) == 0);
+  descriptor = turbo_c_snapshot(handle);
+  assert(descriptor && descriptor[1] == 2u && descriptor[2] == 81u &&
+         descriptor[3] == 23u);
+
+  assert(timui_cells_init(&buffer, 6, 1, &allocator) == TIMUI_OK);
+  scalar.codepoint = 'A';
+  scalar.fg = TIMUI_COLOR_DEFAULT;
+  scalar.bg = TIMUI_COLOR_DEFAULT;
+  scalar.width = 1u;
+  scalar.attrs = TIMUI_ATTR_BOLD;
+  assert(timui_cells_put(&buffer, 0, 0, &scalar));
+  assert(timui_cells_put_grapheme(&buffer, 1, 0, (TimuiStr){wide, 3u}, style) ==
+         TIMUI_OK);
+  assert(timui_cells_put_grapheme(&buffer, 3, 0,
+                                  (TimuiStr){combining, sizeof combining - 1u},
+                                  style) == TIMUI_OK);
+  assert(timui_cells_put_grapheme(&buffer, 4, 0,
+                                  (TimuiStr){zwj, sizeof zwj - 1u},
+                                  style) == TIMUI_OK);
+  assert(turbo_c_web_snapshot_test_pack(handle, &buffer, -2, 4, 0));
+  descriptor = turbo_c_snapshot(handle);
+  assert(descriptor && descriptor[1] == 3u && descriptor[2] == 6u &&
+         descriptor[3] == 1u && (int32_t)descriptor[9] == -2 &&
+         descriptor[10] == 4u && descriptor[11] == 0u);
+  cells = turbo_c_web_snapshot_cells(handle, &cell_count);
+  arena = turbo_c_web_snapshot_arena(handle, &arena_len);
+  assert(cells && cell_count == 6u && arena &&
+         arena_len == 3u + sizeof zwj - 1u);
+  assert(cells[0] == 'A' && cells[1] == TIMUI_COLOR_DEFAULT &&
+         cells[2] == TIMUI_COLOR_DEFAULT && ((cells[3] >> 16) & 0xffu) == 1u);
+  assert(cells[6] == 0x754cu && ((cells[9] >> 16) & 0xffu) == 2u);
+  assert(cells[12] == 0u && (cells[15] & (1u << 24)) != 0u);
+  assert(cells[18] == (uint32_t)'e' && cells[22] == 0u && cells[23] == 3u);
+  assert(memcmp(arena, combining, sizeof combining - 1u) == 0);
+  assert(cells[24] == 0x1f469u && cells[28] == 3u &&
+         cells[29] == sizeof zwj - 1u);
+  assert(memcmp(arena + cells[28], zwj, sizeof zwj - 1u) == 0);
+
+  descriptor = turbo_c_snapshot(handle);
+  assert(descriptor != NULL);
+  session->app->ui->transport.write = fail_write_;
+  timui_request_redraw(session->app->ui);
+  frame_result = turbo_c_frame(handle);
+  assert(frame_result != 0);
+  descriptor = turbo_c_snapshot(handle);
+  assert(descriptor != NULL && descriptor[1] == 3u);
+  for (i = 0; i < 2u; ++i)
+    assert(session->published.descriptor[i] == descriptor[i]);
+  timui_cells_destroy(&buffer);
+
+  payload = (unsigned char *)malloc(TURBO_C_WEB_RING_BYTES + 1u);
+  assert(payload != NULL);
+  memset(payload, 'x', TURBO_C_WEB_RING_BYTES + 1u);
+  assert(turbo_c_input(handle, payload, TURBO_C_WEB_RING_BYTES) ==
+         TURBO_C_WEB_RING_BYTES);
+  assert(turbo_c_input(handle, payload, 1u) == 0);
+  assert(turbo_c_input(handle, payload, TURBO_C_WEB_RING_BYTES + 1u) < 0);
+  assert(session->ring_used == TURBO_C_WEB_RING_BYTES);
+  free(payload);
   turbo_c_stop(handle);
 }
 
@@ -83,15 +201,14 @@ int main(void) {
   char old_cwd[4096];
   char temp_dir[] = "/tmp/turbo-c-web-session-XXXXXX";
   FILE *file;
-  static const char hello[] =
-      "#include <stdio.h>\n\n"
-      "int main(void) {\n"
-      "    puts(\"Hello, world!\");\n"
-      "    return 0;\n"
-      "}\n";
+  static const char hello[] = "#include <stdio.h>\n\n"
+                              "int main(void) {\n"
+                              "    puts(\"Hello, world!\");\n"
+                              "    return 0;\n"
+                              "}\n";
   static const char edited[] = "int main(void) { return 7; }\n";
   int fail_at;
-  for (fail_at = 0; fail_at < 3; ++fail_at) {
+  for (fail_at = 0; fail_at < 8; ++fail_at) {
     web_alloc_calls = 0;
     web_alloc_frees = 0;
     web_fail_call = fail_at;
@@ -105,6 +222,7 @@ int main(void) {
   assert(getcwd(old_cwd, sizeof old_cwd) != NULL);
   assert(mkdtemp(temp_dir) != NULL);
   assert(chdir(temp_dir) == 0);
+  check_snapshot();
   start_and_check(hello, sizeof hello - 1u);
 
   file = fopen("new.c", "wb");

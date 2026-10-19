@@ -221,7 +221,7 @@ typedef struct {
   int steps;
   TurboCJob job;
 } SampleDebugState;
-typedef struct {
+typedef struct SampleApp {
   TimuiBorlandContext context;
   bool context_initialized;
   TimuiBorlandStyleContext style;
@@ -286,6 +286,10 @@ typedef struct {
   uint64_t lsp_diag_rev, lsp_diag_pending_rev, lsp_diag_due_ms;
   bool lsp_diag_mode;
   SampleDemo demo;
+  int (*pre_end_capture)(struct SampleApp *, TimuiFrame *, void *);
+  void *pre_end_capture_userdata;
+  bool frame_paint_ok, frame_snapshot_ok;
+  TimuiResult frame_end_result;
 } SampleApp;
 
 static void sample_log_message_(SampleApp *app, const char *msg) {
@@ -1454,6 +1458,9 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
   int ok = 1;
   app->proposal = NULL;
   app->retry = false;
+  app->frame_paint_ok = false;
+  app->frame_snapshot_ok = true;
+  app->frame_end_result = TIMUI_ERR_INVALID_ARGUMENT;
   app->desktop = root;
   if (app->desktop.h >= 4) {
     ++app->desktop.y; /* Stock menu above windows; status row(s) below. */
@@ -1524,7 +1531,14 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
         (app->modal && (app->ed.config_visible || app->outline.visible)))
       (void)timui_frame_cursor(frame, 0u, 0u, 0, 0, false);
   }
+  app->frame_paint_ok = ok != 0;
+  if (ok && app->pre_end_capture &&
+      !app->pre_end_capture(app, frame, app->pre_end_capture_userdata)) {
+    app->frame_snapshot_ok = false;
+    ok = 0;
+  }
   ended = timui_end_result(frame);
+  app->frame_end_result = ended;
   if (ended != TIMUI_OK && ended != TIMUI_ERR_WOULD_BLOCK)
     ok = 0;
   timui_borland_workbench_proposal_release(&proposal);

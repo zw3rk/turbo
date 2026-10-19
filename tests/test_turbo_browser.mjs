@@ -23,6 +23,29 @@ async function boundedClose(close, label) {
   } finally { clearTimeout(timer); }
 }
 
+async function closeBrowser(browser, browserServer) {
+  let failure;
+  if (browser) {
+    try { await boundedClose(() => browser.close(), "Chromium browser connection"); }
+    catch (error) { failure = error; }
+  }
+  try { await boundedClose(() => browserServer.close(), "Chromium browser server"); }
+  catch (error) {
+    failure ||= error;
+    const child = browserServer.process();
+    if (child.exitCode === null && child.signalCode === null) browserServer.kill("SIGKILL");
+    try {
+      await boundedClose(() => new Promise(resolveExit => {
+        if (child.exitCode !== null || child.signalCode !== null) return resolveExit();
+        child.once("exit", resolveExit);
+      }), "Chromium process after forced cleanup");
+    } catch (cleanupError) {
+      throw new AggregateError([failure, cleanupError], "Chromium teardown timed out and forced cleanup did not finish.");
+    }
+  }
+  if (failure) throw failure;
+}
+
 async function loadPlaywright() {
   const requested = process.env.PLAYWRIGHT_MODULE;
   const candidates = requested ? [requested] : ["playwright", "playwright-core"];
@@ -379,14 +402,15 @@ async function failureSmoke(browser, assetFailure) {
 }
 
 const { chromium } = await loadPlaywright();
-const browser = await chromium.launch({ headless: true, timeout: timeoutMs, ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) });
+const browserServer = await chromium.launchServer({ headless: true, timeout: timeoutMs, ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) });
+let browser;
 try {
+  browser = await chromium.connect(browserServer.wsEndpoint(), { timeout: timeoutMs });
   await normalSmoke(browser);
   await failureSmoke(browser, "js");
   await failureSmoke(browser, "wasm");
   console.warn("Physical Escape-to-exit behavior is not qualified by the headless browser test; verify on a desktop browser.");
   console.log("Turbo C real-module browser checks passed");
 } finally {
-  try { await boundedClose(() => browser.close(), "Chromium browser"); }
-  catch (error) { browser.process?.()?.kill("SIGKILL"); throw error; }
+  await closeBrowser(browser, browserServer);
 }

@@ -4,15 +4,17 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { checkIme } from "./turbo_ime_case.mjs";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const webRoot = resolve(root, "www");
 const debugRoot = resolve(process.env.TURBO_DEBUG_DIR || resolve(root, "build/turbo-web/debug"));
 const timeoutMs = 20_000;
 const screenshotDir = resolve(process.env.TURBO_SCREENSHOT_DIR || resolve(root, "build/turbo-web/browser-shots"));
+const pasteShortcut = process.platform === "darwin" ? "Meta+V" : "Control+V";
 
 async function boundedClose(close, label) {
   let timer;
@@ -45,6 +47,12 @@ async function startServer({ assetFailure = "" } = {}) {
     let pathname = decodeURIComponent(url.pathname);
     requests.push({ pathname, status: 0 });
     const record = requests.at(-1);
+    if (pathname === "/__hold") {
+      record.status = 200;
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" });
+      response.end("<!doctype html><title>Turbo test hold page</title><p>Hold page</p>");
+      return;
+    }
     if (assetFailure === "js" && pathname === "/turbo/turbo_c.js" || assetFailure === "wasm" && pathname === "/turbo/turbo_c.wasm") {
       record.status = 404; response.writeHead(404, { "content-type": "text/plain; charset=utf-8" }); response.end("preview asset intentionally unavailable"); return;
     }
@@ -62,7 +70,7 @@ async function startServer({ assetFailure = "" } = {}) {
     try {
       const info = await stat(file);
       if (!info.isFile()) throw new Error("not a regular file");
-      response.writeHead(200, { "content-type": contentType(file), "content-length": info.size, "cache-control": "no-store" });
+      response.writeHead(200, { "content-type": contentType(file), "content-length": info.size, "cache-control": "no-cache" });
       record.status = 200;
       response.end(await readFile(file));
     } catch {
@@ -89,8 +97,8 @@ async function waitForProbe(page) {
   return page.evaluate(() => window.__turboPreview.probe());
 }
 
-async function waitFor(page, predicate, message) {
-  await page.waitForFunction(predicate, null, { timeout: timeoutMs, polling: 50 }).catch(error => {
+async function waitFor(page, predicate, message, argument = null) {
+  await page.waitForFunction(predicate, argument, { timeout: timeoutMs, polling: 50 }).catch(error => {
     throw new Error(`${message}: ${error.message}`);
   });
 }
@@ -106,8 +114,39 @@ async function open(page, base) {
 }
 
 function assertIdle(probe, reason) {
-  for (const [name, state] of Object.entries(probe.jobs)) assert.match(String(state).toLowerCase(), /idle|none|stopped/, `${reason}: ${name} remains idle`);
+  for (const [name, state] of Object.entries(probe.jobs)) assert.equal(state, "idle", `${reason}: ${name} remains idle`);
   assert.equal(Number(probe.run_phase), 0, `${reason}: foreground run remains inactive`);
+}
+
+const TOOLCHAIN_REFUSAL = "This preview has no toolchain.";
+const ED_REFUSAL = "This preview has no network helper.";
+
+async function waitForRefusal(page, expected) {
+  await page.waitForFunction(message => {
+    const state = window.__turboPreview?.probe();
+    return state && state.status === message &&
+      (message !== "This preview has no network helper." || state.ed_text?.includes(message));
+  }, expected, { timeout: timeoutMs });
+  const state = await page.evaluate(() => window.__turboPreview.probe());
+  assert.equal(state.status, expected, "the expected refusal is current");
+  if (expected === ED_REFUSAL) assert.ok(state.ed_text.includes(expected), "Ask Ed refusal is in the chat transcript");
+  return state;
+}
+
+async function saveQuitRestart(page, textarea, expectedDocument) {
+  const expectedGeometry = await page.evaluate(() => window.__turboPreview.geometry);
+  await textarea.focus();
+  await page.keyboard.press("F2");
+  await waitFor(page, () => window.__turboPreview?.probe().status === "Saved exact requested snapshot", "F2 saves the current document to session MEMFS");
+  await page.keyboard.press("Alt+x");
+  await waitFor(page, () => window.__turboPreview?.running === false && !document.querySelector("#restart").hidden, "Quit returns to a restart state");
+  await page.locator("#restart").click();
+  await page.waitForFunction(() => window.__turboPreview?.ready === true, null, { timeout: timeoutMs });
+  const state = await page.evaluate(() => window.__turboPreview.probe());
+  assert.equal(state.document, expectedDocument, "restart reloads the saved MEMFS source");
+  assert.deepEqual(await page.evaluate(() => window.__turboPreview.geometry), expectedGeometry, "restart reapplies the previously accepted grid");
+  assertIdle(state, "restart");
+  return state;
 }
 
 async function normalSmoke(browser) {
@@ -119,6 +158,10 @@ async function normalSmoke(browser) {
     context = await browser.newContext({ viewport: { width: 900, height: 620 } });
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.__turboPageshowStates = [];
+      window.addEventListener("pageshow", event => window.__turboPageshowStates.push(event.persisted));
+    });
     const { initial, failures } = await open(page, server.base);
     const baseline = initial.document;
     const initialGeometry = await page.evaluate(() => window.__turboPreview.geometry);
@@ -133,9 +176,11 @@ async function normalSmoke(browser) {
     assert.equal((edited.document.match(/browser-smoke-unique/g) || []).length, 1);
     await assertIdle(edited, "ordinary text input");
 
+    await checkIme(page);
+
     const largeText = `/* PASTE_BEGIN */\n${"paste-row\n".repeat(1600)}/* PASTE_END */`;
     await page.evaluate(async text => navigator.clipboard.writeText(text), largeText);
-    await textarea.focus(); await page.keyboard.press("Control+V");
+    await textarea.focus(); await page.keyboard.press(pasteShortcut);
     await waitFor(page, () => window.__turboPreview?.probe().document.includes("PASTE_END"), "large real paste commits across input ticks");
     await waitFor(page, () => {
       const input = window.__turboPreview?.probe().input;
@@ -147,19 +192,24 @@ async function normalSmoke(browser) {
     await assertIdle(afterPaste, "paste");
 
     const beforeUnsafe = afterPaste.document;
+    await waitFor(page, () => document.querySelector("#status").hidden, "previous notice clears before unsafe-paste probe");
     const beforeUnsafeNotice = await page.locator("#status").textContent();
     await page.evaluate(async () => navigator.clipboard.writeText("UNSAFE_PASTE\u001b[201~ALT+X"));
-    await textarea.focus(); await page.keyboard.press("Control+V");
-    await waitFor(page, () => { const node = document.querySelector("#status"); return !node.hidden && node.textContent !== beforeUnsafeNotice; }, "unsafe paste refusal is visible");
+    await textarea.focus(); await page.keyboard.press(pasteShortcut);
+    await waitFor(page, previous => { const node = document.querySelector("#status"); return !node.hidden && node.textContent !== previous; }, "unsafe paste refusal is visible", beforeUnsafeNotice);
     const afterUnsafe = await page.evaluate(() => window.__turboPreview.probe());
     assert.equal(afterUnsafe.document, beforeUnsafe, "unsafe terminal controls are refused before any paste prefix reaches the editor");
     await assertIdle(afterUnsafe, "unsafe paste refusal");
 
     const beforeOversize = afterUnsafe.document;
+    await waitFor(page, () => document.querySelector("#status").hidden, "unsafe-paste notice clears before oversize-paste probe");
     const beforeOversizeNotice = await page.locator("#status").textContent();
     await page.evaluate(async () => navigator.clipboard.writeText("x".repeat(262145)));
-    await textarea.focus(); await page.keyboard.press("Control+V");
-    await waitFor(page, () => { const node = document.querySelector("#status"); return !node.hidden && node.textContent !== beforeOversizeNotice; }, "oversize paste refusal is visible");
+    await textarea.focus(); await page.keyboard.press(pasteShortcut);
+    await waitFor(page, previous => {
+      const node = document.querySelector("#status");
+      return !node.hidden && node.textContent !== previous;
+    }, "oversize paste refusal is visible", beforeOversizeNotice);
     const afterOversize = await page.evaluate(() => window.__turboPreview.probe());
     assert.equal(afterOversize.document, beforeOversize, "oversize paste makes no partial edit");
     await assertIdle(afterOversize, "oversize paste refusal");
@@ -178,8 +228,8 @@ async function normalSmoke(browser) {
     await waitFor(page, () => window.__turboPreview?.geometry.cols === 80 && window.__turboPreview.geometry.rows === 22, "below-minimum viewport scrolls at the minimum grid");
     assert.ok(await page.locator("#screen").evaluate(node => node.scrollWidth > node.clientWidth && node.scrollHeight > node.clientHeight), "minimum grid remains reachable by scrolling");
     await page.setViewportSize({ width: 2200, height: 1400 });
-    await page.locator("#fullscreen").click();
     if (!await page.locator("#fullscreen").isDisabled()) {
+      await page.locator("#fullscreen").click();
       await waitFor(page, () => document.fullscreenElement !== null, "fullscreen becomes active");
       await waitFor(page, () => window.__turboPreview?.geometry.cols === 160 && window.__turboPreview.geometry.rows === 60, "fullscreen viewport clamps at maximum grid");
       await page.screenshot({ path: resolve(screenshotDir, "turbo-fullscreen.png"), fullPage: true, animations: "disabled", timeout: timeoutMs });
@@ -189,23 +239,26 @@ async function normalSmoke(browser) {
       assert.equal((await page.evaluate(() => window.__turboPreview.probe())).document, beforeEscape, "fullscreen Escape does not edit the document");
     }
 
-    await textarea.focus();
-    await page.keyboard.press("Alt+c");
-    await page.keyboard.press("Enter");
-    const afterCompile = await page.evaluate(() => window.__turboPreview.probe());
-    assert.match(String(afterCompile.jobs.compile).toLowerCase(), /idle|none|stopped/, "Compile stays idle in the local preview");
-    assertIdle(afterCompile, "Compile menu refusal");
-    assert.match(`${afterCompile.status} ${afterCompile.error} ${await page.locator("#status").textContent()}`, /preview|unsupported|unavailable|browser|toolchain/i, "Compile refusal explains the preview boundary");
-    for (const [key, job, action] of [["Control+F9", "run", "Run"], ["F8", "debugger", "debugger step"], ["Alt+a", "ed", "Ask Ed"]]) {
+    for (const [key, job, action] of [["F9", "compile", "Compile"], ["Control+F9", "run", "Run"], ["F8", "debugger", "debugger step"]]) {
+      const before = await page.evaluate(() => window.__turboPreview.probe());
+      assert.notEqual(before.status, TOOLCHAIN_REFUSAL, `${action} starts from a session without its refusal already set`);
       await textarea.focus(); await page.keyboard.press(key);
-      await waitFor(page, () => {
-        const state = window.__turboPreview?.probe();
-        return state && /preview|unsupported|unavailable|browser|toolchain/i.test(`${state.status} ${state.error}`);
-      }, `${action} reports its preview refusal`);
-      const refused = await page.evaluate(() => window.__turboPreview.probe());
-      assert.match(String(refused.jobs[job]).toLowerCase(), /idle|none|stopped/, `${action} job stays idle`);
+      const refused = await waitForRefusal(page, TOOLCHAIN_REFUSAL);
+      assert.equal(refused.jobs[job], "idle", `${action} job stays idle`);
       assertIdle(refused, action);
+      await saveQuitRestart(page, textarea, refused.document);
     }
+
+    const beforeEd = await page.evaluate(() => window.__turboPreview.probe());
+    assert.notEqual(beforeEd.status, ED_REFUSAL, "Ask Ed starts from a session without a stale network refusal");
+    await textarea.focus(); await page.keyboard.press("Alt+a");
+    await page.keyboard.insertText("Explain the hello C program in one sentence.");
+    await page.keyboard.press("Enter");
+    const refusedEd = await waitForRefusal(page, ED_REFUSAL);
+    assert.equal(refusedEd.jobs.ed, "idle", "unsupported Ed request leaves its job idle");
+    assertIdle(refusedEd, "Ask Ed submit");
+    await page.keyboard.press("Escape");
+    await saveQuitRestart(page, textarea, refusedEd.document);
 
     // Grow a second real Wasm instance, then start and decode its packed frame
     // from freshly reacquired HEAPU8 without involving the visible session.
@@ -233,19 +286,22 @@ async function normalSmoke(browser) {
     });
     assert.deepEqual([growth.grew, growth.cols, growth.rows], [true, 80, 22], "a fresh frame remains readable after real Wasm heap growth");
 
-    // Save, quit, and restart in the same module filesystem. The controller
-    // must start at the accepted grid even if ResizeObserver stays quiet.
-    const beforeRestart = await page.evaluate(() => window.__turboPreview.probe());
-    const oldGeometry = await page.evaluate(() => window.__turboPreview.geometry);
-    await textarea.focus(); await page.keyboard.press("Alt+f"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter");
-    await page.keyboard.press("Alt+x");
-    await waitFor(page, () => window.__turboPreview?.running === false && !document.querySelector("#restart").hidden, "Quit returns to a restart state");
-    await page.locator("#restart").click();
+    // Back-forward cache may or may not be available in a headless build. If
+    // used, persisted pageshow must re-open a live session and preserve MEMFS.
+    const beforeHistory = await page.evaluate(() => window.__turboPreview.probe());
+    const historyGeometry = await page.evaluate(() => window.__turboPreview.geometry);
+    await page.goto(`${server.base}/__hold`, { waitUntil: "domcontentloaded", timeout: timeoutMs });
+    await page.goBack({ waitUntil: "domcontentloaded", timeout: timeoutMs });
     await page.waitForFunction(() => window.__turboPreview?.ready === true, null, { timeout: timeoutMs });
-    const restarted = await page.evaluate(() => window.__turboPreview.probe());
-    assert.equal(restarted.document, beforeRestart.document, "restart reloads the saved MEMFS source");
-    assert.deepEqual(await page.evaluate(() => window.__turboPreview.geometry), oldGeometry, "restart preserves the accepted grid without an observer event");
-    await assertIdle(restarted, "restart");
+    const restored = await page.evaluate(() => window.__turboPreview.probe());
+    const pageshow = await page.evaluate(() => window.__turboPageshowStates);
+    if (pageshow.includes(true)) {
+      assert.equal(restored.document, beforeHistory.document, "bfcache restore keeps the current MEMFS document");
+      assert.deepEqual(await page.evaluate(() => window.__turboPreview.geometry), historyGeometry, "bfcache restore remeasures the accepted grid");
+    } else {
+      assert.match(restored.document, /#include|main\s*\(/, "a non-bfcache history navigation still returns to a working hello C page");
+    }
+    await assertIdle(restored, "history restore");
 
     assert.ok(server.requests.some(item => item.pathname === "/turbo/terminal.css" && item.status === 200));
     for (const path of ["/turbo/terminal.js", "/turbo/render.js", "/turbo/input.js", "/turbo/turbo_c.js", "/turbo/turbo_c.wasm"]) {
@@ -254,8 +310,11 @@ async function normalSmoke(browser) {
     assert.deepEqual(failures, [], "the real browser page has no uncaught errors");
     assert.notEqual(baseline, edited.document, "the user editing path changed the hello source");
   } finally {
-    if (context) await boundedClose(() => context.close(), "browser context").catch(() => {});
-    await boundedClose(() => server.close(), "local HTTP server");
+    try {
+      if (context) await boundedClose(() => context.close(), "browser context");
+    } finally {
+      await boundedClose(() => server.close(), "local HTTP server");
+    }
   }
 }
 
@@ -274,8 +333,11 @@ async function failureSmoke(browser, assetFailure) {
     const target = assetFailure === "js" ? "/turbo/turbo_c.js" : "/turbo/turbo_c.wasm";
     assert.ok(server.requests.some(item => item.pathname === target && item.status === 404), `intentional ${assetFailure} failure reached the page`);
   } finally {
-    if (context) await boundedClose(() => context.close(), "browser context").catch(() => {});
-    await boundedClose(() => server.close(), "local HTTP server");
+    try {
+      if (context) await boundedClose(() => context.close(), "browser context");
+    } finally {
+      await boundedClose(() => server.close(), "local HTTP server");
+    }
   }
 }
 

@@ -219,7 +219,7 @@ function exposeTestProbe() {
     ready: { enumerable: true, get: () => Boolean(live && handle && renderer.mappingReady) },
     running: { enumerable: true, get: () => Boolean(live && handle) },
     pendingBytes: { enumerable: true, get: () => input?.pendingBytes ?? 0 },
-    geometry: { enumerable: true, get: () => renderer.acceptedSize },
+    geometry: { enumerable: true, get: () => renderer?.acceptedSize ?? null },
     snapshotGeneration: { enumerable: true, get: () => snapshotGeneration },
     probe: { enumerable: true, value: () => {
       if (!live || !handle || typeof moduleInstance._turbo_c_probe !== "function") throw new Error("The debug preview probe is unavailable.");
@@ -258,7 +258,16 @@ fullscreen.addEventListener("click", () => {
 document.addEventListener("fullscreenchange", syncFullscreen);
 restart.addEventListener("click", () => { void start(); });
 canvas.addEventListener("pointerdown", () => { if (live) input?.focus(); });
-window.addEventListener("pagehide", () => { loadGeneration++; stopSession(); renderer?.dispose(); clearTimeout(noticeTimer); }, { once: true });
+window.addEventListener("pagehide", () => {
+  loadGeneration++;
+  stopSession();
+  renderer?.dispose();
+  renderer = null;
+  queuedResize = null;
+  snapshotGeneration = null;
+  clearTimeout(noticeTimer);
+});
+window.addEventListener("pageshow", event => { if (event.persisted) void start(); });
 window.addEventListener("resize", () => renderer?.remeasure());
 
 void start();

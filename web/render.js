@@ -80,11 +80,13 @@ export function createTerminalRenderer({ canvas, screen, textarea, report, onRes
   const setTextareaPosition = () => {
     if (!snapshot?.cursor.visible || !mapping()) return;
     const rect = canvas.getBoundingClientRect();
-    textarea.style.left = `${rect.left + snapshot.cursor.x * cellWidth}px`;
-    textarea.style.top = `${rect.top + snapshot.cursor.y * cellHeight}px`;
+    textarea.style.left = `${rect.left + pixelX(snapshot.cursor.x) / dpr}px`;
+    textarea.style.top = `${rect.top + pixelY(snapshot.cursor.y) / dpr}px`;
     textarea.style.height = `${cellHeight}px`;
   };
   const mapping = () => snapshot && ({ cols: snapshot.cols, rows: snapshot.rows, cellWidth, cellHeight, rect: canvas.getBoundingClientRect() });
+  const pixelX = column => Math.round(column * cellWidth * dpr);
+  const pixelY = row => Math.round(row * cellHeight * dpr);
   const draw = (frame) => {
     snapshot = frame;
     const width = frame.cols * cellWidth, height = frame.rows * cellHeight;
@@ -93,14 +95,22 @@ export function createTerminalRenderer({ canvas, screen, textarea, report, onRes
     canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr);
     context.setTransform(dpr, 0, 0, dpr, 0, 0);
     const defaultFg = color(frame.defaultFg, "#ffff55"), defaultBg = color(frame.defaultBg, "#0000aa");
+    // Cell edges often land between backing-store pixels. Use the same rounded
+    // edge for both neighbors and paint fills in backing-store coordinates so
+    // antialiasing cannot leave a one-pixel gap between adjacent cells.
+    context.setTransform(1, 0, 0, 1, 0, 0);
     context.fillStyle = defaultBg; context.fillRect(0, 0, width, height);
     for (let i = 0; i < frame.cells.length; i++) {
-      const cell = frame.cells[i], x = (i % frame.cols) * cellWidth, y = Math.floor(i / frame.cols) * cellHeight;
+      const cell = frame.cells[i];
       let fg = color(cell.fg, defaultFg), bg = color(cell.bg, defaultBg);
       if (cell.attrs & 16) [fg, bg] = [bg, fg];
       if (cell.attrs & 2) fg = blend(fg, bg, 0.58);
-      context.fillStyle = bg; context.fillRect(x, y, cellWidth * Math.max(1, cell.width), cellHeight);
+      context.fillStyle = bg;
+      context.fillRect(pixelX(i % frame.cols), pixelY(Math.floor(i / frame.cols)),
+        pixelX((i % frame.cols) + Math.max(1, cell.width)) - pixelX(i % frame.cols),
+        pixelY(Math.floor(i / frame.cols) + 1) - pixelY(Math.floor(i / frame.cols)));
     }
+    context.setTransform(dpr, 0, 0, dpr, 0, 0);
     for (let i = 0; i < frame.cells.length; i++) {
       const cell = frame.cells[i];
       if (cell.continuation || !cell.text || cell.text === " ") continue;
@@ -111,17 +121,27 @@ export function createTerminalRenderer({ canvas, screen, textarea, report, onRes
       const width = cellWidth * Math.max(1, cell.width);
       const style = (cell.attrs & 4) ? "italic " : "";
       const weight = (cell.attrs & 1) ? "bold " : "";
-      context.save(); context.beginPath(); context.rect(x, y, width, cellHeight); context.clip();
+      context.save(); context.setTransform(1, 0, 0, 1, 0, 0); context.beginPath();
+      context.rect(pixelX(i % frame.cols), pixelY(Math.floor(i / frame.cols)),
+        pixelX((i % frame.cols) + Math.max(1, cell.width)) - pixelX(i % frame.cols),
+        pixelY(Math.floor(i / frame.cols) + 1) - pixelY(Math.floor(i / frame.cols)));
+      context.clip(); context.setTransform(dpr, 0, 0, dpr, 0, 0);
       context.font = `${style}${weight}${fontSize}px ${fontFamily}`;
       context.textBaseline = "top"; context.fillStyle = fg; context.globalAlpha = (cell.attrs & 2) ? 0.58 : 1;
       context.fillText(cell.text, x, y + Math.max(0, (cellHeight - fontSize) / 2)); context.globalAlpha = 1;
-      if (cell.attrs & 8) { context.fillRect(x, y + cellHeight - 2, width, 1); }
-      if (cell.attrs & 64) { context.fillRect(x, y + Math.floor(cellHeight / 2), width, 1); }
+      if (cell.attrs & (8 | 64)) {
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        const left = pixelX(i % frame.cols), right = pixelX((i % frame.cols) + Math.max(1, cell.width));
+        if (cell.attrs & 8) context.fillRect(left, pixelY(Math.floor(i / frame.cols) + 1) - Math.round(2 * dpr), right - left, Math.max(1, Math.round(dpr)));
+        if (cell.attrs & 64) context.fillRect(left, pixelY(Math.floor(i / frame.cols)) + Math.floor(cellHeight * dpr / 2), right - left, Math.max(1, Math.round(dpr)));
+      }
       context.restore();
     }
     if (frame.cursor.visible && frame.cursor.x >= 0 && frame.cursor.x < frame.cols && frame.cursor.y >= 0 && frame.cursor.y < frame.rows) {
       context.fillStyle = "#ffff55";
-      context.fillRect(frame.cursor.x * cellWidth, frame.cursor.y * cellHeight + cellHeight - 2, cellWidth, 2);
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.fillRect(pixelX(frame.cursor.x), pixelY(frame.cursor.y + 1) - Math.round(2 * dpr),
+        pixelX(frame.cursor.x + 1) - pixelX(frame.cursor.x), Math.round(2 * dpr));
     }
     setTextareaPosition();
   };
@@ -148,9 +168,18 @@ export function createTerminalRenderer({ canvas, screen, textarea, report, onRes
     const map = mapping();
     if (!map) return null;
     const x = clientX - map.rect.left, y = clientY - map.rect.top;
-    if (!clamp && (x < 0 || y < 0 || x >= map.cols * cellWidth || y >= map.rows * cellHeight)) return null;
-    return { x: Math.max(0, Math.min(map.cols - 1, Math.floor(x / cellWidth))),
-      y: Math.max(0, Math.min(map.rows - 1, Math.floor(y / cellHeight))), cols: map.cols, rows: map.rows };
+    if (!clamp && (x < 0 || y < 0 || x >= pixelX(map.cols) / dpr || y >= pixelY(map.rows) / dpr)) return null;
+    const nearestCell = (position, count, size) => {
+      const devicePosition = position * dpr;
+      let low = 0, high = count;
+      while (low < high) {
+        const middle = (low + high + 1) >>> 1;
+        if (Math.round(middle * size * dpr) <= devicePosition) low = middle;
+        else high = middle - 1;
+      }
+      return Math.max(0, Math.min(count - 1, low));
+    };
+    return { x: nearestCell(x, map.cols, cellWidth), y: nearestCell(y, map.rows, cellHeight), cols: map.cols, rows: map.rows };
   };
   const accept = (frame) => draw(frame);
   const onVisibilityChange = () => { if (document.visibilityState === "visible") remeasure(); };

@@ -8,6 +8,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import signal
 import struct
@@ -681,6 +682,10 @@ class Samples(unittest.TestCase):
             self.assertIn(b"  printf\n", path.read_bytes())
 
     def test_public_facade_only(self):
+        private_member = re.compile(r"->\s*(?:transport|frame|cells)\b")
+        self.assertRegex("ui->frame", private_member)
+        self.assertRegex("ui-> frame", private_member)
+        self.assertNotRegex("app->frame_paint_ok", private_member)
         for name in ("borland_editor.c", "turbo_c.c", "borland_sample.h",
                      "borland_sample_dock.h", "borland_sample_help.h",
                      "borland_sample_effects.h", "borland_sample_search.h",
@@ -689,8 +694,9 @@ class Samples(unittest.TestCase):
             source = (Path(ARGS.root) / "examples" / name).read_text()
             for forbidden in ("TimuiBorlandTextEdit", "timui_borland_workbench_pack(",
                               "timui_borland_editor_reduce(", "system(", "popen(",
-                              "../src/", "->transport", "->frame", "->cells"):
+                              "../src/"):
                 self.assertNotIn(forbidden, source)
+            self.assertNotRegex(source, private_member)
 
     def test_pluggable_languages_scheme_and_prolog(self):
         with tempfile.TemporaryDirectory(prefix="timui-pluggable-") as d:

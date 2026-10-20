@@ -17,6 +17,8 @@ import { checkTurboResize } from "./turbo_resize_browser_case.mjs";
 import { checkTurboLinks } from "./turbo_links_browser_case.mjs";
 import { checkTurboLargeGrid } from "./turbo_large_grid_browser_case.mjs";
 import { checkTurboHelpDocks } from "./turbo_help_docks_browser_case.mjs";
+import { checkTurboLiveCaret } from "./turbo_live_caret_browser_case.mjs";
+import { checkTurboLifecycle } from "./turbo_lifecycle_browser_case.mjs";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const webRoot = resolve(root, "www");
@@ -610,6 +612,18 @@ async function uiSmoke(browser) {
   }
 }
 
+async function qualificationSmoke(browser) {
+  const server = await startServer();
+  try {
+    console.log("Turbo browser: live C caret pixels and proxy placement");
+    await checkTurboLiveCaret(browser, server.base);
+    console.log("Turbo browser: frame-loop and listener teardown across restarts");
+    await checkTurboLifecycle(browser, server.base);
+  } finally {
+    await boundedClose(() => server.close(), "local HTTP server");
+  }
+}
+
 async function failureSmoke(browser, assetFailure) {
   const server = await startServer({ assetFailure });
   let context;
@@ -662,8 +676,8 @@ async function failureSmoke(browser, assetFailure) {
 }
 
 const suite = process.env.TURBO_BROWSER_SUITE ?? "all";
-if (!new Set(["ui", "editing", "all"]).has(suite)) {
-  throw new Error(`TURBO_BROWSER_SUITE must be ui, editing, or all; got ${JSON.stringify(suite)}.`);
+if (!new Set(["ui", "editing", "qualification", "all"]).has(suite)) {
+  throw new Error(`TURBO_BROWSER_SUITE must be ui, editing, qualification, or all; got ${JSON.stringify(suite)}.`);
 }
 
 const { chromium } = await loadPlaywright();
@@ -679,6 +693,7 @@ try {
     await failureSmoke(browser, "corrupt-wasm");
     await failureSmoke(browser, "no-wasm");
   }
+  if (suite === "qualification" || suite === "all") await qualificationSmoke(browser);
 } finally {
   await closeBrowser(browser, browserServer);
 }

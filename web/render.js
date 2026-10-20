@@ -209,16 +209,16 @@ export function createTerminalRenderer({ canvas, screen, textarea, report, onRes
     if (rect.width <= 0 || rect.height <= 0 || availableWidth <= 0 || availableHeight <= 0) return;
     const nextDpr = Math.max(1, window.devicePixelRatio || 1);
     if (nextDpr !== dpr) watchDpr(nextDpr);
-    dpr = nextDpr;
     const cols = Math.max(minCols, Math.floor(availableWidth / cellWidth));
     const rows = Math.max(minRows, Math.floor(availableHeight / cellHeight));
     requested = { cols, rows };
     canvas.style.minWidth = `${Math.round(minCols * cellWidth * dpr) / dpr}px`;
     canvas.style.minHeight = `${Math.round(minRows * cellHeight * dpr) / dpr}px`;
     if (!canvasSizeWithinBudget(cols, rows, cellWidth, cellHeight, dpr)) {
-      report(`The measured ${cols}×${rows} terminal grid exceeds the supported grid/canvas limit (4,096 per axis, 262,144 total cells, 16,384 backing pixels per axis, 64 million backing pixels total).`);
+      report("This view is too large to render safely. Make the window smaller or zoom in; the previous editor size remains active.");
       return;
     }
+    dpr = nextDpr;
     if (cols === accepted.cols && rows === accepted.rows) { if (snapshot) draw(snapshot); return; }
     onResize(cols, rows, (ok) => {
       if (ok) { accepted = { cols, rows }; snapshot = null; }

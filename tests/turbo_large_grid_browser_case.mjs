@@ -114,7 +114,7 @@ export async function checkTurboLargeGrid(browser, base) {
     await page.locator("#screen").evaluate(node => { node.style.width = "8500px"; });
     await page.waitForFunction(() => {
       const status = document.querySelector("#status");
-      return !status.hidden && status.classList.contains("notice") && status.textContent.includes("supported grid/canvas limit");
+      return !status.hidden && status.classList.contains("notice") && status.textContent.includes("too large to render safely");
     }, null, { timeout: timeoutMs, polling: "raf" });
     const refusedCanvas = await page.evaluate(() => ({ geometry: window.__turboPreview.geometry,
       document: window.__turboPreview.probe().document, inputDebt: window.__turboPreview.probe().input.debt,
@@ -129,7 +129,7 @@ export async function checkTurboLargeGrid(browser, base) {
     await page.waitForFunction(previousNotice => {
       const status = document.querySelector("#status");
       return !status.hidden && status.classList.contains("notice") && status.textContent !== previousNotice &&
-        status.textContent.includes("supported grid/canvas limit");
+        status.textContent.includes("too large to render safely");
     }, previousLimitNotice, { timeout: timeoutMs, polling: "raf" });
     const refused = await page.evaluate(() => ({
       geometry: window.__turboPreview.geometry,

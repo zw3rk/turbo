@@ -617,8 +617,10 @@ async function qualificationSmoke(browser) {
   try {
     console.log("Turbo browser: live C caret pixels and proxy placement");
     await checkTurboLiveCaret(browser, server.base);
+    console.log("Turbo browser: live C caret passed at DPR 1 and 2");
     console.log("Turbo browser: frame-loop and listener teardown across restarts");
     await checkTurboLifecycle(browser, server.base);
+    console.log("Turbo browser: repeated lifecycle and trusted pagehide passed");
   } finally {
     await boundedClose(() => server.close(), "local HTTP server");
   }
@@ -683,6 +685,7 @@ if (!new Set(["ui", "editing", "qualification", "all"]).has(suite)) {
 const { chromium } = await loadPlaywright();
 const browserServer = await chromium.launchServer({ headless: true, channel: "chromium", timeout: timeoutMs, ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) });
 let browser;
+let checkFailure;
 try {
   browser = await chromium.connect(browserServer.wsEndpoint(), { timeout: timeoutMs });
   if (suite === "ui" || suite === "all") await uiSmoke(browser);
@@ -694,7 +697,15 @@ try {
     await failureSmoke(browser, "no-wasm");
   }
   if (suite === "qualification" || suite === "all") await qualificationSmoke(browser);
+} catch (error) {
+  checkFailure = error;
 } finally {
-  await closeBrowser(browser, browserServer);
+  try { await closeBrowser(browser, browserServer); }
+  catch (error) {
+    checkFailure = checkFailure
+      ? new AggregateError([checkFailure, error], "Turbo browser checks and browser cleanup both failed.")
+      : error;
+  }
 }
+if (checkFailure) throw checkFailure;
 console.log(`Turbo C ${suite} browser checks passed`);

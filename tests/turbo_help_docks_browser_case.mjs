@@ -10,14 +10,17 @@ async function waitIdle(page, label) {
     const preview = window.__turboPreview;
     const state = preview?.probe();
     return preview?.ready && preview.pendingBytes === 0 && state?.input?.debt === false &&
-      Array.isArray(state.screen);
+      Array.isArray(preview.screen);
   }, null, { timeout: timeoutMs, polling: "raf" }).catch(error => {
     throw new Error(`${label}: input or frame did not settle: ${error.message}`);
   });
 }
 
 async function probe(page) {
-  return page.evaluate(() => window.__turboPreview.probe());
+  return page.evaluate(() => ({
+    ...window.__turboPreview.probe(),
+    screen: window.__turboPreview.screen,
+  }));
 }
 
 async function press(page, key, label = key) {
@@ -35,11 +38,11 @@ async function waitModal(page, sourceId) {
     const preview = window.__turboPreview;
     if (!preview?.ready) return false;
     const state = preview.probe();
-    return !state.input.debt && Array.isArray(state.screen) &&
+    return !state.input.debt && Array.isArray(preview.screen) &&
       state.windows.some(window => window.view_id !== id) &&
-      state.screen.join("\n").includes("F1");
+      preview.screen.join("\n").includes("F1");
   }, sourceId, { timeout: timeoutMs, polling: "raf" });
-  const state = await probe(page);
+    const state = await probe(page);
   const modal = state.windows.find(window => window.view_id !== sourceId);
   assert.ok(modal, "F1 created a real C Help window");
   return { state, modal, text: state.screen.join("\n") };
@@ -55,6 +58,14 @@ async function cellPoint(page, col, row) {
       y: rect.top + (row + 0.5) * rect.height / rows,
     };
   }, { col, row });
+}
+
+function visibleRightArrow(screen, modal) {
+  const row = Array.from(screen[modal.y + modal.h - 1] ?? "");
+  for (let col = modal.x + modal.w - 1; col >= modal.x; col--) {
+    if (row[col] === "▶" || row[col] === ">") return col;
+  }
+  throw new Error("The rendered Help bottom row has no visible horizontal-scroll right arrow");
 }
 
 function assertDesktopFit(state, modal) {
@@ -79,7 +90,7 @@ async function closeWithin(context) {
 }
 
 export async function checkTurboHelpDocks(browser, base) {
-  const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+  const context = await browser.newContext({ viewport: { width: 1200, height: 800 } });
   try {
     const page = await context.newPage();
     await page.goto(`${base}/turbo/?test=1`, { waitUntil: "domcontentloaded", timeout: timeoutMs });
@@ -164,6 +175,21 @@ export async function checkTurboHelpDocks(browser, base) {
     assert.ok(modal.scroll_x < xAfterRight, "negative horizontal wheel moves Help back left");
     assert.equal(modal.scroll_y, yBeforeVertical,
       "both horizontal wheel directions leave vertical offset unchanged");
+    const arrowCol = visibleRightArrow(state.screen, modal);
+    const arrowPoint = await cellPoint(page, arrowCol, modal.y + modal.h - 1);
+    const xBeforeArrow = modal.scroll_x;
+    await page.mouse.click(arrowPoint.x, arrowPoint.y);
+    await waitIdle(page, "click rendered Help horizontal scrollbar arrow");
+    await page.waitForFunction(({ id, offset }) => {
+      const preview = window.__turboPreview;
+      const state = preview?.probe();
+      const modal = state?.windows.find(window => window.view_id !== id);
+      return modal?.scroll_x > offset && Array.isArray(preview.screen);
+    }, { id: sourceId, offset: xBeforeArrow }, { timeout: timeoutMs, polling: "raf" });
+    state = await probe(page);
+    modal = state.windows.find(window => window.view_id !== sourceId);
+    assert.ok(modal.scroll_x > xBeforeArrow,
+      "clicking the visible scrollbar arrow advances Help horizontally");
     const xBeforeVertical = modal.scroll_x;
     await page.mouse.wheel(0, 120);
     await waitIdle(page, "ordinary vertical wheel");
@@ -180,9 +206,8 @@ export async function checkTurboHelpDocks(browser, base) {
       await page.setViewportSize(size);
       await page.waitForFunction(generation => {
         const preview = window.__turboPreview;
-        const state = preview?.probe();
         return preview?.ready && preview.snapshotGeneration > generation &&
-          state?.input?.debt === false && Array.isArray(state.screen);
+          preview.probe()?.input?.debt === false && Array.isArray(preview.screen);
       }, previous, { timeout: timeoutMs, polling: "raf" });
       state = await probe(page);
       modal = state.windows.find(window => window.view_id !== sourceId);

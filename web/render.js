@@ -8,7 +8,18 @@ const DESCRIPTOR_WORDS = 16;
 const CELL_WORDS = 6;
 const CELL_STRIDE = 24;
 const DEFAULT_COLOR = 0xffffffff;
+const MIN_COLS = 80, MAX_COLS = 4096, MIN_ROWS = 22, MAX_ROWS = 4096;
+const MAX_GRID_CELLS = 262144;
+const MAX_CANVAS_AXIS = 16384, MAX_CANVAS_PIXELS = 64 * 1024 * 1024;
 // Blink is rendered steadily so the screen remains legible without a second timer.
+
+function canvasSizeWithinBudget(cols, rows, cellWidth, cellHeight, dpr) {
+  if (cols < MIN_COLS || cols > MAX_COLS || rows < MIN_ROWS || rows > MAX_ROWS ||
+      cols * rows > MAX_GRID_CELLS) return false;
+  const width = Math.round(cols * cellWidth * dpr), height = Math.round(rows * cellHeight * dpr);
+  return Number.isSafeInteger(width) && Number.isSafeInteger(height) && width > 0 && height > 0 &&
+    width <= MAX_CANVAS_AXIS && height <= MAX_CANVAS_AXIS && width <= MAX_CANVAS_PIXELS / height;
+}
 
 export function readSnapshot(module, pointer) {
   if (!Number.isInteger(pointer) || pointer <= 0) throw new Error("The preview returned an invalid screen snapshot.");
@@ -21,7 +32,8 @@ export function readSnapshot(module, pointer) {
   if (word(0) !== ABI_VERSION) throw new Error(`Unsupported screen snapshot version ${word(0)}.`);
   const cols = word(2), rows = word(3), cellsPointer = word(4), stride = word(5), count = word(6);
   const arenaPointer = word(7), arenaLength = word(8);
-  if (cols < 80 || cols > 160 || rows < 22 || rows > 60 || stride !== CELL_STRIDE || count !== cols * rows) {
+  if (cols < MIN_COLS || cols > MAX_COLS || rows < MIN_ROWS || rows > MAX_ROWS ||
+      cols * rows > MAX_GRID_CELLS || stride !== CELL_STRIDE || count !== cols * rows) {
     throw new Error("The screen snapshot has invalid grid dimensions.");
   }
   const linksPointer = word(14), linksCount = word(15);
@@ -93,7 +105,7 @@ export function createTerminalRenderer({ canvas, screen, textarea, report, onRes
   if (!context) throw new Error("This browser cannot create a 2D canvas.");
   const fontSize = 16;
   const fontFamily = '"Menlo", "SFMono-Regular", Consolas, "Liberation Mono", monospace';
-  const minCols = 80, maxCols = 160, minRows = 22, maxRows = 60;
+  const minCols = MIN_COLS, minRows = MIN_ROWS;
   let snapshot = null;
   let cellWidth = 9.6, cellHeight = 19, dpr = 1, deviceScaleX = 1, deviceScaleY = 1;
   let accepted = { cols: minCols, rows: minRows };
@@ -117,9 +129,13 @@ export function createTerminalRenderer({ canvas, screen, textarea, report, onRes
   const pixelX = column => Math.round(column * cellWidth * deviceScaleX);
   const pixelY = row => Math.round(row * cellHeight * deviceScaleY);
   const draw = (frame) => {
-    snapshot = frame;
     const width = frame.cols * cellWidth, height = frame.rows * cellHeight;
-    canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr);
+    const backingWidth = Math.round(width * dpr), backingHeight = Math.round(height * dpr);
+    if (!canvasSizeWithinBudget(frame.cols, frame.rows, cellWidth, cellHeight, dpr)) {
+      throw new Error(`The ${frame.cols}×${frame.rows} screen snapshot exceeds the supported canvas allocation limit.`);
+    }
+    snapshot = frame;
+    canvas.width = backingWidth; canvas.height = backingHeight;
     canvas.style.width = `${canvas.width / dpr}px`; canvas.style.height = `${canvas.height / dpr}px`;
     const rect = canvas.getBoundingClientRect();
     deviceScaleX = rect.width > 0 ? canvas.width / rect.width : dpr;
@@ -194,11 +210,15 @@ export function createTerminalRenderer({ canvas, screen, textarea, report, onRes
     const nextDpr = Math.max(1, window.devicePixelRatio || 1);
     if (nextDpr !== dpr) watchDpr(nextDpr);
     dpr = nextDpr;
-    const cols = Math.max(minCols, Math.min(maxCols, Math.floor(availableWidth / cellWidth)));
-    const rows = Math.max(minRows, Math.min(maxRows, Math.floor(availableHeight / cellHeight)));
+    const cols = Math.max(minCols, Math.floor(availableWidth / cellWidth));
+    const rows = Math.max(minRows, Math.floor(availableHeight / cellHeight));
     requested = { cols, rows };
     canvas.style.minWidth = `${Math.round(minCols * cellWidth * dpr) / dpr}px`;
     canvas.style.minHeight = `${Math.round(minRows * cellHeight * dpr) / dpr}px`;
+    if (!canvasSizeWithinBudget(cols, rows, cellWidth, cellHeight, dpr)) {
+      report(`The measured ${cols}×${rows} terminal grid exceeds the supported grid/canvas limit (4,096 per axis, 262,144 total cells, 16,384 backing pixels per axis, 64 million backing pixels total).`);
+      return;
+    }
     if (cols === accepted.cols && rows === accepted.rows) { if (snapshot) draw(snapshot); return; }
     onResize(cols, rows, (ok) => {
       if (ok) { accepted = { cols, rows }; snapshot = null; }
@@ -255,7 +275,13 @@ export function createTerminalRenderer({ canvas, screen, textarea, report, onRes
   document.fonts?.addEventListener?.("loadingdone", remeasure);
   document.fonts?.ready?.then(remeasure).catch(() => {});
   remeasure();
-  const prepareRestart = () => { remeasure(); snapshot = null; return { ...requested }; };
+  const prepareRestart = () => {
+    remeasure(); snapshot = null;
+    const size = canvasSizeWithinBudget(requested.cols, requested.rows, cellWidth, cellHeight, dpr) ? requested :
+      canvasSizeWithinBudget(accepted.cols, accepted.rows, cellWidth, cellHeight, dpr) ? accepted :
+        { cols: minCols, rows: minRows };
+    return { ...size };
+  };
   const setAcceptedSize = (cols, rows) => { accepted = { cols, rows }; };
   return { accept, dispose, hitTest, cellRect, get mappingReady() { return Boolean(snapshot); }, get acceptedSize() { return { ...accepted }; }, get requestedSize() { return { ...requested }; }, prepareRestart, setAcceptedSize, remeasure };
 }

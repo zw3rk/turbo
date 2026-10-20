@@ -4,19 +4,22 @@
 import assert from "node:assert/strict";
 import { readSnapshot } from "../../www/turbo/render.js";
 
-function moduleWithSnapshot({ arena = new Uint8Array(), cellMeta = 1 << 16, links = [] } = {}) {
-  const bytes = new Uint8Array(65536);
+function moduleWithSnapshot({ cols = 80, rows = 22, arena = new Uint8Array(), cellMeta = 1 << 16, links = [] } = {}) {
+  const count = cols * rows;
+  const cells = 128, cellsBytes = count * 24;
+  const arenaPointer = cells + cellsBytes + 16;
+  const linkPointer = arenaPointer + arena.length + 16;
+  const bytes = new Uint8Array(Math.max(65536, linkPointer + links.length * 20 + 16));
   const view = new DataView(bytes.buffer);
   const put = (word, value) => view.setUint32(word * 4, value >>> 0, true);
-  const descriptor = 16, cells = 128, arenaPointer = 43000;
+  const descriptor = 16;
   put(descriptor / 4, 1); // ABI
   put(descriptor / 4 + 1, 17); // generation
-  put(descriptor / 4 + 2, 80); put(descriptor / 4 + 3, 22);
-  put(descriptor / 4 + 4, cells); put(descriptor / 4 + 5, 24); put(descriptor / 4 + 6, 80 * 22);
+  put(descriptor / 4 + 2, cols); put(descriptor / 4 + 3, rows);
+  put(descriptor / 4 + 4, cells); put(descriptor / 4 + 5, 24); put(descriptor / 4 + 6, count);
   put(descriptor / 4 + 7, arenaPointer); put(descriptor / 4 + 8, arena.length);
   put(descriptor / 4 + 9, 3); put(descriptor / 4 + 10, 4); put(descriptor / 4 + 11, 1);
   put(descriptor / 4 + 12, 0xffff55); put(descriptor / 4 + 13, 0x0000aa);
-  const linkPointer = 45000;
   put(descriptor / 4 + 14, links.length ? linkPointer : 0);
   put(descriptor / 4 + 15, links.length);
   put(cells / 4 + 0, 0x1f642); // U+1F642, used by first cell
@@ -41,6 +44,13 @@ assert.equal(empty.cells[0].width, 1);
 assert.equal(empty.cursor.visible, true);
 assert.equal(empty.cursor.x, 3);
 assert.deepEqual(empty.links, []);
+
+const largerThanLegacyGrid = readSnapshot(moduleWithSnapshot({ cols: 161, rows: 61 }), 16);
+assert.equal(largerThanLegacyGrid.cols, 161, "snapshot decoder accepts grids wider than the former 160-column clamp");
+assert.equal(largerThanLegacyGrid.rows, 61, "snapshot decoder accepts grids taller than the former 60-row clamp");
+assert.equal(largerThanLegacyGrid.cells.length, 161 * 61);
+const atCellBudget = readSnapshot(moduleWithSnapshot({ cols: 4096, rows: 64 }), 16);
+assert.equal(atCellBudget.cells.length, 262144, "snapshot decoder accepts the supported cell budget");
 
 const grapheme = new TextEncoder().encode("👩‍💻");
 const withGrapheme = moduleWithSnapshot({ arena: grapheme });
@@ -77,6 +87,16 @@ assert.throws(() => readSnapshot(moduleWithSnapshot(), 65530), /descriptor is ou
 const badDimensions = moduleWithSnapshot();
 new DataView(badDimensions.HEAPU8.buffer).setUint32(24, 79, true);
 assert.throws(() => readSnapshot(badDimensions, 16), /invalid grid dimensions/);
+const excessiveAxis = moduleWithSnapshot();
+new DataView(excessiveAxis.HEAPU8.buffer).setUint32(24, 4097, true);
+new DataView(excessiveAxis.HEAPU8.buffer).setUint32(16 + 6 * 4, 4097 * 22, true);
+assert.throws(() => readSnapshot(excessiveAxis, 16), /invalid grid dimensions/);
+const excessiveCells = moduleWithSnapshot();
+const excessiveCellsView = new DataView(excessiveCells.HEAPU8.buffer);
+excessiveCellsView.setUint32(24, 4096, true);
+excessiveCellsView.setUint32(28, 65, true);
+excessiveCellsView.setUint32(16 + 6 * 4, 4096 * 65, true);
+assert.throws(() => readSnapshot(excessiveCells, 16), /invalid grid dimensions/);
 const badGrapheme = moduleWithSnapshot({ arena: grapheme });
 new DataView(badGrapheme.HEAPU8.buffer).setUint32(128 + 16, 4090, true);
 new DataView(badGrapheme.HEAPU8.buffer).setUint32(128 + 20, grapheme.length, true);

@@ -89,6 +89,32 @@ export async function checkIme(page) {
     assert.equal(occurrences(afterCommit.document, committed), 2,
       "a later identical browser text insertion must be accepted as new input");
 
+    /* This is Chromium's CDP IME composition/commit protocol, not a physical
+     * keyboard or OS IME. It exercises real browser events and the real C
+     * document while preserving the literal Unicode committed by the protocol. */
+    const latinCommitted = "éπåçñ";
+    const beforeLatin = await probe(page);
+    const beforeLatinGeneration = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
+    await session.send("Input.imeSetComposition", {
+      text: latinCommitted, selectionStart: latinCommitted.length, selectionEnd: latinCommitted.length,
+    });
+    await session.send("Input.insertText", { text: latinCommitted });
+    await page.waitForFunction(({ beforeDocument, beforeGeneration }) => {
+      const preview = window.__turboPreview;
+      const state = preview.probe();
+      return (state.document !== beforeDocument || preview.snapshotGeneration > beforeGeneration) &&
+        !state.input.debt && preview.pendingBytes === 0;
+    }, { beforeDocument: beforeLatin.document, beforeGeneration: beforeLatinGeneration });
+    const afterLatin = await probe(page);
+    const latinIndex = afterLatin.document.indexOf(latinCommitted);
+    assert.equal(occurrences(afterLatin.document, latinCommitted), 1,
+      "the committed Latin composition must appear literally and exactly once in the C document");
+    assert.equal(afterLatin.document.slice(0, latinIndex) + afterLatin.document.slice(latinIndex + latinCommitted.length),
+      beforeLatin.document, "the literal composition is the only change to the C document");
+    assert.equal(afterLatin.input.debt, false, "the literal composition leaves no C input debt");
+    assert.equal(await page.evaluate(() => window.__turboPreview.pendingBytes), 0,
+      "the literal composition leaves no pending browser input bytes");
+
     const beforeEnter = await probe(page);
     await session.send("Input.imeSetComposition", {
       text: enterDraft, selectionStart: enterDraft.length, selectionEnd: enterDraft.length,

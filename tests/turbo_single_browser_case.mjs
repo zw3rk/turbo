@@ -2,6 +2,8 @@
 // Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
 
 import assert from "node:assert/strict";
+import { isAbsolute } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const timeoutMs = 20_000;
 const workspaceKey = "timui.turbo-c.workspace.v1";
@@ -153,6 +155,78 @@ export async function checkTurboSingle(browser, base) {
     } catch (cleanupError) {
       if (failure) throw new AggregateError([failure, cleanupError],
         "Turbo single-file assertions and context cleanup both failed");
+      throw cleanupError;
+    }
+  }
+}
+
+export async function checkTurboSingleFile(browser, htmlPath) {
+  assert.ok(isAbsolute(htmlPath), "direct-file smoke requires an absolute standalone HTML path");
+  const fileURL = new URL(pathToFileURL(htmlPath));
+  fileURL.searchParams.set("test", "1");
+  const context = await bounded(() => browser.newContext({ viewport: { width: 1100, height: 760 } }),
+    "Turbo direct-file context creation");
+  let failure = null;
+  try {
+    const page = await bounded(() => context.newPage(), "Turbo direct-file page creation");
+    const requests = [];
+    page.on("request", request => requests.push({ url: request.url(), type: request.resourceType() }));
+    await bounded(() => page.goto(fileURL.href, { waitUntil: "domcontentloaded", timeout: timeoutMs }),
+      "standalone file URL navigation");
+    await waitReady(page, "standalone direct-file startup");
+    assert.equal(requests.filter(request => request.type !== "document").length, 0,
+      "standalone file startup fetches no companion JavaScript, CSS, Wasm, or other assets");
+    assert.ok(requests.length <= 1, "standalone file startup performs no companion document navigation");
+
+    const initial = await probe(page, "standalone direct-file initial C probe");
+    assert.match(initial.document, /#include|main\s*\(/,
+      "direct-file mode starts the real C source editor");
+    const marker = `\n/* direct-file-${Date.now().toString(36)} */\n`;
+    await bounded(() => page.locator("#editor-input").focus(), "direct-file editor focus");
+    await bounded(() => page.keyboard.press("Control+End"), "direct-file move to source end");
+    await bounded(() => page.keyboard.insertText(marker), "direct-file source insertion");
+    const expected = `${initial.document}${marker}`;
+    await bounded(() => page.waitForFunction(documentText => {
+      const preview = window.__turboPreview;
+      const state = preview?.probe();
+      return preview?.ready && state?.document === documentText && preview.pendingBytes === 0 &&
+        state.input?.debt === false && Object.values(state.jobs || {}).every(value => value === "idle");
+    }, expected, { timeout: timeoutMs, polling: "raf" }),
+    "direct-file text edit reaches the real C document with idle input");
+    const final = await probe(page, "standalone direct-file final C probe");
+    assert.equal(final.document, expected, "direct-file editing inserts the exact requested C text");
+    assert.equal(final.input.debt, false, "direct-file editing leaves no C input debt");
+    assert.equal(await bounded(() => page.evaluate(() => window.__turboPreview.pendingBytes),
+      "direct-file browser input queue"), 0, "direct-file editing drains browser input");
+
+    await bounded(() => page.waitForFunction(() => {
+      const note = document.querySelector("#session-note");
+      return note && note.dataset.storageKind && note.textContent.trim() &&
+        getComputedStyle(note).display !== "none" && note.getClientRects().length > 0;
+    }, { timeout: timeoutMs, polling: "raf" }), "direct-file storage status readiness");
+    const storage = await bounded(() => page.locator("#session-note").evaluate(element => ({
+      kind: element.dataset.storageKind || "",
+      warning: element.classList.contains("is-warning"),
+      visible: getComputedStyle(element).display !== "none" && element.getClientRects().length > 0,
+      text: element.textContent.trim()
+    })), "direct-file storage status");
+    assert.ok(storage.visible && storage.text, "direct-file mode exposes its storage status accessibly");
+    if (storage.kind !== "persistent") {
+      assert.ok(storage.warning, "unavailable direct-file storage is marked as a warning");
+      assert.match(storage.text, /session|storage|persist/i,
+        "direct-file storage warning explains the session-only or unavailable state");
+      assert.equal(final.document, expected,
+        "storage unavailability does not disable the real source editor");
+    }
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    try {
+      await closeContext(context);
+    } catch (cleanupError) {
+      if (failure) throw new AggregateError([failure, cleanupError],
+        "Turbo direct-file assertions and context cleanup both failed");
       throw cleanupError;
     }
   }

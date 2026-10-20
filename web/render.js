@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
 
+import { drawTerminalGlyph } from "./glyphs.js";
+
 const ABI_VERSION = 1;
 const DESCRIPTOR_WORDS = 16;
 const CELL_WORDS = 6;
@@ -130,7 +132,16 @@ export function createTerminalRenderer({ canvas, screen, textarea, report, onRes
       context.clip(); context.setTransform(deviceScaleX, 0, 0, deviceScaleY, 0, 0);
       context.font = `${style}${weight}${fontSize}px ${fontFamily}`;
       context.textBaseline = "top"; context.fillStyle = fg; context.globalAlpha = (cell.attrs & 2) ? 0.58 : 1;
-      context.fillText(cell.text, x, y + Math.max(0, (cellHeight - fontSize) / 2)); context.globalAlpha = 1;
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      const geometric = drawTerminalGlyph(context, cell.text,
+        pixelX(i % frame.cols), pixelY(Math.floor(i / frame.cols)),
+        pixelX((i % frame.cols) + Math.max(1, cell.width)), pixelY(Math.floor(i / frame.cols) + 1),
+        Math.min(deviceScaleX, deviceScaleY), Boolean(cell.attrs & 1));
+      if (!geometric) {
+        context.setTransform(deviceScaleX, 0, 0, deviceScaleY, 0, 0);
+        context.fillText(cell.text, x, y + Math.max(0, (cellHeight - fontSize) / 2));
+      }
+      context.globalAlpha = 1;
       if (cell.attrs & (8 | 64)) {
         context.setTransform(1, 0, 0, 1, 0, 0);
         const left = pixelX(i % frame.cols), right = pixelX((i % frame.cols) + Math.max(1, cell.width));

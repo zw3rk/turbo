@@ -53,8 +53,25 @@ export async function checkTurboWindowInteractions(browser, base) {
       return element?.closest("#terminal")?.id || element?.closest("#screen")?.id;
     });
     assert.ok(menuHit, "the hidden titlebar leaves the IDE menu row exposed");
+    const sourceBeforeMenu = await page.evaluate(() => window.__turboPreview.probe().document);
     await page.mouse.click(40, 16);
     assert.ok((await titlebar.boundingBox()).y < 0, "clicking the IDE menu row keeps the titlebar hidden");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => {
+      const preview = window.__turboPreview;
+      const state = preview?.probe();
+      return state?.windows?.some(scope => scope.scope !== 1) && preview.pendingBytes === 0 && !state.input?.debt;
+    }, null, { timeout: timeoutMs });
+    const openedFileDialog = await page.evaluate(() => ({
+      document: window.__turboPreview.probe().document,
+      windows: window.__turboPreview.probe().windows,
+      pendingBytes: window.__turboPreview.pendingBytes,
+      inputDebt: window.__turboPreview.probe().input.debt,
+    }));
+    assert.equal(openedFileDialog.document, sourceBeforeMenu, "the actual File menu Open action preserves the editor source");
+    assert.equal(openedFileDialog.pendingBytes, 0, "File menu activation drains browser input");
+    assert.equal(openedFileDialog.inputDebt, false, "the Open dialog leaves no terminal input debt");
+    assert.ok(openedFileDialog.windows.some(scope => scope.scope !== 1), "Enter on the actual File menu opens its scoped Open dialog");
 
     await page.mouse.move(40, 1);
     await page.waitForFunction(() => document.querySelector(".titlebar").getBoundingClientRect().top >= 0);

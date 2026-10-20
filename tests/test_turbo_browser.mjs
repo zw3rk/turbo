@@ -19,6 +19,7 @@ import { checkTurboLargeGrid } from "./turbo_large_grid_browser_case.mjs";
 import { checkTurboHelpDocks } from "./turbo_help_docks_browser_case.mjs";
 import { checkTurboLiveCaret } from "./turbo_live_caret_browser_case.mjs";
 import { checkTurboLifecycle } from "./turbo_lifecycle_browser_case.mjs";
+import { checkTurboNativeEdits } from "./turbo_native_edit_browser_case.mjs";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const webRoot = resolve(root, "www");
@@ -630,6 +631,16 @@ async function qualificationSmoke(browser) {
   }
 }
 
+async function nativeEditSmoke(browser) {
+  const server = await startServer();
+  try {
+    console.log("Turbo browser: synthetic native trace through real C insert, overwrite and selection");
+    await checkTurboNativeEdits(browser, server.base);
+  } finally {
+    await boundedClose(() => server.close(), "local HTTP server");
+  }
+}
+
 async function failureSmoke(browser, assetFailure) {
   const server = await startServer({ assetFailure });
   let context;
@@ -682,8 +693,8 @@ async function failureSmoke(browser, assetFailure) {
 }
 
 const suite = process.env.TURBO_BROWSER_SUITE ?? "all";
-if (!new Set(["ui", "editing", "qualification", "all"]).has(suite)) {
-  throw new Error(`TURBO_BROWSER_SUITE must be ui, editing, qualification, or all; got ${JSON.stringify(suite)}.`);
+if (!new Set(["ui", "editing", "native", "qualification", "all"]).has(suite)) {
+  throw new Error(`TURBO_BROWSER_SUITE must be ui, editing, native, qualification, or all; got ${JSON.stringify(suite)}.`);
 }
 const qualificationCase = process.env.TURBO_QUALIFICATION_CASE ?? "all";
 if (!new Set(["all", "caret", "lifecycle"]).has(qualificationCase)) {
@@ -705,6 +716,7 @@ try {
     await failureSmoke(browser, "no-wasm");
   }
   if (suite === "qualification" || suite === "all") await qualificationSmoke(browser);
+  if (suite === "native" || suite === "all") await nativeEditSmoke(browser);
 } catch (error) {
   checkFailure = error;
 } finally {

@@ -272,15 +272,23 @@ static int turbo_c_web_edit_(TurboCWebSession *session,
                  sequence != run->sequence + 1u || old.len != run->length ||
                  memcmp(old.ptr, run->value, old.len)))
     return -1;
-  if (session->ring_used || timui_input_status(app->ui, &input) != TIMUI_OK ||
-      input.queued || input.maintenance_pending || app->proposal ||
-      app->retry || app->ed.paste_active || app->paste_receipt.paste_id ||
-      app->search.ack_pending || app->save_as.ack_pending ||
-      wb->model.value.paste.active || wb->model.value.paste.draining ||
-      wb->model.value.workspace.capture.kind != TIMUI_BORLAND_GESTURE_NONE ||
+  /* These owners can need a later release, cancel, or answer. Retrying at
+   * the byte FIFO head would block that resolving input. A barrier can itself
+   * hold queued parser events, so check it before transient input debt. */
+  if (wb->model.value.workspace.capture.kind != TIMUI_BORLAND_GESTURE_NONE ||
       wb->model.value.workspace.barrier.status ==
           TIMUI_BORLAND_BARRIER_UNRESOLVED)
+    return -1;
+  if (session->ring_used || timui_input_status(app->ui, &input) != TIMUI_OK ||
+      input.queued || input.maintenance_pending || app->proposal ||
+      app->retry || app->paste_receipt.paste_id || app->search.ack_pending ||
+      app->save_as.ack_pending)
     return 0;
+  /* A complete paste already in C drains through the transient checks above.
+   * An idle unfinished paste needs later terminator/cancel bytes instead. */
+  if (app->ed.paste_active || wb->model.value.paste.active ||
+      wb->model.value.paste.draining)
+    return -1;
   if (!web_edit_owner_(app, &owner) ||
       (!fresh && !web_edit_same_owner_(run, app, &owner)))
     return -1;

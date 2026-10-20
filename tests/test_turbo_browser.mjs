@@ -15,6 +15,7 @@ import { checkWorkspacePersistence } from "./turbo_storage_browser_case.mjs";
 import { checkTurboWindowInteractions } from "./turbo_window_interactions.mjs";
 import { checkTurboResize } from "./turbo_resize_browser_case.mjs";
 import { checkTurboLinks } from "./turbo_links_browser_case.mjs";
+import { checkTurboLargeGrid } from "./turbo_large_grid_browser_case.mjs";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const webRoot = resolve(root, "www");
@@ -215,7 +216,8 @@ async function checkWindowExpansion(page, textarea) {
   await button.click();
   await page.mouse.move(800, 400);
   await waitFor(page, () => document.querySelector(".window").classList.contains("is-maximized"), "editor expands inside the browser");
-  await waitFor(page, () => window.__turboPreview?.geometry.cols === 160 && window.__turboPreview.geometry.rows === 60, "expanded viewport clamps at maximum grid");
+  await waitFor(page, () => window.__turboPreview?.ready && window.__turboPreview.geometry.cols > 160 &&
+    window.__turboPreview.geometry.rows > 60, "expanded viewport grows beyond the former grid cap");
   const expanded = await page.evaluate(() => {
     const rect = document.querySelector(".window").getBoundingClientRect();
     return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, viewportWidth: innerWidth, viewportHeight: innerHeight,
@@ -325,6 +327,8 @@ async function normalSmoke(browser) {
     await checkTurboWindowInteractions(browser, server.base);
     console.log("Turbo browser: source and modal resize");
     await checkTurboResize(browser, server.base);
+    console.log("Turbo browser: large viewport and backing-store bounds");
+    await checkTurboLargeGrid(browser, server.base);
     console.log("Turbo browser: About links and cleanup");
     await checkTurboLinks(browser, server.base);
     console.log("Turbo browser: integrated editing and lifecycle");
@@ -340,7 +344,9 @@ async function normalSmoke(browser) {
     const { initial, failures } = await open(page, server.base);
     const baseline = initial.document;
     const initialGeometry = await page.evaluate(() => window.__turboPreview.geometry);
-    assert.ok(initialGeometry.cols >= 80 && initialGeometry.cols <= 160 && initialGeometry.rows >= 22 && initialGeometry.rows <= 60, "initial viewport produces a bounded terminal grid");
+    assert.ok(initialGeometry.cols >= 80 && initialGeometry.cols <= 4096 && initialGeometry.rows >= 22 &&
+      initialGeometry.rows <= 4096 && initialGeometry.cols * initialGeometry.rows <= 262144,
+    "initial viewport produces a bounded terminal grid");
     await mkdir(screenshotDir, { recursive: true });
     await page.screenshot({ path: resolve(screenshotDir, "turbo-resting.png"), fullPage: true, animations: "disabled", timeout: timeoutMs });
     const textarea = page.locator("#editor-input");

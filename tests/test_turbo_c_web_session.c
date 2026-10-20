@@ -112,6 +112,76 @@ static int fail_write_(TimuiTransport *transport, const void *src, size_t len) {
   return 0;
 }
 
+static void check_resize(void) {
+  uintptr_t handle = turbo_c_start(80, 22);
+  TurboCWebSession *session = turbo_c_web_session_(handle);
+  SampleModel model;
+  TimuiRect restore;
+  static const int sizes[][2] = {{120, 40}, {80, 22}, {150, 55}};
+  assert(handle);
+  assert(turbo_c_frame(handle) == 0);
+  for (size_t i = 0; i < sizeof sizes / sizeof sizes[0]; ++i) {
+    assert(turbo_c_resize(handle, sizes[i][0], sizes[i][1]) == 0);
+    assert(turbo_c_frame(handle) == 0);
+    assert(sample_model_(session->app, &model));
+    assert(model.windows[0].maximized);
+    assert(sample_rect_eq_(model.windows[0].rect,
+                           session->app->dock_layout.center));
+  }
+  /* A deliberate restore remains a normal window on later growth. */
+  restore = (TimuiRect){25, 3, 35, 12};
+  model.windows[0].maximized = false;
+  model.windows[0].rect = model.windows[0].restore_rect = restore;
+  ++model.value.workspace.epoch;
+  assert(timui_borland_workbench_editor_replace(session->app->workbench,
+                                         &model.value) == TIMUI_BORLAND_OK);
+  assert(turbo_c_resize(handle, 160, 60) == 0);
+  assert(turbo_c_frame(handle) == 0);
+  assert(sample_model_(session->app, &model));
+  assert(!model.windows[0].maximized);
+  assert(sample_rect_eq_(model.windows[0].rect, restore));
+  turbo_c_stop(handle);
+}
+
+static void check_links(void) {
+  static const char uri[] = "https://www.apache.org/licenses/LICENSE-2.0";
+  uintptr_t handle = turbo_c_start(80, 22);
+  TurboCWebSession *session = turbo_c_web_session_(handle);
+  TimuiCellBuffer buffer = {0};
+  TimuiAllocator allocator = timui_default_allocator();
+  TimuiStyle style = {0x0000aau, 0xaaaaaau, TIMUI_ATTR_UNDERLINE};
+  const uint32_t *links;
+  uint32_t generation, id;
+  assert(handle);
+  assert(timui_cells_init(&buffer, 6, 2, &allocator) == TIMUI_OK);
+  id = timui_hyperlink_set(&buffer, uri);
+  assert(id);
+  timui_draw_text_linked(&buffer, 3, 0, (TimuiStr){"APL", 3}, style, id);
+  timui_draw_text_linked(&buffer, 0, 1, (TimuiStr){"2", 1}, style, id);
+  assert(turbo_c_web_snapshot_test_pack(handle, &buffer, 0, 0, 0));
+  assert(session->published.link_count == 2u);
+  assert(turbo_c_snapshot(handle)[15] == 2u);
+  links = session->published.links;
+  assert(links[0] == 0u && links[1] == 3u && links[2] == 3u);
+  assert(links[5] == 1u && links[6] == 0u && links[7] == 1u);
+  assert(links[4] == sizeof uri - 1u && links[9] == sizeof uri - 1u);
+  assert(memcmp(session->published.arena + links[3], uri, sizeof uri - 1u) == 0);
+  /* Targets are owned after the cell buffer is changed or destroyed. */
+  memset(buffer.links[0].uri, 'x', sizeof uri - 1u);
+  assert(memcmp(session->published.arena + links[3], uri, sizeof uri - 1u) == 0);
+  generation = turbo_c_snapshot(handle)[1];
+  buffer.cells[3].hyperlink_id = id + 1u;
+  assert(!turbo_c_web_snapshot_test_pack(handle, &buffer, 0, 0, 0));
+  assert(turbo_c_snapshot(handle)[1] == generation);
+  buffer.cells[3].hyperlink_id = id;
+  session->staging.arena_capacity = 0;
+  assert(!turbo_c_web_snapshot_test_pack(handle, &buffer, 0, 0, 0));
+  assert(turbo_c_snapshot(handle)[1] == generation);
+  timui_cells_destroy(&buffer);
+  assert(memcmp(session->published.arena + links[3], uri, sizeof uri - 1u) == 0);
+  turbo_c_stop(handle);
+}
+
 static void check_snapshot(void) {
   static const char combining[] = "e\xCC\x81";
   static const char zwj[] = "\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x92\xBB";
@@ -234,6 +304,8 @@ int main(void) {
   assert(mkdtemp(temp_dir) != NULL);
   assert(chdir(temp_dir) == 0);
   check_snapshot();
+  check_links();
+  check_resize();
   start_and_check(hello, sizeof hello - 1u);
 
   file = fopen("new.c", "wb");

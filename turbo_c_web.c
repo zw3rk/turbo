@@ -41,6 +41,7 @@ enum {
   TURBO_C_WEB_GRID_COLS_MAX = 160,
   TURBO_C_WEB_GRID_ROWS_MAX = 60,
   TURBO_C_WEB_CELL_WORDS = 6,
+  TURBO_C_WEB_LINK_WORDS = 5,
   TURBO_C_WEB_ARENA_BYTES = 1024 * 1024
 };
 #define TURBO_C_WEB_CELL_COUNT_MAX                                             \
@@ -48,12 +49,16 @@ enum {
 #define TURBO_C_WEB_CELL_BYTES_MAX                                             \
   (TURBO_C_WEB_CELL_COUNT_MAX * (size_t)TURBO_C_WEB_CELL_WORDS *               \
    sizeof(uint32_t))
+#define TURBO_C_WEB_LINK_BYTES_MAX                                             \
+  (TURBO_C_WEB_CELL_COUNT_MAX * (size_t)TURBO_C_WEB_LINK_WORDS *                 \
+   sizeof(uint32_t))
 
 typedef struct {
   uint32_t descriptor[16];
   uint32_t *cells;
+  uint32_t *links; /* Interior span in the owned cells allocation. */
   char *arena;
-  size_t cell_capacity, arena_capacity, arena_used, cell_count;
+  size_t cell_capacity, arena_capacity, arena_used, cell_count, link_count;
 } TurboCWebSnapshot;
 
 static const char turbo_c_web_hello_[] = "#include <stdio.h>\n\n"
@@ -184,9 +189,12 @@ static int turbo_c_web_snapshot_init_(TurboCWebSnapshot *snapshot) {
   memset(snapshot, 0, sizeof *snapshot);
   snapshot->cell_capacity = TURBO_C_WEB_CELL_COUNT_MAX;
   snapshot->arena_capacity = TURBO_C_WEB_ARENA_BYTES;
-  snapshot->cells = (uint32_t *)TURBO_C_WEB_MALLOC(TURBO_C_WEB_CELL_BYTES_MAX);
+  snapshot->cells = (uint32_t *)TURBO_C_WEB_MALLOC(
+      TURBO_C_WEB_CELL_BYTES_MAX + TURBO_C_WEB_LINK_BYTES_MAX);
   if (!snapshot->cells)
     goto failed;
+  snapshot->links = snapshot->cells +
+                    TURBO_C_WEB_CELL_COUNT_MAX * TURBO_C_WEB_CELL_WORDS;
   snapshot->arena = (char *)TURBO_C_WEB_MALLOC(snapshot->arena_capacity);
   if (!snapshot->arena)
     goto failed;
@@ -210,6 +218,7 @@ static int turbo_c_web_pack_(TurboCWebSession *session, TimuiCellBuffer *buffer,
     return 0;
   snapshot->arena_used = 0;
   snapshot->cell_count = count;
+  snapshot->link_count = 0;
   for (i = 0; i < count; ++i) {
     const TimuiCell *cell = &buffer->cells[i];
     TimuiStr grapheme = timui_cell_grapheme(buffer, cell);
@@ -240,6 +249,42 @@ static int turbo_c_web_pack_(TurboCWebSession *session, TimuiCellBuffer *buffer,
     packed[4] = offset;
     packed[5] = length;
   }
+  /* Copy actual per-frame hyperlink targets and their visible cell runs.
+   * Neither the cell buffer nor its URI table survives frame completion. */
+  for (i = 0; i < count;) {
+    uint32_t id = buffer->cells[i].hyperlink_id;
+    size_t run, length = 0;
+    const char *uri;
+    uint32_t *packed;
+    if (!id) {
+      ++i;
+      continue;
+    }
+    if (!buffer->links || buffer->link_count < 0 ||
+        id > (uint32_t)buffer->link_count)
+      return 0;
+    uri = buffer->links[id - 1u].uri;
+    while (length <= TIMUI_HYPERLINK_MAX_BYTES && uri[length])
+      ++length;
+    if (!length || length > TIMUI_HYPERLINK_MAX_BYTES ||
+        snapshot->arena_used > snapshot->arena_capacity ||
+        length > snapshot->arena_capacity - snapshot->arena_used)
+      return 0;
+    run = 1;
+    while (i + run < count && (i + run) % (size_t)buffer->w != 0u &&
+           buffer->cells[i + run].hyperlink_id == id)
+      ++run;
+    packed = snapshot->links + snapshot->link_count * TURBO_C_WEB_LINK_WORDS;
+    packed[0] = (uint32_t)(i / (size_t)buffer->w);
+    packed[1] = (uint32_t)(i % (size_t)buffer->w);
+    packed[2] = (uint32_t)run;
+    packed[3] = (uint32_t)snapshot->arena_used;
+    packed[4] = (uint32_t)length;
+    memcpy(snapshot->arena + snapshot->arena_used, uri, length);
+    snapshot->arena_used += length;
+    ++snapshot->link_count;
+    i += run;
+  }
   memset(snapshot->descriptor, 0, sizeof snapshot->descriptor);
   snapshot->descriptor[0] = 1u;
   snapshot->descriptor[1] = session->generation + 1u;
@@ -254,9 +299,12 @@ static int turbo_c_web_pack_(TurboCWebSession *session, TimuiCellBuffer *buffer,
   theme = timui_borland_theme();
   snapshot->descriptor[12] = theme.slots[TIMUI_SLOT_TEXT].fg;
   snapshot->descriptor[13] = theme.slots[TIMUI_SLOT_TEXT].bg;
+  snapshot->descriptor[15] = (uint32_t)snapshot->link_count;
 #if defined(__wasm32__)
   snapshot->descriptor[4] = (uint32_t)(uintptr_t)(void *)snapshot->cells;
   snapshot->descriptor[7] = (uint32_t)(uintptr_t)(void *)snapshot->arena;
+  if (snapshot->link_count)
+    snapshot->descriptor[14] = (uint32_t)(uintptr_t)(void *)snapshot->links;
 #endif
   return 1;
 }
@@ -405,12 +453,27 @@ const char *turbo_c_probe(uintptr_t handle) {
       !turbo_c_web_probe_string_(session->probe_text, session->probe_capacity,
                                  &used, app->ed.text, app->ed.len) ||
       !turbo_c_web_probe_append_(session->probe_text, session->probe_capacity,
-                                 &used, "}")) {
-    session->probe_text[0] = '{';
-    session->probe_text[1] = '}';
-    session->probe_text[2] = '\0';
-    return session->probe_text;
+                                 &used, ",\"windows\":[")) {
+    goto failed;
   }
+  for (size_t i = 0; workbench_ok && i < pending.workspace.window_count; ++i) {
+    const TimuiBorlandWindowState *w = &pending.workspace.windows[i];
+    if (!turbo_c_web_probe_append_(
+            session->probe_text, session->probe_capacity, &used,
+            "%s{\"scope\":%llu,\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,"
+            "\"maximized\":%s}",
+            i ? "," : "", (unsigned long long)w->scope_id, w->rect.x,
+            w->rect.y, w->rect.w, w->rect.h, w->maximized ? "true" : "false"))
+      goto failed;
+  }
+  if (!turbo_c_web_probe_append_(session->probe_text, session->probe_capacity,
+                                 &used, "]}"))
+    goto failed;
+  return session->probe_text;
+failed:
+  session->probe_text[0] = '{';
+  session->probe_text[1] = '}';
+  session->probe_text[2] = '\0';
   return session->probe_text;
 }
 #endif
@@ -506,6 +569,23 @@ uintptr_t turbo_c_start(int cols, int rows) {
     goto failed;
   if (!sample_ui_attach_(app))
     goto failed;
+  /* A browser preview starts with its source filling the available canvas.
+   * Use the workbench's existing maximized policy so viewport and dock changes
+   * refit it, while an explicit user restore retains normal window behavior. */
+  app->desktop = (TimuiRect){0, 1, cols, rows - 2};
+  if (!sample_create_in_(app, app->desktop, true))
+    goto failed;
+  {
+    SampleModel model;
+    if (!sample_model_(app, &model) ||
+        model.value.workspace.window_count != 1u)
+      goto failed;
+    model.windows[0].maximized = true;
+    ++model.value.workspace.epoch;
+    if (timui_borland_workbench_editor_replace(app->workbench, &model.value) !=
+        TIMUI_BORLAND_OK)
+      goto failed;
+  }
   timui_full_redraw(app->ui);
   app->pre_end_capture = turbo_c_web_capture_;
   app->pre_end_capture_userdata = session;

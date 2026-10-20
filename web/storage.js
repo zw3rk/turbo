@@ -86,27 +86,22 @@ export function decodeWorkspaceRecord(raw) {
     if (total > MAX_TOTAL_BYTES) throw new Error("Workspace snapshot exceeds the 2 MiB total file limit.");
     files.set(item.path, data);
   }
-  for (const file of files.keys()) {
-    const parts = file.split("/");
+  const allDirectories = new Set();
+  for (const dir of directories) {
+    const parts = dir.split("/");
+    for (let i = 1; i <= parts.length; i++) allDirectories.add(parts.slice(0, i).join("/"));
+  }
+  for (const path of files.keys()) {
+    const parts = path.split("/");
     for (let i = 1; i < parts.length; i++) {
       const parent = parts.slice(0, i).join("/");
       if (files.has(parent)) throw new Error("Workspace snapshot has a file and directory path conflict.");
+      allDirectories.add(parent);
     }
-    if (directories.has(file)) throw new Error("Workspace snapshot has a file and directory path conflict.");
-  }
-  for (const dir of directories) {
-    const parts = dir.split("/");
-    for (let i = 1; i < parts.length; i++) {
-      if (files.has(parts.slice(0, i).join("/"))) throw new Error("Workspace snapshot has a file and directory path conflict.");
-    }
-  }
-  const allDirectories = new Set(directories);
-  for (const path of files.keys()) {
-    const parts = path.split("/");
-    for (let i = 1; i < parts.length; i++) allDirectories.add(parts.slice(0, i).join("/"));
+    if (allDirectories.has(path)) throw new Error("Workspace snapshot has a file and directory path conflict.");
   }
   if (allDirectories.size > MAX_DIRECTORIES) throw new Error("Workspace snapshot exceeds the 128 directory limit.");
-  return { directories: [...directories].sort(), files };
+  return { directories: [...allDirectories].sort(), files };
 }
 
 function encodeWorkspaceRecord(workspace) {
@@ -134,8 +129,18 @@ function exists(FS, path) {
   }
 }
 
-function workspacePath(path) {
-  return typeof path === "string" && (path === WORKSPACE_ROOT || path.startsWith(`${WORKSPACE_ROOT}/`));
+function workspacePath(FS, path) {
+  if (typeof path !== "string" || !path) return false;
+  const cwd = typeof FS.cwd === "function" ? FS.cwd() : typeof FS.cwd === "string" ? FS.cwd : "/";
+  const parts = (path.startsWith("/") ? path : `${cwd}/${path}`).split("/");
+  const normalized = [];
+  for (const part of parts) {
+    if (!part || part === ".") continue;
+    if (part === "..") normalized.pop();
+    else normalized.push(part);
+  }
+  const absolute = `/${normalized.join("/")}`;
+  return absolute === WORKSPACE_ROOT || absolute.startsWith(`${WORKSPACE_ROOT}/`);
 }
 
 function snapshotFS(FS) {
@@ -352,6 +357,7 @@ export async function openWorkspaceStorage({
     let workspace;
     let next;
     let current;
+    busy = true;
     try {
       workspace = snapshotFS(FS);
       next = encodeWorkspaceRecord(workspace);
@@ -361,6 +367,8 @@ export async function openWorkspaceStorage({
       setStatus("error", `Local saving stopped: ${error.message}`);
       releaseLock();
       return false;
+    } finally {
+      busy = false;
     }
     if (current !== lastAcceptedRaw) { disableForChange(); return false; }
     if (current === next) {
@@ -390,7 +398,7 @@ export async function openWorkspaceStorage({
     const paths = operation === "close"
       ? [args[0]?.path || (args[0]?.node?.name ? FS.getPath?.(args[0].node) : "")]
       : args.filter(value => typeof value === "string");
-    if (paths.some(workspacePath)) queueFlush();
+    if (paths.some(path => workspacePath(FS, path))) queueFlush();
   }
 
   for (const name of ["close", "rename", "unlink", "mkdir", "rmdir", "writeFile", "truncate", "symlink"]) {

@@ -13,7 +13,10 @@ const FILE = 0o100644;
 class FakeFS {
   nodes = new Map([[WORKSPACE_ROOT, { mode: DIR }]]);
   cwd = "/";
+  closeCount = 0;
+  resolve(path) { return path.startsWith("/") ? path : `${this.cwd}/${path}`; }
   lstat(path) {
+    path = this.resolve(path);
     const node = this.nodes.get(path);
     if (!node) { const error = new Error("missing"); error.code = "ENOENT"; throw error; }
     return { mode: node.mode };
@@ -22,6 +25,7 @@ class FakeFS {
   isFile(mode) { return (mode & 0o170000) === 0o100000; }
   isLink(mode) { return (mode & 0o170000) === 0o120000; }
   readdir(path) {
+    path = this.resolve(path);
     this.lstat(path);
     const prefix = `${path}/`;
     const names = new Set();
@@ -32,30 +36,40 @@ class FakeFS {
     }
     return [".", "..", ...names];
   }
-  readFile(path) { const node = this.nodes.get(path); if (!node || node.mode !== FILE) throw new Error("not file"); return node.data.slice(); }
-  mkdir(path) { if (this.nodes.has(path)) throw new Error("exists"); this.nodes.set(path, { mode: DIR }); }
+  readFile(path) {
+    path = this.resolve(path);
+    const node = this.nodes.get(path);
+    if (!node || node.mode !== FILE) throw new Error("not file");
+    const bytes = node.data.slice();
+    this.close({ path });
+    return bytes;
+  }
+  mkdir(path) { path = this.resolve(path); if (this.nodes.has(path)) throw new Error("exists"); this.nodes.set(path, { mode: DIR }); }
   writeFile(path, data) {
+    path = this.resolve(path);
     const slash = path.lastIndexOf("/");
     if (!this.nodes.has(path.slice(0, slash))) throw new Error("missing parent");
     this.nodes.set(path, { mode: FILE, data: data instanceof Uint8Array ? data.slice() : new TextEncoder().encode(data) });
   }
-  unlink(path) { if (!this.nodes.delete(path)) throw new Error("missing"); }
+  unlink(path) { path = this.resolve(path); if (!this.nodes.delete(path)) throw new Error("missing"); }
   rmdir(path) {
+    path = this.resolve(path);
     const prefix = `${path}/`;
     if ([...this.nodes.keys()].some(candidate => candidate.startsWith(prefix))) throw new Error("not empty");
     if (!this.nodes.delete(path)) throw new Error("missing");
   }
-  rename(from, to) { const node = this.nodes.get(from); if (!node) throw new Error("missing"); this.nodes.delete(from); this.nodes.set(to, node); }
-  close(stream) { stream.closed = true; }
-  truncate(path, size) { const node = this.nodes.get(path); node.data = node.data.slice(0, size); }
-  chdir(path) { this.lstat(path); this.cwd = path; }
+  rename(from, to) { from = this.resolve(from); to = this.resolve(to); const node = this.nodes.get(from); if (!node) throw new Error("missing"); this.nodes.delete(from); this.nodes.set(to, node); }
+  close(stream) { this.closeCount++; stream.closed = true; }
+  truncate(path, size) { path = this.resolve(path); const node = this.nodes.get(path); node.data = node.data.slice(0, size); }
+  chdir(path) { path = this.resolve(path); this.lstat(path); this.cwd = path; }
 }
 
 class MemoryStorage {
   values = new Map();
   quota = false;
+  writes = 0;
   getItem(key) { return this.values.has(key) ? this.values.get(key) : null; }
-  setItem(key, value) { if (this.quota) throw new Error("quota exceeded"); this.values.set(key, value); }
+  setItem(key, value) { this.writes++; if (this.quota) throw new Error("quota exceeded"); this.values.set(key, value); }
 }
 
 class MemoryLocks {
@@ -93,6 +107,27 @@ test("workspace snapshots preserve binary files and restore them on reopen", asy
   assert.equal(FS.cwd, WORKSPACE_ROOT);
   const record = storage.getItem(WORKSPACE_STORAGE_KEY);
   assert.ok(record.includes(".timui-turbo-c-seeded"));
+
+  const closeCount = FS.closeCount;
+  let writeCount = storage.writes;
+  FS.writeFile("relative.bin", new Uint8Array([3]));
+  await Promise.resolve();
+  assert.equal(FS.closeCount > closeCount, true);
+  assert.equal(storage.writes, writeCount + 1);
+  writeCount = storage.writes;
+  FS.mkdir("relative-dir");
+  await Promise.resolve();
+  assert.equal(storage.writes, writeCount + 1);
+  writeCount = storage.writes;
+  FS.writeFile("relative-dir/temp", new Uint8Array([4]));
+  FS.rename("relative-dir/temp", "relative-dir/final");
+  await Promise.resolve();
+  assert.equal(storage.writes, writeCount + 1);
+  writeCount = storage.writes;
+  FS.unlink("relative-dir/final");
+  FS.rmdir("relative-dir");
+  await Promise.resolve();
+  assert.equal(storage.writes, writeCount + 1);
 
   FS.writeFile(`${WORKSPACE_ROOT}/src/bytes.bin`, new Uint8Array([0, 10, 128, 255]));
   FS.writeFile(`${WORKSPACE_ROOT}/src/.save.tmp`, new Uint8Array([5, 6]));
@@ -183,6 +218,19 @@ test("symlinks prevent snapshots from being persisted", async () => {
   controller.dispose();
 });
 
+test("directory ancestors are checked for symlinks before restore", async () => {
+  const storage = new MemoryStorage();
+  const raw = JSON.stringify({ version: 1, directories: ["a/b"], files: [] });
+  storage.setItem(WORKSPACE_STORAGE_KEY, raw);
+  const FS = new FakeFS();
+  FS.nodes.set(`${WORKSPACE_ROOT}/a`, { mode: 0o120777 });
+  const controller = await openWorkspaceStorage({ FS, storage, lockManager: new MemoryLocks() });
+  assert.equal(controller.status.kind, "conflict");
+  assert.equal(FS.nodes.has(`${WORKSPACE_ROOT}/a/b`), false);
+  assert.equal(storage.getItem(WORKSPACE_STORAGE_KEY), raw);
+  controller.dispose();
+});
+
 test("external changes while suspended and quota failures disable persistence", async () => {
   const storage = new MemoryStorage();
   const locks = new MemoryLocks();
@@ -210,4 +258,13 @@ test("record validation enforces binary size and path grammar", () => {
     path: `d${i}/a/b/c/d/e/f/file`, data: "",
   }));
   assert.throws(() => decodeWorkspaceRecord(JSON.stringify({ version: 1, directories: [], files: deepPaths })), /128 directory/);
+  const deepDirectories = Array.from({ length: 19 }, (_, i) => `d${i}/a/b/c/d/e/f`);
+  assert.throws(() => decodeWorkspaceRecord(JSON.stringify({ version: 1, directories: deepDirectories, files: [] })), /128 directory/);
+});
+
+test("a valid 1 MiB file record decodes within the bounded record limit", () => {
+  const encoded = `${"A".repeat(1_398_102)}==`;
+  const record = JSON.stringify({ version: 1, directories: [], files: [{ path: "one-megabyte.bin", data: encoded }] });
+  const decoded = decodeWorkspaceRecord(record);
+  assert.equal(decoded.files.get("one-megabyte.bin").byteLength, 1024 * 1024);
 });

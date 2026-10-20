@@ -258,7 +258,46 @@ test("Mac Option shortcuts can report AltGraph while non-Mac AltGraph stays text
     getModifierState: (name) => name === "AltGraph",
   });
   assert.equal(optionF.defaultPrevented, true, "Mac Option+F maps to the physical editor shortcut");
-  assert.equal(textOf(mac.accepted), "\x1bf");
+  const optionArrow = mac.textarea.dispatch("keydown", {
+    key: "ArrowLeft", code: "ArrowLeft", altKey: true,
+    getModifierState: (name) => name === "AltGraph",
+  });
+  assert.equal(optionArrow.defaultPrevented, true, "Mac Option+Arrow uses the editor's modified-arrow encoding");
+  const optionF3 = mac.textarea.dispatch("keydown", {
+    key: "F3", code: "F3", altKey: true,
+    getModifierState: (name) => name === "AltGraph",
+  });
+  assert.equal(optionF3.defaultPrevented, true, "Mac Option+F3 uses the editor's modified-function-key encoding");
+  const optionF5 = mac.textarea.dispatch("keydown", {
+    key: "F5", code: "F5", altKey: true,
+    getModifierState: (name) => name === "AltGraph",
+  });
+  assert.equal(optionF5.defaultPrevented, true, "Mac Option+F5 uses the editor's modified-function-key encoding");
+  assert.equal(textOf(mac.accepted), "\x1bf\x1b[1;3D\x1b[13;3~\x1b[15;3~");
+
+  const macUnknown = fixture({ platform: "MacIntel" });
+  const unknown = macUnknown.textarea.dispatch("keydown", {
+    key: "ƒ", code: "Unidentified", altKey: true,
+    getModifierState: (name) => name === "AltGraph",
+  });
+  assert.equal(unknown.defaultPrevented, false, "unknown physical keys remain browser-owned");
+  assert.equal(macUnknown.accepted.length, 0, "unknown physical keys produce no terminal bytes");
+
+  const macControlAlt = fixture({ platform: "MacIntel" });
+  const controlAlt = macControlAlt.textarea.dispatch("keydown", {
+    key: "@", code: "Digit2", altKey: true, ctrlKey: true,
+    getModifierState: (name) => name === "AltGraph",
+  });
+  assert.equal(controlAlt.defaultPrevented, false, "Mac Ctrl+Alt remains browser-owned");
+  assert.equal(macControlAlt.accepted.length, 0);
+
+  const macMetaAlt = fixture({ platform: "MacIntel" });
+  const metaAlt = macMetaAlt.textarea.dispatch("keydown", {
+    key: "ƒ", code: "KeyF", altKey: true, metaKey: true,
+    getModifierState: (name) => name === "AltGraph",
+  });
+  assert.equal(metaAlt.defaultPrevented, false, "Mac Meta+Option remains browser-owned");
+  assert.equal(macMetaAlt.accepted.length, 0);
 
   const linux = fixture({ platform: "Linux x86_64" });
   const altGrF = linux.textarea.dispatch("keydown", {
@@ -270,6 +309,22 @@ test("Mac Option shortcuts can report AltGraph while non-Mac AltGraph stays text
   linux.textarea.dispatch("beforeinput", { inputType: "insertText", data: "ƒ", cancelable: true });
   linux.textarea.dispatch("input", { inputType: "insertText", data: "ƒ" });
   assert.equal(textOf(linux.accepted), "ƒ", "the browser's committed AltGr text reaches the editor literally");
+
+  const windows = fixture({ platform: "Win32" });
+  const windowsAltGraph = windows.textarea.dispatch("keydown", {
+    key: "@", code: "Digit2", altKey: true, ctrlKey: true,
+    getModifierState: (name) => name === "AltGraph",
+  });
+  assert.equal(windowsAltGraph.defaultPrevented, false, "Windows AltGr remains browser-owned");
+  assert.equal(windows.accepted.length, 0);
+
+  const macDeadUncomposed = fixture({ platform: "MacIntel" });
+  const uncomposedDead = macDeadUncomposed.textarea.dispatch("keydown", {
+    key: "Dead", code: "KeyE", altKey: true,
+    getModifierState: (name) => name === "AltGraph",
+  });
+  assert.equal(uncomposedDead.defaultPrevented, false, "Mac dead keys remain browser-owned before composition starts");
+  assert.equal(macDeadUncomposed.accepted.length, 0);
 
   const macDead = fixture({ platform: "MacIntel" });
   macDead.textarea.dispatch("compositionstart");

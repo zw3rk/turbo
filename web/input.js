@@ -222,8 +222,7 @@ export function createTerminalInput({
   function commandAllowed(event) {
     if (event.isComposing || event.keyCode === 229 || composing || !ready() || event.metaKey) return false;
     if (typeof event.getModifierState === "function" && event.getModifierState("AltGraph")) {
-      const macOptionCommand = isMacPlatform && event.altKey && !event.ctrlKey && !event.metaKey &&
-        physicalAltKey(event) !== null;
+      const macOptionCommand = isMacPlatform && event.altKey && !event.ctrlKey && !event.metaKey;
       if (!macOptionCommand) return false;
     }
     return true;

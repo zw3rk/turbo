@@ -7,8 +7,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
     <title>Turbo C Preview</title>
-    <link rel="stylesheet" href="./terminal.css">
-    <script type="module" src="./terminal.js"></script>
+    <meta name="turbo-preview-revision" content="20261020.3">
+    <link rel="stylesheet" href="./terminal.css?v=20261020.3">
+    <script type="module" src="./terminal.js?v=20261020.3"></script>
   </head>
   <body>
     <main class="page">
@@ -24,7 +25,7 @@
           </div>
           <h1>Turbo C — Preview</h1>
         </header>
-        <p class="session-note">Files are kept in this browser session only. Reloading the page clears them.</p>
+        <p class="session-note" id="session-note" role="status" aria-live="polite">Opening local workspace storage…</p>
         <div class="screen" id="screen">
           <canvas id="terminal" aria-label="Turbo C editor"></canvas>
           <textarea id="editor-input" class="input-proxy" aria-label="Turbo C keyboard input"

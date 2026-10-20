@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
 
-import { createTerminalRenderer, readSnapshot } from "./render.js";
+import { createTerminalRenderer, readSnapshot } from "./render.js?v=20261020.3";
+import { openWorkspaceStorage } from "./storage.js?v=20261020.3";
 
 const screen = document.querySelector("#screen");
 const canvas = document.querySelector("#terminal");
@@ -10,6 +11,8 @@ const status = document.querySelector("#status");
 const restart = document.querySelector("#restart");
 const expandButton = document.querySelector("#fullscreen");
 const windowElement = document.querySelector(".window");
+const sessionNote = document.querySelector("#session-note");
+const assetRevision = "20261020.3";
 
 let modulePromise;
 let moduleInstance;
@@ -25,7 +28,42 @@ let loadGeneration = 0;
 let noticeTimer = 0;
 let snapshotGeneration = null;
 let composingInput = false;
+let workspaceStorage;
+let workspacePromise;
+let workspaceEpoch = 0;
+let pageHidden = false;
 const testMode = new URLSearchParams(location.search).get("test") === "1";
+
+function assetURL(file) {
+  const url = new URL(file, import.meta.url);
+  url.searchParams.set("v", assetRevision);
+  return url.href;
+}
+
+function showStorageStatus({ kind, message }) {
+  sessionNote.dataset.storageKind = kind;
+  sessionNote.classList.toggle("is-warning", kind !== "persistent");
+  sessionNote.textContent = kind === "persistent"
+    ? "F2/Save keeps /workspace files in this browser at this address. Other paths are session-only."
+    : `${message} Copy out edits before closing or reloading.`;
+}
+
+async function ensureWorkspace(module) {
+  if (!workspacePromise) {
+    const epoch = workspaceEpoch;
+    workspacePromise = openWorkspaceStorage({ FS: module.FS, onStatus: showStorageStatus }).then(controller => {
+      if (epoch !== workspaceEpoch) {
+        controller.dispose();
+        throw new Error("Workspace startup was canceled.");
+      }
+      workspaceStorage = controller;
+      if (pageHidden) controller.suspend();
+      return controller;
+    }).catch(error => { if (epoch === workspaceEpoch) workspacePromise = null; throw error; });
+  }
+  const controller = await workspacePromise;
+  if (!pageHidden) await controller.resume();
+}
 
 function show(message, detail = "", { canRestart = false, closed = false } = {}) {
   clearTimeout(noticeTimer); noticeTimer = 0;
@@ -83,12 +121,13 @@ async function getModule() {
           typeof WebAssembly.Memory !== "function" || typeof WebAssembly.RuntimeError !== "function") {
         throw new Error("This browser does not support WebAssembly.");
       }
-      await loadClassicScript("./turbo_c.js");
+      await loadClassicScript(assetURL("./turbo_c.js"));
       if (typeof globalThis.TurboC !== "function") throw new Error("The Wasm loader did not provide the TurboC factory.");
-      moduleInstance = await globalThis.TurboC();
+      moduleInstance = await globalThis.TurboC({ locateFile: file => assetURL(file) });
       for (const name of ["_turbo_c_start", "_turbo_c_frame", "_turbo_c_input", "_turbo_c_resize", "_turbo_c_snapshot", "_turbo_c_stop", "_malloc", "_free"]) {
         if (typeof moduleInstance[name] !== "function") throw new Error(`The preview module is missing ${name}.`);
       }
+      if (!moduleInstance.FS) throw new Error("The preview module is missing local file support. Rebuild the preview and reload.");
       return moduleInstance;
     })().catch(error => { modulePromise = null; throw error; });
   }
@@ -97,7 +136,7 @@ async function getModule() {
 
 async function getInputFactory() {
   if (!inputFactoryPromise) {
-    inputFactoryPromise = import("./input.js").then(mod => {
+    inputFactoryPromise = import(assetURL("./input.js")).then(mod => {
       if (typeof mod.createTerminalInput !== "function") throw new Error("The keyboard input module is incomplete.");
       return mod.createTerminalInput;
     }).catch(error => { inputFactoryPromise = null; throw error; });
@@ -116,6 +155,7 @@ function stopSession() {
   const oldHandle = handle;
   handle = 0;
   if (oldHandle && moduleInstance) moduleInstance._turbo_c_stop(oldHandle);
+  workspaceStorage?.flush();
   stopping = false;
 }
 
@@ -192,6 +232,8 @@ async function start() {
     const size = renderer.prepareRestart();
     const [mod, createTerminalInput] = await Promise.all([getModule(), getInputFactory()]);
     if (generation !== loadGeneration) return;
+    await ensureWorkspace(mod);
+    if (generation !== loadGeneration || pageHidden) return;
     const session = mod._turbo_c_start(size.cols, size.rows);
     if (!session) throw new Error("Turbo C could not open its initial screen.");
     handle = session;
@@ -287,7 +329,8 @@ windowElement.addEventListener("pointerleave", () => windowElement.classList.rem
 syncWindowState();
 restart.addEventListener("click", () => { void start(); });
 canvas.addEventListener("pointerdown", () => { if (live) input?.focus(); });
-window.addEventListener("pagehide", () => {
+window.addEventListener("pagehide", event => {
+  pageHidden = true;
   loadGeneration++;
   stopSession();
   renderer?.dispose();
@@ -295,8 +338,15 @@ window.addEventListener("pagehide", () => {
   queuedResize = null;
   snapshotGeneration = null;
   clearTimeout(noticeTimer);
+  if (event.persisted) workspaceStorage?.suspend();
+  else {
+    workspaceEpoch++;
+    workspaceStorage?.dispose();
+    workspaceStorage = null;
+    workspacePromise = null;
+  }
 });
-window.addEventListener("pageshow", event => { if (event.persisted) void start(); });
+window.addEventListener("pageshow", event => { pageHidden = false; if (event.persisted) void start(); });
 window.addEventListener("resize", () => renderer?.remeasure());
 
 void start();

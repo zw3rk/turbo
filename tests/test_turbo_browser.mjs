@@ -10,6 +10,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkIme } from "./turbo_ime_case.mjs";
 import { checkBrowserInput } from "./turbo_input_browser_case.mjs";
 import { checkTurboRender } from "./turbo_render_browser_case.mjs";
+import { checkTurboGlyphs } from "./turbo_glyph_browser_case.mjs";
+import { checkWorkspacePersistence } from "./turbo_storage_browser_case.mjs";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const webRoot = resolve(root, "www");
@@ -314,6 +316,8 @@ async function normalSmoke(browser) {
   let context;
   try {
     await checkTurboRender(browser, server.base);
+    await checkTurboGlyphs(browser, server.base);
+    await checkWorkspacePersistence(browser, server.base);
     await stat(resolve(debugRoot, "turbo_c.js"));
     await stat(resolve(debugRoot, "turbo_c.wasm"));
     context = await browser.newContext({ viewport: { width: 900, height: 620 } });
@@ -474,7 +478,11 @@ async function normalSmoke(browser) {
 
     const beforeEd = await page.evaluate(() => window.__turboPreview.probe());
     assert.notEqual(beforeEd.status, ED_REFUSAL, "Ask Ed starts from a session without a stale network refusal");
+    const beforeEdGeneration = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
     await textarea.focus(); await page.keyboard.press("Alt+a");
+    await waitFor(page, previous => window.__turboPreview.snapshotGeneration > previous && !window.__turboPreview.probe().input.debt,
+      "the real Ask Ed pane is painted", beforeEdGeneration);
+    await page.screenshot({ path: resolve(screenshotDir, "turbo-ask-ed.png"), fullPage: true, animations: "disabled", timeout: timeoutMs });
     await page.keyboard.insertText("Explain the hello C program in one sentence.");
     await page.keyboard.press("Enter");
     const refusedEd = await waitForRefusal(page, ED_REFUSAL);
@@ -561,7 +569,7 @@ async function normalSmoke(browser) {
     await assertIdle(restored, "history restore");
 
     assert.ok(server.requests.some(item => item.pathname === "/turbo/terminal.css" && item.status === 200));
-    for (const path of ["/turbo/terminal.js", "/turbo/render.js", "/turbo/input.js", "/turbo/turbo_c.js", "/turbo/turbo_c.wasm"]) {
+    for (const path of ["/turbo/terminal.js", "/turbo/render.js", "/turbo/glyphs.js", "/turbo/storage.js", "/turbo/input.js", "/turbo/turbo_c.js", "/turbo/turbo_c.wasm"]) {
       assert.ok(server.requests.some(item => item.pathname === path && item.status === 200), `nested asset served: ${path}`);
     }
     assert.deepEqual(failures, [], "the real browser page has no uncaught errors");

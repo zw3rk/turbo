@@ -77,22 +77,27 @@ export async function checkTurboReleaseSingle(browser, base) {
     assert.equal(await page.evaluate(() => typeof window.__turboPreview), "undefined",
       "release startup remains free of test instrumentation");
 
+    const previousRecord = await bounded(() => page.evaluate(key => localStorage.getItem(key), storageKey),
+      "initial release workspace record read");
     const marker = `\n/* standalone-release-save-${Date.now()} */\n`;
+    const expectedSource = seededSource + marker;
+    const expectedBase64 = Buffer.from(expectedSource, "utf8").toString("base64");
     const input = page.locator("#editor-input");
     await bounded(() => input.focus(), "release editor focus");
     await bounded(() => page.keyboard.press("Control+End"), "release editor end-of-file shortcut");
     await bounded(() => page.keyboard.insertText(marker), "release editor input");
     await bounded(() => input.press("F2"), "release F2 save");
 
-    await bounded(() => page.waitForFunction(({ key }) => {
+    await bounded(() => page.waitForFunction(({ key, previous, expected }) => {
       const raw = localStorage.getItem(key);
-      if (!raw) return false;
+      if (!raw || raw === previous) return false;
       try {
         const record = JSON.parse(raw);
         return record?.version === 1 && Array.isArray(record.files) &&
-          record.files.some(file => file?.path === "new.c" && typeof file.data === "string");
+          record.files.some(file => file?.path === "new.c" && file.data === expected);
       } catch { return false; }
-    }, { key: storageKey }, { timeout: timeoutMs }), "release F2 workspace snapshot");
+    }, { key: storageKey, previous: previousRecord, expected: expectedBase64 },
+    { timeout: timeoutMs }), "release F2 exact workspace snapshot");
 
     const saved = await bounded(() => page.evaluate(key => localStorage.getItem(key), storageKey),
       "saved release workspace record read");
@@ -101,7 +106,7 @@ export async function checkTurboReleaseSingle(browser, base) {
     const source = record.files.find(file => file.path === "new.c");
     assert.ok(source, "saved workspace includes the real C source file");
     const decodedSource = Buffer.from(source.data, "base64").toString("utf8");
-    assert.equal(decodedSource, seededSource + marker,
+    assert.equal(decodedSource, expectedSource,
       "release Wasm F2 saves the exact seeded source plus real browser input");
 
     assert.deepEqual(requests.map(request => request.resourceType), ["document"],

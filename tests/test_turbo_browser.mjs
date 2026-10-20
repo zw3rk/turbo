@@ -9,6 +9,7 @@ import { extname, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkIme } from "./turbo_ime_case.mjs";
 import { checkBrowserInput } from "./turbo_input_browser_case.mjs";
+import { checkTurboRender } from "./turbo_render_browser_case.mjs";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const webRoot = resolve(root, "www");
@@ -192,10 +193,127 @@ async function saveQuitRestart(page, textarea, expectedDocument) {
   return state;
 }
 
+async function checkWindowExpansion(page, textarea) {
+  const button = page.locator("#fullscreen");
+  const titlebar = page.locator(".titlebar");
+  const before = await page.evaluate(() => window.__turboPreview.probe().document);
+  // Expansion is entirely in-page even when browser fullscreen is unavailable.
+  await page.evaluate(() => {
+    window.__turboFullscreenCalls = 0;
+    Element.prototype.requestFullscreen = () => {
+      window.__turboFullscreenCalls++;
+      throw new Error("Browser fullscreen must not be used by editor expansion");
+    };
+    Object.defineProperty(document, "fullscreenEnabled", { configurable: true, value: false });
+  });
+  assert.equal(await button.isDisabled(), false, "editor expansion works without browser fullscreen permission");
+  await button.click();
+  await page.mouse.move(800, 400);
+  await waitFor(page, () => document.querySelector(".window").classList.contains("is-maximized"), "editor expands inside the browser");
+  await waitFor(page, () => window.__turboPreview?.geometry.cols === 160 && window.__turboPreview.geometry.rows === 60, "expanded viewport clamps at maximum grid");
+  const expanded = await page.evaluate(() => {
+    const rect = document.querySelector(".window").getBoundingClientRect();
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, viewportWidth: innerWidth, viewportHeight: innerHeight,
+      fullscreen: document.fullscreenElement !== null, fullscreenCalls: window.__turboFullscreenCalls, focus: document.activeElement.id };
+  });
+  assert.deepEqual([expanded.x, expanded.y, expanded.width, expanded.height], [0, 0, expanded.viewportWidth, expanded.viewportHeight], "expanded editor occupies the browser content viewport exactly");
+  assert.equal(expanded.fullscreen, false, "the browser remains outside fullscreen");
+  assert.equal(expanded.fullscreenCalls, 0, "expansion never requests browser fullscreen");
+  assert.equal(expanded.focus, "editor-input", "expansion returns focus to the editor");
+  assert.equal(await button.getAttribute("aria-pressed"), "true");
+  assert.equal(await button.getAttribute("aria-label"), "Restore editor");
+  const composingEscapes = await textarea.evaluate(node => {
+    node.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+    const result = [
+      { key: "Escape", isComposing: true },
+      { key: "Escape" },
+      { key: "Escape", keyCode: 229 },
+    ].map(options => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...options });
+      node.dispatchEvent(event);
+      return { prevented: event.defaultPrevented, expanded: document.querySelector(".window").classList.contains("is-maximized") };
+    });
+    node.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "" }));
+    return result;
+  });
+  assert.deepEqual(composingEscapes, Array(3).fill({ prevented: false, expanded: true }), "IME Escape remains available without restoring the window or entering terminal input");
+  await waitFor(page, () => document.querySelector(".titlebar").getBoundingClientRect().bottom <= 1, "titlebar hides while the editor remains focused");
+  await page.screenshot({ path: resolve(screenshotDir, "turbo-expanded.png"), fullPage: true, animations: "disabled", timeout: timeoutMs });
+  const geometry = await page.evaluate(() => window.__turboPreview.geometry);
+  await page.mouse.move(60, 1);
+  await waitFor(page, () => document.querySelector(".titlebar").getBoundingClientRect().top >= 0, "top-edge hover reveals the titlebar");
+  await page.mouse.move(60, 17);
+  assert.ok((await titlebar.boundingBox()).y >= 0, "revealed controls stay reachable when the pointer leaves the edge strip");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "editor-input", "hover does not steal editor focus");
+  assert.deepEqual(await page.evaluate(() => window.__turboPreview.geometry), geometry, "overlay chrome does not resize the terminal");
+  await button.click();
+  await waitFor(page, () => !document.querySelector(".window").classList.contains("is-maximized"), "green control restores the normal editor window");
+  assert.equal(await button.getAttribute("aria-pressed"), "false");
+
+  // Keyboard focus reveals the same restore control without pointer hover.
+  await page.evaluate(() => { Element.prototype.requestFullscreen = undefined; });
+  await button.click();
+  await page.mouse.move(800, 400);
+  const modifiedEscape = await textarea.evaluate(node => {
+    const event = new KeyboardEvent("keydown", { key: "Escape", shiftKey: true, bubbles: true, cancelable: true });
+    const before = window.__turboPreview.pendingBytes;
+    node.dispatchEvent(event);
+    return { prevented: event.defaultPrevented, expanded: document.querySelector(".window").classList.contains("is-maximized"),
+      before, after: window.__turboPreview.pendingBytes };
+  });
+  assert.equal(modifiedEscape.prevented, false, "modified Escape remains available to browser shortcuts");
+  assert.equal(modifiedEscape.expanded, true, "modified Escape does not restore the editor");
+  assert.equal(modifiedEscape.after, modifiedEscape.before, "modified Escape is not queued as terminal input");
+  await button.focus();
+  await waitFor(page, () => document.querySelector(".titlebar").getBoundingClientRect().top >= 0, "keyboard focus reveals the restore control");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "fullscreen", "the restore control can hold keyboard focus");
+  await page.keyboard.press("Enter");
+  await waitFor(page, () => !document.querySelector(".window").classList.contains("is-maximized"), "keyboard activation restores without any Fullscreen API");
+
+  // F3 opens the actual C Open modal. If restore accidentally forwards Escape,
+  // the following text would edit the document instead of the filename field.
+  const settle = async (generation, label) => waitFor(page, previous => {
+    const preview = window.__turboPreview;
+    return preview.ready && preview.snapshotGeneration > previous && preview.pendingBytes === 0 && !preview.probe().input.debt;
+  }, label, generation);
+  await textarea.focus();
+  let generation = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("F3");
+  await settle(generation, "Open modal settles before expansion");
+  await button.click();
+  const pending = await page.evaluate(() => window.__turboPreview.pendingBytes);
+  generation = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
+  await page.keyboard.press("Escape");
+  await waitFor(page, () => !document.querySelector(".window").classList.contains("is-maximized"), "Escape restores the in-page window");
+  await settle(generation, "restored editor remains idle");
+  assert.equal(await page.evaluate(() => window.__turboPreview.pendingBytes), pending, "restore Escape is not queued as terminal input");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "editor-input", "Escape keeps the editor focused");
+  generation = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
+  await page.keyboard.insertText("MAXIMIZED_MODAL_PROBE");
+  await settle(generation, "preserved modal receives filename text");
+  assert.equal(await page.evaluate(() => window.__turboPreview.probe().document), before, "restore Escape preserves the actual C modal and document");
+  await page.screenshot({ path: resolve(screenshotDir, "turbo-open-dialog.png"), fullPage: true, animations: "disabled", timeout: timeoutMs });
+  generation = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
+  await page.keyboard.press("Escape");
+  await settle(generation, "ordinary Escape closes the Open modal");
+  generation = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
+  await page.keyboard.insertText("RESTORED_EDITOR_PROBE");
+  await settle(generation, "normal editor receives text after modal close");
+  assert.equal(await page.evaluate(() => window.__turboPreview.probe().document), `${before}RESTORED_EDITOR_PROBE`, "ordinary Escape still dismisses the modal and returns editing");
+  generation = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
+  await page.keyboard.press("Control+Z");
+  await settle(generation, "expansion probe undo settles");
+  assert.equal(await page.evaluate(() => window.__turboPreview.probe().document), before, "expansion checks preserve the source exactly");
+  assert.equal(await page.evaluate(() => document.fullscreenElement), null);
+  assert.equal(await page.evaluate(() => window.__turboFullscreenCalls), 0);
+}
+
 async function normalSmoke(browser) {
   const server = await startServer();
   let context;
   try {
+    await checkTurboRender(browser, server.base);
     await stat(resolve(debugRoot, "turbo_c.js"));
     await stat(resolve(debugRoot, "turbo_c.wasm"));
     context = await browser.newContext({ viewport: { width: 900, height: 620 } });
@@ -338,59 +456,11 @@ async function normalSmoke(browser) {
     assert.equal(afterOversize.document, beforeOversize, "oversize paste makes no partial edit");
     await assertIdle(afterOversize, "oversize paste refusal");
 
-    // Exercise the same refusal route a denied fullscreen permission takes.
-    if (!await page.locator("#fullscreen").isDisabled()) {
-      await page.evaluate(() => { window.__savedRequestFullscreen = Element.prototype.requestFullscreen; Element.prototype.requestFullscreen = () => Promise.reject(new Error("denied by test")); });
-      await page.locator("#fullscreen").click();
-      await waitFor(page, () => document.querySelector("#status").textContent.includes("Fullscreen could not be changed"), "fullscreen denial is reported");
-      await page.evaluate(() => { Element.prototype.requestFullscreen = window.__savedRequestFullscreen; delete window.__savedRequestFullscreen; });
-    } else {
-      assert.equal(await page.locator("#fullscreen").isDisabled(), true, "fullscreen is clearly unavailable when the browser lacks the API");
-    }
-
     await page.setViewportSize({ width: 800, height: 500 });
     await waitFor(page, () => window.__turboPreview?.geometry.cols === 80 && window.__turboPreview.geometry.rows === 22, "below-minimum viewport scrolls at the minimum grid");
     assert.ok(await page.locator("#screen").evaluate(node => node.scrollWidth > node.clientWidth && node.scrollHeight > node.clientHeight), "minimum grid remains reachable by scrolling");
     await page.setViewportSize({ width: 2200, height: 1400 });
-    if (!await page.locator("#fullscreen").isDisabled()) {
-      await page.locator("#fullscreen").click();
-      await waitFor(page, () => document.fullscreenElement !== null, "fullscreen becomes active");
-      await waitFor(page, () => window.__turboPreview?.geometry.cols === 160 && window.__turboPreview.geometry.rows === 60, "fullscreen viewport clamps at maximum grid");
-      await page.screenshot({ path: resolve(screenshotDir, "turbo-fullscreen.png"), fullPage: true, animations: "disabled", timeout: timeoutMs });
-      const beforeEscape = await page.evaluate(() => ({
-        probe: window.__turboPreview.probe(),
-        pendingBytes: window.__turboPreview.pendingBytes,
-        escaped: null,
-      }));
-      await page.evaluate(() => {
-        window.__turboEscapeAudit = null;
-        window.addEventListener("keydown", event => {
-          if (event.key === "Escape") window.__turboEscapeAudit = {
-            defaultPrevented: event.defaultPrevented,
-            targetId: event.target?.id || "",
-          };
-        }, { once: true });
-      });
-      await page.keyboard.press("Escape");
-      await waitFor(page, () => window.__turboEscapeAudit !== null, "the editor receives the fullscreen Escape key event");
-      const escaped = await page.evaluate(() => ({
-        audit: window.__turboEscapeAudit,
-        probe: window.__turboPreview.probe(),
-        pendingBytes: window.__turboPreview.pendingBytes,
-      }));
-      assert.equal(escaped.audit.defaultPrevented, false, "the page leaves Escape available to browser fullscreen handling");
-      assert.equal(escaped.audit.targetId, "editor-input", "Escape remains routed through the real editor host");
-      assert.equal(escaped.probe.document, beforeEscape.probe.document, "fullscreen Escape does not edit the document");
-      assert.equal(escaped.pendingBytes, beforeEscape.pendingBytes, "fullscreen Escape is not queued as terminal input");
-      if (await page.evaluate(() => document.fullscreenElement !== null)) {
-        console.warn("Pinned headless Chromium delivered Escape without exiting fullscreen; physical desktop Escape behavior needs manual verification.");
-      } else {
-        await page.locator("#fullscreen").click();
-        await waitFor(page, () => document.fullscreenElement !== null, "fullscreen button re-enters fullscreen after browser Escape");
-      }
-      await page.locator("#fullscreen").click();
-      await waitFor(page, () => document.fullscreenElement === null, "fullscreen button exits fullscreen");
-    }
+    await checkWindowExpansion(page, textarea);
 
     for (const [key, job, action] of [["F9", "compile", "Compile"], ["Control+F9", "run", "Run"], ["F8", "debugger", "debugger step"]]) {
       const before = await page.evaluate(() => window.__turboPreview.probe());
@@ -522,6 +592,13 @@ async function failureSmoke(browser, assetFailure) {
       const status = document.querySelector("#status");
       return status && !status.hidden && status.textContent.includes("Preview unavailable") && !document.querySelector("#restart").hidden;
     }, null, { timeout: timeoutMs });
+    const failureTextBeforeExpansion = await page.locator("#status").innerText();
+    await page.locator("#fullscreen").click();
+    await waitFor(page, () => document.querySelector(".window").classList.contains("is-maximized"), "failed preview can still expand");
+    await page.keyboard.press("Escape");
+    await waitFor(page, () => !document.querySelector(".window").classList.contains("is-maximized"), "Escape restores with window control focus and no live C session");
+    assert.equal(await page.locator("#status").innerText(), failureTextBeforeExpansion, "window restoration preserves the useful startup failure");
+    assert.equal(await page.evaluate(() => document.fullscreenElement), null, "failed preview never enters browser fullscreen");
     if (assetFailure === "corrupt-wasm") {
       assert.ok(server.requests.some(item => item.pathname === "/turbo/turbo_c.wasm" && item.status === 200 && item.assetFailure === "corrupt-wasm"), "the server returned corrupt Wasm with a successful HTTP status");
       const failureText = await page.locator("#status").innerText();
@@ -562,5 +639,4 @@ try {
 } finally {
   await closeBrowser(browser, browserServer);
 }
-console.warn("Physical Escape-to-exit behavior is not qualified by the headless browser test; verify on a desktop browser.");
 console.log("Turbo C real-module browser checks passed");

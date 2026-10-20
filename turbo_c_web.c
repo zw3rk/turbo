@@ -181,8 +181,8 @@ static int turbo_c_web_geometry_(int cols, int rows) {
 }
 
 static uint32_t *turbo_c_web_snapshot_block_(size_t capacity) {
-  size_t stride = (TURBO_C_WEB_CELL_WORDS + TURBO_C_WEB_LINK_WORDS) *
-                  sizeof(uint32_t);
+  size_t stride =
+      (TURBO_C_WEB_CELL_WORDS + TURBO_C_WEB_LINK_WORDS) * sizeof(uint32_t);
   if (!capacity || capacity > TURBO_C_WEB_CELL_COUNT_MAX ||
       capacity > SIZE_MAX / stride)
     return NULL;
@@ -485,9 +485,10 @@ const char *turbo_c_probe(uintptr_t handle) {
     if (!turbo_c_web_probe_append_(
             session->probe_text, session->probe_capacity, &used,
             "%s{\"scope\":%llu,\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,"
-            "\"maximized\":%s,\"view_id\":%llu,\"scroll_x\":%zu,\"scroll_y\":%zu}",
-            i ? "," : "", (unsigned long long)w->scope_id, w->rect.x,
-            w->rect.y, w->rect.w, w->rect.h, w->maximized ? "true" : "false",
+            "\"maximized\":%s,\"view_id\":%llu,\"scroll_x\":%zu,\"scroll_y\":%"
+            "zu}",
+            i ? "," : "", (unsigned long long)w->scope_id, w->rect.x, w->rect.y,
+            w->rect.w, w->rect.h, w->maximized ? "true" : "false",
             (unsigned long long)w->view_id, scroll_x, scroll_y))
       goto failed;
   }
@@ -604,8 +605,7 @@ uintptr_t turbo_c_start(int cols, int rows) {
     goto failed;
   {
     SampleModel model;
-    if (!sample_model_(app, &model) ||
-        model.value.workspace.window_count != 1u)
+    if (!sample_model_(app, &model) || model.value.workspace.window_count != 1u)
       goto failed;
     model.windows[0].maximized = true;
     ++model.value.workspace.epoch;
@@ -701,7 +701,8 @@ int turbo_c_resize(uintptr_t handle, int cols, int rows) {
     return 0;
   capacity = (size_t)cols * (size_t)rows;
   /* Reserve both alternating snapshots before accepting new UI geometry.
-   * Any refusal leaves the published frame, its pointers and dimensions live. */
+   * Any refusal leaves the published frame, its pointers and dimensions live.
+   */
   if (capacity > session->staging.cell_capacity) {
     staging = turbo_c_web_snapshot_block_(capacity);
     if (!staging)

@@ -123,7 +123,8 @@ static void check_resize(void) {
   for (size_t i = 0; i < sizeof sizes / sizeof sizes[0]; ++i) {
     assert(turbo_c_resize(handle, sizes[i][0], sizes[i][1]) == 0);
     assert(turbo_c_frame(handle) == 0);
-    assert(turbo_c_frame(handle) == 0); /* Exercise both resized snapshot blocks. */
+    assert(turbo_c_frame(handle) ==
+           0); /* Exercise both resized snapshot blocks. */
     assert(sample_model_(session->app, &model));
     assert(model.windows[0].maximized);
     assert(sample_rect_eq_(model.windows[0].rect,
@@ -134,8 +135,8 @@ static void check_resize(void) {
   model.windows[0].maximized = false;
   model.windows[0].rect = model.windows[0].restore_rect = restore;
   ++model.value.workspace.epoch;
-  assert(timui_borland_workbench_editor_replace(session->app->workbench,
-                                         &model.value) == TIMUI_BORLAND_OK);
+  assert(timui_borland_workbench_editor_replace(
+             session->app->workbench, &model.value) == TIMUI_BORLAND_OK);
   assert(turbo_c_resize(handle, 160, 60) == 0);
   assert(turbo_c_frame(handle) == 0);
   assert(sample_model_(session->app, &model));
@@ -156,7 +157,8 @@ static void check_resize_refusal(void) {
   uint32_t descriptor[16], *cells;
   size_t bytes;
   assert(handle && turbo_c_frame(handle) == 0);
-  bytes = session->published.cell_count * TURBO_C_WEB_CELL_WORDS * sizeof(uint32_t);
+  bytes =
+      session->published.cell_count * TURBO_C_WEB_CELL_WORDS * sizeof(uint32_t);
   cells = malloc(bytes);
   assert(cells);
   memcpy(descriptor, turbo_c_snapshot(handle), sizeof descriptor);
@@ -174,7 +176,8 @@ static void check_resize_refusal(void) {
     assert(session->cols == 80 && session->rows == 22);
     assert(session->app->ui->w == 80 && session->app->ui->h == 22);
     assert(turbo_c_snapshot(handle));
-    assert(memcmp(descriptor, turbo_c_snapshot(handle), sizeof descriptor) == 0);
+    assert(memcmp(descriptor, turbo_c_snapshot(handle), sizeof descriptor) ==
+           0);
     assert(memcmp(cells, session->published.cells, bytes) == 0);
     assert(web_alloc_frees - freed == (failure == 2 ? 2 : failure));
   }
@@ -184,7 +187,8 @@ static void check_resize_refusal(void) {
   assert(turbo_c_resize(handle, 240, 100) == 0);
   assert(!turbo_c_snapshot(handle));
   assert(turbo_c_frame(handle) == 0 && turbo_c_frame(handle) == 0);
-  assert(turbo_c_snapshot(handle)[2] == 240u && turbo_c_snapshot(handle)[3] == 100u);
+  assert(turbo_c_snapshot(handle)[2] == 240u &&
+         turbo_c_snapshot(handle)[3] == 100u);
   free(cells);
   turbo_c_stop(handle);
   handle = turbo_c_start(240, 100);
@@ -215,10 +219,12 @@ static void check_links(void) {
   assert(links[0] == 0u && links[1] == 3u && links[2] == 3u);
   assert(links[5] == 1u && links[6] == 0u && links[7] == 1u);
   assert(links[4] == sizeof uri - 1u && links[9] == sizeof uri - 1u);
-  assert(memcmp(session->published.arena + links[3], uri, sizeof uri - 1u) == 0);
+  assert(memcmp(session->published.arena + links[3], uri, sizeof uri - 1u) ==
+         0);
   /* Targets are owned after the cell buffer is changed or destroyed. */
   memset(buffer.links[0].uri, 'x', sizeof uri - 1u);
-  assert(memcmp(session->published.arena + links[3], uri, sizeof uri - 1u) == 0);
+  assert(memcmp(session->published.arena + links[3], uri, sizeof uri - 1u) ==
+         0);
   generation = turbo_c_snapshot(handle)[1];
   buffer.cells[3].hyperlink_id = id + 1u;
   assert(!turbo_c_web_snapshot_test_pack(handle, &buffer, 0, 0, 0));
@@ -228,7 +234,8 @@ static void check_links(void) {
   assert(!turbo_c_web_snapshot_test_pack(handle, &buffer, 0, 0, 0));
   assert(turbo_c_snapshot(handle)[1] == generation);
   timui_cells_destroy(&buffer);
-  assert(memcmp(session->published.arena + links[3], uri, sizeof uri - 1u) == 0);
+  assert(memcmp(session->published.arena + links[3], uri, sizeof uri - 1u) ==
+         0);
   turbo_c_stop(handle);
 }
 

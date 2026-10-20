@@ -102,18 +102,23 @@ static void modes(void) {
   exact(h, "ㄱ", original + 3);
   assert(edit(h, 1, 2, 2, "ㄱ", "가") == 1);
   exact(h, "가", original + 3);
+  /* Replacement never consumes the following source. Genuine subsequent
+   * insertions still obey the editor's overwrite mode. */
+  assert(edit(h, 1, 3, 1, "가", "가나") == 1);
+  assert(edit(h, 1, 4, 1, "가나", "가나1") == 1);
+  exact(h, "가나1", original + 5);
   TurboCWebEditOwner owner;
   assert(web_edit_owner_(app, &owner) && owner.editor->value.state.overwrite);
   keys(h, "\032");
   exact(h, "", original);
   keys(h, "\031");
-  exact(h, "가", original + 3);
+  exact(h, "가나1", original + 5);
   assert(sample_model_(app, &model));
   model.views[0].options.read_only = true;
   assert(timui_borland_workbench_editor_replace(app->workbench, &model.value) ==
          TIMUI_BORLAND_OK);
   assert(edit(h, 2, 1, 1, "", "x") < 0);
-  exact(h, "가", original + 3);
+  exact(h, "가나1", original + 5);
   turbo_c_stop(h);
 }
 static void owners(void) {

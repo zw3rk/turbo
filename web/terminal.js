@@ -246,9 +246,9 @@ function syncWindowState() {
   const active = windowElement.classList.contains("is-maximized");
   expandButton.setAttribute("aria-pressed", String(active));
   expandButton.setAttribute("aria-label", active ? "Restore editor" : "Expand editor");
-  if (active) expandButton.setAttribute("aria-keyshortcuts", "Escape Shift+Escape");
+  if (active) expandButton.setAttribute("aria-keyshortcuts", "Escape");
   else expandButton.removeAttribute("aria-keyshortcuts");
-  expandButton.title = active ? "Restore editor (Escape); Shift+Escape focuses this control" : "Expand editor";
+  expandButton.title = active ? "Restore editor (Escape)" : "Expand editor";
   windowElement.setAttribute("aria-label", active ? "Turbo C editor expanded in browser" : "Turbo C web preview");
   renderer?.remeasure();
 }
@@ -272,14 +272,10 @@ textarea.addEventListener("compositionstart", () => { composingInput = true; });
 textarea.addEventListener("compositionend", () => { composingInput = false; });
 window.addEventListener("keydown", event => {
   if (!windowElement.classList.contains("is-maximized") || event.key !== "Escape" ||
+      event.shiftKey || event.ctrlKey || event.metaKey || event.altKey ||
       event.isComposing || event.keyCode === 229 || composingInput) return;
   event.preventDefault();
   event.stopPropagation();
-  if (event.shiftKey) {
-    windowElement.classList.add("titlebar-at-edge");
-    expandButton.focus();
-    return;
-  }
   restoreWindow();
   if (live) textarea.focus();
 }, true);

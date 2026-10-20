@@ -228,6 +228,7 @@ export function createTerminalInput({
     ignoreCompositionInput = null;
     ignorePasteInput = null;
     handledBeforeInput = null;
+    if (event.key === "Escape" && (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey)) return;
     /* Let native paste produce the real clipboard event, including Cmd/Ctrl-V. */
     if (((event.key || "").toLowerCase() === "v" && event.ctrlKey && !event.metaKey) ||
         (event.key === "Insert" && event.shiftKey)) return;

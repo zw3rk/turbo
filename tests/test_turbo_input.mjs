@@ -207,6 +207,14 @@ test("native shortcuts and IME Escape stay browser-owned; ordinary Escape reache
   const imeProcessEscape = imeCode.textarea.dispatch("keydown", { key: "Escape", keyCode: 229 });
   assert.equal(imeProcessEscape.defaultPrevented, false);
   assert.equal(imeCode.accepted.length, 0);
+  const modified = fixture();
+  for (const modifiers of [
+    { shiftKey: true }, { ctrlKey: true }, { metaKey: true }, { altKey: true },
+  ]) {
+    const modifiedEscape = modified.textarea.dispatch("keydown", { key: "Escape", ...modifiers });
+    assert.equal(modifiedEscape.defaultPrevented, false);
+  }
+  assert.equal(modified.accepted.length, 0);
   const dead = f.textarea.dispatch("keydown", { key: "Dead", code: "KeyE", altKey: true });
   assert.equal(dead.defaultPrevented, false);
   const optionMenu = f.textarea.dispatch("keydown", { key: "å", code: "KeyA", altKey: true });

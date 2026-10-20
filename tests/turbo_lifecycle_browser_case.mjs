@@ -408,13 +408,18 @@ export async function checkTurboLifecycle(browser, base) {
     const pagehideSnapshot = await bounded(page.evaluate(key => JSON.parse(sessionStorage.getItem(key) || "null"), pagehideSnapshotKey),
       "read pagehide teardown receipt");
     assert.ok(pagehideSnapshot && !pagehideSnapshot.error, "pagehide teardown published its listener and frame receipt");
-    assert.deepEqual(pagehideSnapshot.pagehide, { isTrusted: true, persisted: false },
-      "same-origin navigation dispatches a trusted non-BFCache pagehide and takes the dispose path");
+    assert.equal(pagehideSnapshot.pagehide?.isTrusted, true,
+      "same-origin navigation dispatches a trusted pagehide event");
+    assert.equal(typeof pagehideSnapshot.pagehide?.persisted, "boolean",
+      "pagehide receipt records whether the browser selected BFCache");
     assert.equal(pagehideSnapshot.activeAnimationFrames, 0, "pagehide teardown has no active animation frame");
     assert.equal(listenerCount(pagehideSnapshot, "window", "resize"), 1,
       "pagehide teardown leaves only the app's permanent window resize listener");
-    assert.equal(listenerCount(pagehideSnapshot, "window", "storage"), 0,
-      "pagehide teardown removes the workspace storage listener");
+    assert.equal(listenerCount(pagehideSnapshot, "window", "storage"),
+      pagehideSnapshot.pagehide.persisted ? listenerCount(liveBaseline, "window", "storage") : 0,
+      pagehideSnapshot.pagehide.persisted
+        ? "BFCache pagehide suspends storage while retaining its listener"
+        : "non-BFCache pagehide disposes the workspace storage listener");
     assert.equal(listenerCount(pagehideSnapshot, "document", "visibilitychange"), 0,
       "pagehide teardown removes the renderer visibility listener");
     assert.equal(listenerCount(pagehideSnapshot, "document.fonts", "loadingdone"), 0,

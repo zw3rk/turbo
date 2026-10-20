@@ -353,3 +353,51 @@ test("a valid 1 MiB file record decodes within the bounded record limit", () => 
   const decoded = decodeWorkspaceRecord(record);
   assert.equal(decoded.files.get("one-megabyte.bin").byteLength, 1024 * 1024);
 });
+
+
+test("outside saves never replace a failed or unavailable persistence warning", async () => {
+  for (const failure of ["quota", "corrupt", "conflict", "no-locks"]) {
+    const FS = seededFS(), storage = new MemoryStorage(), events = new Events();
+    FS.writeFile("/export.tmp", new Uint8Array([7]));
+    if (failure === "quota") storage.quota = true;
+    if (failure === "corrupt") storage.setItem(WORKSPACE_STORAGE_KEY, "invalid JSON");
+    const c = await openWorkspaceStorage({ FS, storage,
+      lockManager: failure === "no-locks" ? null : new MemoryLocks(), eventTarget: events });
+    if (failure === "conflict") events.storage({ key: WORKSPACE_STORAGE_KEY, newValue: "changed" });
+    const before = c.status;
+    FS.close({ path: "/export.tmp", flags: 1 });
+    FS.rename("/export.tmp", "/export.c");
+    assert.deepEqual(c.status, before, `${failure}: outside save preserves the actionable warning`);
+    assert.doesNotMatch(c.status.message, /workspace files are stored on this device/);
+    c.dispose();
+  }
+});
+
+test("a stale resume cannot release a newer generation's acquired lock", async () => {
+  let delayedGrant, requests = 0;
+  const leases = new Set();
+  const locks = { request(_name, _options, callback) {
+    const id = ++requests;
+    const invoke = async () => {
+      leases.add(id);
+      try { return await callback({ name: "generation lock" }); }
+      finally { leases.delete(id); }
+    };
+    if (id !== 2) return invoke();
+    return new Promise(resolve => { delayedGrant = () => resolve(invoke()); });
+  } };
+  const c = await openWorkspaceStorage({ FS: seededFS(), storage: new MemoryStorage(), lockManager: locks });
+  c.suspend();
+  const stale = c.resume();
+  await new Promise(resolve => setImmediate(resolve));
+  c.suspend();
+  const current = c.resume();
+  delayedGrant();
+  assert.equal(await stale, false);
+  assert.equal(await current, true);
+  assert.deepEqual([...leases], [3], "only the current resume owns a lease");
+  assert.equal(c.flush(), true, "the reported persistent state owns its write lock");
+  c.dispose();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(leases.size, 0);
+});

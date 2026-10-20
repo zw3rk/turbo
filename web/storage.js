@@ -255,6 +255,7 @@ export async function openWorkspaceStorage({
   } catch { /* Broken host accessors are treated as unavailable storage. */ }
   let writesEnabled = storageReadable && storageWritable && locksAvailable;
   let lockHeld = false;
+  let heldLockGeneration = null;
   let releaseHeldLock = null;
   let activeLockTask = null;
   let lifecycleGeneration = 0;
@@ -271,9 +272,11 @@ export async function openWorkspaceStorage({
     try { return storage.getItem(WORKSPACE_STORAGE_KEY); }
     catch (error) { storageReadable = false; throw new Error(`Local storage is unavailable: ${error?.message || "access failed"}`); }
   };
-  const releaseLock = () => {
-    if (!lockHeld) return;
+  const releaseLock = (generation = null) => {
+    // An invalidated async attempt must never release a later owner's lease.
+    if (!lockHeld || (generation !== null && generation !== heldLockGeneration)) return;
     lockHeld = false;
+    heldLockGeneration = null;
     const release = releaseHeldLock;
     releaseHeldLock = null;
     release?.();
@@ -288,7 +291,10 @@ export async function openWorkspaceStorage({
     try { stat = exists(FS, absolute); } catch { return; }
     if (stat && modeKind(FS, stat) === "file") {
       outsideWorkspaceSaved = true;
-      setStatus("session", "Files saved outside /workspace stay in this browser session; workspace files are stored on this device.");
+      // Preserve quota/corrupt/conflict/unavailable diagnostics. Only a current
+      // writer may claim that workspace files are persisted; remember this path
+      // even while paused so a later successful resume still warns about it.
+      if (writesEnabled && lockHeld) savedStatus();
     }
   };
   async function acquireLock(generation = lifecycleGeneration) {
@@ -304,6 +310,7 @@ export async function openWorkspaceStorage({
         if (!lock) { signalEntered(false); return; }
         if (!alive || generation !== lifecycleGeneration) { signalEntered(false); return; }
         lockHeld = true;
+        heldLockGeneration = generation;
         await new Promise(resolve => { releaseHeldLock = resolve; signalEntered(true); });
       }));
     } catch (error) {
@@ -325,7 +332,7 @@ export async function openWorkspaceStorage({
     const acquired = await enteredPromise;
     if (!acquired) await task.catch(() => {});
     if (acquired && (!alive || generation !== lifecycleGeneration)) {
-      releaseLock();
+      releaseLock(generation);
       await task.catch(() => {});
       return false;
     }
@@ -490,7 +497,7 @@ export async function openWorkspaceStorage({
         if (!alive || generation !== lifecycleGeneration) return false;
         const acquired = await acquireLock(generation);
         if (!alive || generation !== lifecycleGeneration) {
-          if (lockHeld) releaseLock();
+          releaseLock(generation);
           return false;
         }
         if (!acquired) {

@@ -145,6 +145,29 @@ test("composition commits once and live composition updates stay local", () => {
   assert.equal(textOf(f.accepted), "日本日本");
 });
 
+test("Safari Option dead-key composition commits before its trailing keydown", () => {
+  const f = fixture();
+  f.textarea.dispatch("compositionstart", { data: "" });
+  f.textarea.dispatch("beforeinput", {
+    inputType: "insertCompositionText", data: "´", isComposing: true,
+  });
+  f.textarea.dispatch("input", { inputType: "insertCompositionText", data: "´", isComposing: true });
+  f.textarea.dispatch("keydown", { key: "Dead", code: "KeyE", altKey: true, isComposing: true });
+  f.textarea.dispatch("beforeinput", {
+    inputType: "deleteCompositionText", data: null, isComposing: true,
+  });
+  f.textarea.dispatch("input", { inputType: "deleteCompositionText", data: null, isComposing: true });
+  f.textarea.dispatch("beforeinput", {
+    inputType: "insertFromComposition", data: "é", isComposing: true,
+  });
+  f.textarea.dispatch("input", { inputType: "insertFromComposition", data: "é", isComposing: true });
+  f.textarea.dispatch("compositionend", { data: "é" });
+  f.textarea.dispatch("keydown", { key: "é", code: "KeyE" });
+
+  assert.equal(textOf(f.accepted), "é", "the composition-end data reaches the editor exactly once");
+  assert.equal(f.bridge.pendingBytes, 0, "the committed text leaves no pending input");
+});
+
 test("paste is normalized, enveloped atomically, and unsafe or oversized text is refused", () => {
   assert.equal(normalizePaste("a\r\nb\rc"), "a\nb\nc");
   const encoded = pasteBytes("a\r\nb");

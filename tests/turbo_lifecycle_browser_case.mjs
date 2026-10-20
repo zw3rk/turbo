@@ -357,7 +357,7 @@ function assertNoSignalListeners(snapshot, label) {
 export async function checkTurboLifecycle(browser, base) {
   const context = await bounded(browser.newContext({ viewport: { width: 900, height: 620 } }), "Turbo lifecycle browser context creation");
   let page;
-  let failed = false;
+  let failure;
   try {
     page = await bounded(context.newPage(), "Turbo lifecycle page creation");
     page.setDefaultTimeout(timeoutMs);
@@ -434,13 +434,16 @@ export async function checkTurboLifecycle(browser, base) {
     assert.deepEqual(pageErrors, [], "repeated real session lifecycle and navigation produce no page errors");
     return { originalDocument, finalDocument: expectedDocument, liveBaseline, stoppedBaseline, pagehideSnapshot };
   } catch (error) {
-    failed = true;
+    failure = error;
     throw error;
   } finally {
     try {
       await boundedClose(context);
     } catch (cleanupError) {
-      if (!failed) throw cleanupError;
+      if (failure) {
+        throw new AggregateError([failure, cleanupError], "Turbo lifecycle assertion and browser cleanup both failed");
+      }
+      throw cleanupError;
     }
   }
 }

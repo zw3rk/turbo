@@ -100,7 +100,16 @@ export async function checkTurboLinks(browser, base) {
     await page.bringToFront();
     assert.equal(await page.evaluate(() => window.__turboPreview.probe().document), original, "opening the link leaves C source unchanged");
 
+    const resizeGeneration = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
     await page.setViewportSize({ width: 1400, height: 900 });
+    await page.waitForFunction(({ generation, x, y }) => {
+      const preview = window.__turboPreview;
+      const anchor = document.querySelector('.turbo-link-overlay a[href="https://www.apache.org/licenses/LICENSE-2.0"]');
+      if (!preview?.ready || preview.snapshotGeneration <= generation || preview.pendingBytes !== 0 ||
+          preview.probe().input.debt || !anchor?.isConnected) return false;
+      const rect = anchor.getBoundingClientRect();
+      return Math.abs(rect.left - x) > 1 || Math.abs(rect.top - y) > 1;
+    }, { generation: resizeGeneration, x: before.x, y: before.y }, { timeout: timeoutMs, polling: "raf" });
     await idle(page, "after viewport resize");
     const moved = await link.boundingBox();
     assert.ok(moved && before && (Math.abs(moved.x - before.x) > 1 || Math.abs(moved.y - before.y) > 1),

@@ -39,7 +39,7 @@ export async function checkTurboLinks(browser, base) {
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
-    await page.route(licenseUrl, route => route.fulfill({
+    await context.route(licenseUrl, route => route.fulfill({
       status: 200, contentType: "text/html", body: "<!doctype html><title>License fixture</title><p>Routed license target</p>"
     }));
     const response = await page.goto(`${base}/turbo/?test=1`, { waitUntil: "domcontentloaded", timeout: timeoutMs });
@@ -66,18 +66,22 @@ export async function checkTurboLinks(browser, base) {
     });
     assert.equal(stableWhileFocused, true, "new frames preserve the focused anchor node");
 
-    const popupPromise = page.waitForEvent("popup", { timeout: timeoutMs });
+    // Observe context pages because rel=noopener intentionally removes the
+    // popup's relationship to its source page.
+    const popupPromise = context.waitForEvent("page", { timeout: timeoutMs });
     await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
     await page.mouse.down();
     const stableDuringPress = await link.evaluate(async anchor => {
       const original = anchor;
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      return original.isConnected && document.activeElement === original;
+      const rect = original.getBoundingClientRect();
+      return original.isConnected && document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === original;
     });
-    assert.equal(stableDuringPress, true, "new frames preserve the pressed anchor through pointerup");
+    assert.equal(stableDuringPress, true, "new frames preserve the pressed anchor under the pointer");
     await page.mouse.up();
     const popup = await popupPromise;
-    await popup.waitForLoadState("domcontentloaded", { timeout: timeoutMs });
+    await popup.waitForURL(licenseUrl, { waitUntil: "domcontentloaded", timeout: timeoutMs });
+    assert.equal(await popup.opener(), null, "external link opens without retaining an opener reference");
     assert.equal(new URL(popup.url()).hostname, "www.apache.org");
     assert.equal(await popup.title(), "License fixture", "click opens the URI through the context's safe local route");
     await popup.close();
@@ -89,6 +93,7 @@ export async function checkTurboLinks(browser, base) {
     assert.ok(moved && before && (Math.abs(moved.x - before.x) > 1 || Math.abs(moved.y - before.y) > 1),
       "link overlay follows the terminal after a viewport resize");
 
+    await page.locator("#editor-input").focus();
     await press(page, "Escape");
     await page.waitForFunction(() => document.querySelectorAll(".turbo-link-overlay a").length === 0,
       null, { timeout: timeoutMs, polling: "raf" });
@@ -109,6 +114,14 @@ export async function checkTurboLinks(browser, base) {
       return count;
     });
     assert.equal(rejected, 0, "overlay rejects unsafe link protocols");
+    await page.locator("#editor-input").focus();
+    await press(page, "F10");
+    await press(page, "Enter");
+    await link.waitFor({ state: "attached", timeout: timeoutMs });
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false })));
+    await page.waitForFunction(() => window.__turboPreview?.running === false &&
+      document.querySelectorAll(".turbo-link-overlay a").length === 0,
+    null, { timeout: timeoutMs, polling: "raf" });
     assert.deepEqual(errors, [], "page has no uncaught JavaScript errors");
   } finally {
     await boundedClose(context);

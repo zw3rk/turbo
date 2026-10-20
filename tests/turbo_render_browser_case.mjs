@@ -30,9 +30,20 @@ export async function checkTurboRender(browser, base) {
       const result = await page.evaluate(async () => {
         const { createTerminalRenderer } = await import("/turbo/render.js");
         const screen = document.createElement("div"), canvas = document.createElement("canvas"), textarea = document.createElement("textarea");
-        screen.style.cssText = "position:absolute;left:0;top:0;width:1800px;height:900px";
+        const measureContext = document.createElement("canvas").getContext("2d");
+        measureContext.font = '16px "Menlo", "SFMono-Regular", Consolas, "Liberation Mono", monospace';
+        const measure = measureContext.measureText("M");
+        const cellWidth = measure.width || 9.6;
+        const cellHeight = Math.ceil((measure.actualBoundingBoxAscent || 12) + (measure.actualBoundingBoxDescent || 4) + 3);
+        screen.style.cssText = `position:absolute;left:0;top:0;width:${Math.ceil(80 * cellWidth)}px;height:${22 * cellHeight}px`;
         document.body.append(screen); screen.append(canvas, textarea);
-        const renderer = createTerminalRenderer({ canvas, screen, textarea, report() {}, onResize() {} });
+        const resizeRequests = [];
+        const renderer = createTerminalRenderer({ canvas, screen, textarea, report() {}, onResize(cols, rows, done) {
+          resizeRequests.push({ cols, rows }); done(cols === 80 && rows === 22);
+        } });
+        if (renderer.requestedSize.cols !== 80 || renderer.requestedSize.rows !== 22) {
+          throw new Error(`Renderer fixture requested ${renderer.requestedSize.cols}×${renderer.requestedSize.rows}, expected 80×22.`);
+        }
         const capture = input => {
           renderer.accept(input);
           const ctx = canvas.getContext("2d");
@@ -77,10 +88,11 @@ export async function checkTurboRender(browser, base) {
         for (let x = 0; x < 24; x++) line.cells[3 * line.cols + x] = { text: "─", fg: 0x00ffff, bg: 0x777777, attrs: 0, width: 1, continuation: false };
         const boxLine = capture(line);
         renderer.dispose(); screen.remove();
-        return { uniform, split, wide, boxLine };
+        return { uniform, split, wide, boxLine, resizeRequests };
       });
 
-      const { uniform, split, wide, boxLine } = result;
+      const { uniform, split, wide, boxLine, resizeRequests } = result;
+      assert.ok(resizeRequests.every(size => size.cols === 80 && size.rows === 22), `DPR ${dpr}: fixture accepts only the synthetic frame's 80×22 mapping`);
       assert.ok(Math.abs(wide.cssWidth - wide.width / dpr) <= 1 / 64, `DPR ${dpr}: CSS width follows backing ${wide.width}/${dpr}`);
       assert.ok(Math.abs(wide.cssHeight - wide.height / dpr) <= 1 / 64, `DPR ${dpr}: CSS height follows backing ${wide.height}/${dpr}`);
       const expectedGray = "#777777", expectedBlue = "#2244cc", expectedYellow = "#ffff55";

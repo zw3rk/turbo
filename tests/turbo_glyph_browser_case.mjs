@@ -21,9 +21,20 @@ export async function checkTurboGlyphs(browser, base) {
       const failures = await page.evaluate(async () => {
         const { createTerminalRenderer } = await import("/turbo/render.js");
         const screen = document.createElement("div"), canvas = document.createElement("canvas"), textarea = document.createElement("textarea");
-        screen.style.cssText = "position:absolute;left:0;top:0;width:1000px;height:600px";
+        const measureContext = document.createElement("canvas").getContext("2d");
+        measureContext.font = '16px "Menlo", "SFMono-Regular", Consolas, "Liberation Mono", monospace';
+        const measuredCell = measureContext.measureText("M");
+        const cellWidth = measuredCell.width || 9.6;
+        const cellHeight = Math.ceil((measuredCell.actualBoundingBoxAscent || 12) + (measuredCell.actualBoundingBoxDescent || 4) + 3);
+        screen.style.cssText = `position:absolute;left:0;top:0;width:${Math.ceil(80 * cellWidth)}px;height:${22 * cellHeight}px`;
         document.body.append(screen); screen.append(canvas, textarea);
-        const renderer = createTerminalRenderer({ canvas, screen, textarea, report() {}, onResize() {} });
+        const resizeRequests = [];
+        const renderer = createTerminalRenderer({ canvas, screen, textarea, report() {}, onResize(cols, rows, done) {
+          resizeRequests.push({ cols, rows }); done(cols === 80 && rows === 22);
+        } });
+        if (renderer.requestedSize.cols !== 80 || renderer.requestedSize.rows !== 22) {
+          throw new Error(`Renderer fixture requested ${renderer.requestedSize.cols}×${renderer.requestedSize.rows}, expected 80×22.`);
+        }
         const frame = { cols: 80, rows: 22, defaultFg: 0xffffff, defaultBg: 0x777777,
           cursor: { visible: false, x: -1, y: -1 },
           cells: Array.from({ length: 1760 }, () => ({ text: " ", fg: 0xffffff, bg: 0x777777, width: 1, attrs: 0, continuation: false })) };
@@ -84,9 +95,11 @@ export async function checkTurboGlyphs(browser, base) {
         renderer.accept(frame);
         check(drawn.includes("A") && drawn.includes("─\u0301"), "ordinary text or grapheme bypassed the font path");
         renderer.dispose(); screen.remove();
-        return [...new Set(errors)];
+        return { failures: [...new Set(errors)], resizeRequests };
       });
-      if (failures.length) failuresByScale.push({ dpr, failures });
+      if (failures.failures.length) failuresByScale.push({ dpr, failures: failures.failures });
+      assert.ok(failures.resizeRequests.every(size => size.cols === 80 && size.rows === 22),
+        `DPR ${dpr}: fixture accepts only the synthetic frame's 80×22 mapping`);
     } finally { await closeContext(context); }
   }
   assert.deepEqual(failuresByScale, [], "terminal glyph continuity across device scales");

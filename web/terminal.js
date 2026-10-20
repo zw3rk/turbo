@@ -323,7 +323,10 @@ window.addEventListener("keydown", event => {
 }, true);
 windowElement.addEventListener("pointermove", event => {
   if (!windowElement.classList.contains("is-maximized")) return;
-  windowElement.classList.toggle("titlebar-at-edge", event.clientY <= 28);
+  const revealed = windowElement.classList.contains("titlebar-at-edge");
+  // Reveal only at the screen edge; once exposed, keep the controls visible
+  // across their full height so the pointer can reach them comfortably.
+  windowElement.classList.toggle("titlebar-at-edge", event.clientY <= 2 || (revealed && event.clientY <= 28));
 });
 windowElement.addEventListener("pointerleave", () => windowElement.classList.remove("titlebar-at-edge"));
 syncWindowState();

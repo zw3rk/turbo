@@ -174,6 +174,7 @@ export async function checkTurboLargeGrid(browser, base) {
     const final = await page.evaluate(() => ({ geometry: window.__turboPreview.geometry, document: window.__turboPreview.probe().document }));
     assert.deepEqual(final.geometry, accepted, "returning under the grid budget retains the accepted viewport mapping");
     assert.equal(final.document, documentBefore, "returning under the grid budget preserves the C source");
+    return { medium, large, shrunken, regrown, wideAccepted, refusedCanvas };
   } finally {
     await boundedClose(context);
   }

@@ -93,8 +93,7 @@ async function replayNativeTrace(browser, base, mode) {
 
     for (const recorded of fixtureEvents) {
       if (recorded.type === "beforeinput") {
-        const before = await bounded(editor.evaluate(({ start, end }) => {
-          const element = document.querySelector("#editor-input");
+        const before = await bounded(editor.evaluate((element, { start, end }) => {
           element.setSelectionRange(start, end);
           return {
             value: element.value,
@@ -106,8 +105,7 @@ async function replayNativeTrace(browser, base, mode) {
         assert.equal(before.value, recorded.value, `${mode} beforeinput ${recorded.seq}: textarea value matches native observation`);
         assert.deepEqual([before.start, before.end], [...recorded.selectionUtf16],
           `${mode} beforeinput ${recorded.seq}: use recorded UTF-16 selection positions`);
-        const result = await bounded(editor.evaluate(({ inputType, data, selection }) => {
-          const element = document.querySelector("#editor-input");
+        const result = await bounded(editor.evaluate((element, { inputType, data, selection }) => {
           element.setSelectionRange(selection[0], selection[1]);
           const event = new InputEvent("beforeinput", {
             bubbles: true, cancelable: true, inputType, data
@@ -133,8 +131,7 @@ async function replayNativeTrace(browser, base, mode) {
           const added = [...recorded.value].length - [...priorNativeValue].length;
           if (added > 0) consumed += added;
         }
-        const dispatch = await bounded(editor.evaluate(({ value, inputType, data, selection }) => {
-          const element = document.querySelector("#editor-input");
+        const dispatch = await bounded(editor.evaluate((element, { value, inputType, data, selection }) => {
           element.value = value;
           element.setSelectionRange(selection[0], selection[1]);
           let observed = null;
@@ -174,8 +171,7 @@ async function replayNativeTrace(browser, base, mode) {
           `${mode} keydown ${recorded.seq} textarea value`);
         assert.equal(preimage, recorded.value,
           `${mode} keydown ${recorded.seq}: textarea retains the recorded postinput value`);
-        const result = await bounded(editor.evaluate(({ key, code, keyCode }) => {
-          const element = document.querySelector("#editor-input");
+        const result = await bounded(editor.evaluate((element, { key, code, keyCode }) => {
           const event = new KeyboardEvent("keydown", {
             key, code, keyCode, bubbles: true, cancelable: true
           });

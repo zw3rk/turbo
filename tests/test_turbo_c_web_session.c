@@ -49,6 +49,53 @@ static size_t file_text(SampleApp *app, char *out, size_t cap) {
   return snap.bytes.len;
 }
 
+static void check_literal_unicode(void) {
+  static const unsigned char committed[] =
+      "\xc3\xa9\xcf\x80\xc3\xa5\xc3\xa7\xc3\xb1"; /* éπåçñ */
+  static const unsigned char menu[] = "\033f";
+  /* Escape closes the dropdown, then its still-active menu bar. */
+  static const unsigned char escape[] = "\033[27u\033[27u";
+  static const unsigned char nul[] = {0};
+  uintptr_t handle = turbo_c_start(80, 22);
+  TurboCWebSession *session;
+  char before[256], after[256];
+  size_t length;
+  assert(handle);
+  session = turbo_c_web_session_(handle);
+  assert(turbo_c_frame(handle) == 0);
+  length = file_text(session->app, before, sizeof before);
+  assert(turbo_c_input(handle, committed, sizeof committed - 1u) ==
+         (int)(sizeof committed - 1u));
+  for (int i = 0; i < 4; ++i)
+    assert(turbo_c_frame(handle) >= 0);
+  assert(file_text(session->app, after, sizeof after) ==
+         length + sizeof committed - 1u);
+  assert(memcmp(after, committed, sizeof committed - 1u) == 0);
+  assert(memcmp(after + sizeof committed - 1u, before, length) == 0);
+  assert(!session->app->workbench->frontend.menu.open && !session->app->modal &&
+         !session->app->dock_right);
+  assert(strstr(turbo_c_probe(handle), "\"debt\":false"));
+
+  /* Literal text policy does not suppress explicit Alt commands or turn
+   * control bytes into text. Both travel through the production parser. */
+  assert(turbo_c_input(handle, menu, sizeof menu - 1u) ==
+         (int)(sizeof menu - 1u));
+  for (int i = 0; i < 4; ++i)
+    assert(turbo_c_frame(handle) >= 0);
+  assert(session->app->workbench->frontend.menu.open);
+  assert(turbo_c_input(handle, escape, sizeof escape - 1u) ==
+         (int)(sizeof escape - 1u));
+  assert(turbo_c_input(handle, nul, sizeof nul) == (int)sizeof nul);
+  for (int i = 0; i < 4; ++i)
+    assert(turbo_c_frame(handle) >= 0);
+  assert(!session->app->workbench->frontend.menu.open);
+  assert(file_text(session->app, before, sizeof before) ==
+         length + sizeof committed - 1u);
+  assert(memcmp(before, after, length + sizeof committed - 1u) == 0);
+  assert(strstr(turbo_c_probe(handle), "\"debt\":false"));
+  turbo_c_stop(handle);
+}
+
 static void start_and_check(const char *expected, size_t expected_len) {
   uintptr_t handle = turbo_c_start(80, 22);
   TurboCWebSession *session;
@@ -364,6 +411,7 @@ int main(void) {
   check_links();
   check_resize();
   check_resize_refusal();
+  check_literal_unicode();
   start_and_check(hello, sizeof hello - 1u);
 
   file = fopen("new.c", "wb");

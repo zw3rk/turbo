@@ -17,6 +17,10 @@
 #ifndef TIMUI_BORLAND_IMPLEMENTATION
 #define TIMUI_BORLAND_IMPLEMENTATION
 #endif
+/* The browser bridge sends explicit Alt reports. Composition and other
+ * committed Unicode must not be reinterpreted as legacy terminal Option keys.
+ */
+#define TIMUI_BORLAND_NO_LEGACY_OPTION_TEXT
 #include "timui_borland.h"
 #include "borland_sample.h"
 #include "turbo_c_web.h"

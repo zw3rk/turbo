@@ -101,7 +101,9 @@ export async function checkTurboLinks(browser, base) {
     assert.equal(await page.evaluate(() => window.__turboPreview.probe().document), original, "opening the link leaves C source unchanged");
 
     const resizeGeneration = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
-    await page.setViewportSize({ width: 1400, height: 900 });
+    // Cross the responsive page-margin breakpoint so the canvas origin moves;
+    // a wider desktop keeps the same origin and does not exercise link tracking.
+    await page.setViewportSize({ width: 550, height: 420 });
     await page.waitForFunction(({ generation, x, y }) => {
       const preview = window.__turboPreview;
       const anchor = document.querySelector('.turbo-link-overlay a[href="https://www.apache.org/licenses/LICENSE-2.0"]');

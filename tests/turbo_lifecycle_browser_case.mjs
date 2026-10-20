@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 
 const timeoutMs = 20_000;
 const sampleIntervalMs = 50;
-const stoppedSampleMs = 180;
 const pagehideSnapshotKey = "__turboLifecyclePagehideSnapshot";
 
 async function bounded(operation, label) {
@@ -60,6 +59,7 @@ async function instrument(page) {
     const activeGroups = new Map();
     const oneShotOrSignalRegistrations = [];
     const activeFrames = new Map();
+    const nativeFrameOpportunity = () => new Promise(resolve => nativeRequest.call(window, resolve));
     let nextTargetId = 1;
     let nextListenerId = 1;
     let frameRequests = 0;
@@ -233,12 +233,17 @@ async function instrument(page) {
       enumerable: false,
       value: Object.freeze({
         snapshot,
+        async observeFrameOpportunities(count) {
+          for (let index = 0; index < count; index++) await nativeFrameOpportunity();
+        },
         captureAfterAppPagehide() {
           /* Use the captured native method and register after terminal.js has
            * installed its pagehide handler; this observer is outside the
            * listener ownership counts and stores a sync same-origin receipt. */
-          nativeAdd.call(window, "pagehide", () => {
-            try { sessionStorage.setItem(storageKey, JSON.stringify(snapshot())); }
+          nativeAdd.call(window, "pagehide", event => {
+            try { sessionStorage.setItem(storageKey, JSON.stringify({ ...snapshot(), pagehide: {
+              isTrusted: event.isTrusted, persisted: event.persisted,
+            } })); }
             catch (error) { sessionStorage.setItem(storageKey, JSON.stringify({ error: String(error) })); }
           }, { once: true });
         },
@@ -248,7 +253,7 @@ async function instrument(page) {
 }
 
 async function readPage(page) {
-  return page.evaluate(() => {
+  return bounded(page.evaluate(() => {
     const preview = window.__turboPreview;
     if (!preview) return null;
     return {
@@ -258,7 +263,7 @@ async function readPage(page) {
       probe: preview.ready ? preview.probe() : null,
       lifecycle: window.__turboLifecycle.snapshot(),
     };
-  });
+  }), "Turbo lifecycle state observation");
 }
 
 async function waitUntil(page, predicate, label, timeout = timeoutMs) {
@@ -273,18 +278,18 @@ async function waitUntil(page, predicate, label, timeout = timeoutMs) {
 
 async function proveFrameLoop(page, label) {
   const before = (await readPage(page)).lifecycle;
-  await pause(180);
+  await bounded(page.evaluate(() => window.__turboLifecycle.observeFrameOpportunities(3)), `${label} browser frame opportunities`);
   const after = (await readPage(page)).lifecycle;
   assert.equal(after.activeAnimationFrames, 1, `${label}: exactly one browser animation frame remains queued`);
   assert.ok(after.frameCallbacks > before.frameCallbacks, `${label}: the frame callback keeps running`);
-  assert.ok(after.frameCallbacks - before.frameCallbacks >= 2, `${label}: the live frame loop advances across multiple turns`);
+  assert.ok(after.frameCallbacks - before.frameCallbacks >= 3, `${label}: the live frame loop advances across observed browser frames`);
   return after;
 }
 
 async function proveStoppedLoop(page, label) {
   const before = (await readPage(page)).lifecycle;
   assert.equal(before.activeAnimationFrames, 0, `${label}: no app animation frame remains pending after stop`);
-  await pause(stoppedSampleMs);
+  await bounded(page.evaluate(() => window.__turboLifecycle.observeFrameOpportunities(3)), `${label} stopped browser frame opportunities`);
   const after = (await readPage(page)).lifecycle;
   assert.equal(after.activeAnimationFrames, 0, `${label}: stopped state still has no pending app frame`);
   assert.equal(after.frameCallbacks, before.frameCallbacks, `${label}: no frame callback runs after stop`);
@@ -322,7 +327,7 @@ async function saveAndQuit(page, expectedDocument, label) {
     value.pendingBytes === 0 && value.probe.input?.debt === false, `${label} exact save receipt`);
   await bounded(page.keyboard.press("Alt+x"), `${label} Quit command`);
   const stopped = await waitUntil(page, value => value.running === false && value.ready === false, `${label} Quit`);
-  assert.equal(await page.locator("#restart").isVisible(), true, `${label}: Quit exposes Restart preview`);
+  assert.equal(await bounded(page.locator("#restart").isVisible(), `${label} restart visibility`), true, `${label}: Quit exposes Restart preview`);
   assert.ok(stopped.probe === null, `${label}: stopped state does not read a stale C snapshot`);
   assert.equal(stopped.pendingBytes, 0, `${label}: stop clears pending browser input`);
   const rafState = await proveStoppedLoop(page, label);
@@ -332,7 +337,7 @@ async function saveAndQuit(page, expectedDocument, label) {
 async function restart(page, expectedDocument, label) {
   await bounded(page.locator("#restart").click(), `${label} Restart preview click`);
   const state = await waitForIdle(page, expectedDocument, `${label} restart`);
-  assert.equal(await page.locator("#restart").isHidden(), true, `${label}: restart hides its button after startup`);
+  assert.equal(await bounded(page.locator("#restart").isHidden(), `${label} restart hidden state`), true, `${label}: restart hides its button after startup`);
   return state;
 }
 
@@ -342,6 +347,11 @@ function assertLiveListenerTopology(snapshot, expected, label) {
 
 function assertStoppedListenerIdentities(snapshot, expected, label) {
   assert.deepEqual(listenerIdentities(snapshot), listenerIdentities(expected), `${label}: stopped persistent listener identities return to baseline`);
+}
+
+function assertNoSignalListeners(snapshot, label) {
+  const signalRegistrations = snapshot.oneShotOrSignalRegistrations.filter(item => item.reason === "signal");
+  assert.deepEqual(signalRegistrations, [], `${label}: no signal-owned listeners are omitted from the ownership oracle`);
 }
 
 export async function checkTurboLifecycle(browser, base) {
@@ -364,6 +374,7 @@ export async function checkTurboLifecycle(browser, base) {
     assert.match(originalDocument, /#include|main\s*\(/, "the session starts with the real hello C source");
     let liveBaseline = initial.lifecycle;
     liveBaseline = await proveFrameLoop(page, "initial live session");
+    assertNoSignalListeners(liveBaseline, "initial live session");
 
     let stoppedBaseline;
     let expectedDocument = originalDocument;
@@ -381,22 +392,24 @@ export async function checkTurboLifecycle(browser, base) {
       if (stoppedBaseline) assertStoppedListenerIdentities(rafState, stoppedBaseline, `cycle ${cycle}`);
       else stoppedBaseline = rafState;
 
-      if (cycle < 3) {
-        const restarted = await restart(page, expectedDocument, `cycle ${cycle}`);
-        assertLiveListenerTopology(restarted.lifecycle, liveBaseline, `cycle ${cycle} restart`);
-        const restartedLoop = await proveFrameLoop(page, `cycle ${cycle} restart`);
-        assertLiveListenerTopology(restartedLoop, liveBaseline, `cycle ${cycle} restarted loop`);
-      }
+      const restarted = await restart(page, expectedDocument, `cycle ${cycle}`);
+      assertLiveListenerTopology(restarted.lifecycle, liveBaseline, `cycle ${cycle} restart`);
+      const restartedLoop = await proveFrameLoop(page, `cycle ${cycle} restart`);
+      assertLiveListenerTopology(restartedLoop, liveBaseline, `cycle ${cycle} restarted loop`);
+      assertNoSignalListeners(restartedLoop, `cycle ${cycle} restart`);
     }
 
-    /* A real same-origin navigation exercises terminal.js pagehide teardown
-     * after the third stopped session. The observer is installed after the
-     * app's pagehide handler and writes a synchronous sessionStorage receipt. */
-    await page.evaluate(() => window.__turboLifecycle.captureAfterAppPagehide());
+    /* A real same-origin navigation from a live session exercises terminal.js
+     * pagehide stop, renderer/links disposal, and storage disposal. The
+     * observer is installed after the app handler and records event semantics. */
+    await bounded(page.evaluate(() => window.__turboLifecycle.captureAfterAppPagehide()), "install pagehide receipt observer");
     await bounded(page.goto(`${base}/__hold`, { waitUntil: "domcontentloaded", timeout: timeoutMs }),
       "pagehide teardown navigation");
-    const pagehideSnapshot = await page.evaluate(key => JSON.parse(sessionStorage.getItem(key) || "null"), pagehideSnapshotKey);
+    const pagehideSnapshot = await bounded(page.evaluate(key => JSON.parse(sessionStorage.getItem(key) || "null"), pagehideSnapshotKey),
+      "read pagehide teardown receipt");
     assert.ok(pagehideSnapshot && !pagehideSnapshot.error, "pagehide teardown published its listener and frame receipt");
+    assert.deepEqual(pagehideSnapshot.pagehide, { isTrusted: true, persisted: false },
+      "same-origin navigation dispatches a trusted non-BFCache pagehide and takes the dispose path");
     assert.equal(pagehideSnapshot.activeAnimationFrames, 0, "pagehide teardown has no active animation frame");
     assert.equal(listenerCount(pagehideSnapshot, "window", "resize"), 1,
       "pagehide teardown leaves only the app's permanent window resize listener");
@@ -410,6 +423,9 @@ export async function checkTurboLifecycle(browser, base) {
       "pagehide teardown removes the link overlay scroll listener");
     assert.equal(listenerCount(pagehideSnapshot, "MediaQueryList", "change"), 0,
       "pagehide teardown removes the device-pixel-ratio listener");
+    assert.equal(listenerCount(pagehideSnapshot, "#editor-input", "keydown"), 0,
+      "pagehide teardown disposes session input listeners");
+    assertNoSignalListeners(pagehideSnapshot, "pagehide teardown");
     assert.deepEqual(pageErrors, [], "repeated real session lifecycle and navigation produce no page errors");
     return { originalDocument, finalDocument: expectedDocument, liveBaseline, stoppedBaseline, pagehideSnapshot };
   } catch (error) {

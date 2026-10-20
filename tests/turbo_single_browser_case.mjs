@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 const timeoutMs = 20_000;
 const workspaceKey = "timui.turbo-c.workspace.v1";
 const settingsKey = "timui.turbo-c.settings.v1";
+const pasteShortcut = process.platform === "darwin" ? "Meta+V" : "Control+V";
 
 async function bounded(operation, label) {
   let timer;
@@ -90,7 +91,7 @@ export async function checkTurboSingle(browser, base) {
     }), "standalone clipboard permission");
     await bounded(() => page.evaluate(text => navigator.clipboard.writeText(text), pasted),
       "standalone real clipboard write");
-    await bounded(() => page.keyboard.press("Control+V"), "standalone real paste shortcut");
+    await bounded(() => page.keyboard.press(pasteShortcut), "standalone real paste shortcut");
     const expected = `${afterTyped}${pasted}`;
     await bounded(() => page.waitForFunction(documentText => {
       const preview = window.__turboPreview, state = preview?.probe();

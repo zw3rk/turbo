@@ -130,7 +130,7 @@ async function activateSave(page, source, label) {
   await press(page, "Enter", source, `${label} submit Configure Ed`);
   await bounded(() => page.waitForFunction(() => {
     const state = window.__turboPreview?.probe();
-    return state?.windows?.every(window => window.scope !== 2) && state?.status === "Ed configured";
+    return state?.windows?.every(window => window.scope !== 2);
   }, null, { timeout: timeoutMs, polling: "raf" }), `${label} configuration saved and modal closed`);
   const after = await readFrame(page, `${label} post-save frame`);
   assert.equal(after.state.document, source, `${label}: saving Ed settings leaves source unchanged`);

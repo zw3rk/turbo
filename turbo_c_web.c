@@ -64,6 +64,20 @@ static const char turbo_c_web_hello_[] = "#include <stdio.h>\n\n"
                                          "}\n";
 static const char turbo_c_web_seed_marker_[] = ".timui-turbo-c-seeded";
 
+/* One acknowledged native editing run. Fixed storage avoids allocation after
+ * a semantic commit, so acceptance always has an owned postimage. */
+typedef struct {
+  bool active;
+  uint32_t id, sequence;
+  int kind;
+  uint64_t workbench, generation, context_epoch, focus, focus_generation;
+  uint64_t window, window_generation, modal, popup, group;
+  TimuiBorlandEditorState view;
+  size_t start, length, buffer_length, buffer_cursor;
+  char value[65536];
+  char buffer[1024];
+} TurboCWebEditRun;
+
 typedef struct {
   SampleApp *app;
   unsigned char *ring;
@@ -71,6 +85,7 @@ typedef struct {
   int cols, rows;
   bool stopped;
   bool snapshot_ready;
+  TurboCWebEditRun edit;
   uint32_t generation;
   TurboCWebSnapshot staging, published;
 #ifdef TURBO_C_WEB_TESTING
@@ -673,6 +688,8 @@ int turbo_c_frame(uintptr_t handle) {
   return session->app->retry ? 1 : 0;
 }
 
+#include "turbo_c_web_edit.h"
+
 int turbo_c_input(uintptr_t handle, const unsigned char *bytes, size_t len) {
   TurboCWebSession *session = turbo_c_web_session_(handle);
   size_t tail, first;
@@ -681,6 +698,8 @@ int turbo_c_input(uintptr_t handle, const unsigned char *bytes, size_t len) {
     return -1;
   if (!len)
     return 0;
+  if (bytes[0] == 0 && len >= 2u && bytes[1] == 0x54u)
+    return turbo_c_web_edit_(session, bytes, len);
   if (len > TURBO_C_WEB_RING_BYTES - session->ring_used)
     return 0;
   tail = (session->ring_head + session->ring_used) % TURBO_C_WEB_RING_BYTES;
@@ -691,6 +710,7 @@ int turbo_c_input(uintptr_t handle, const unsigned char *bytes, size_t len) {
   if (len > first)
     memcpy(session->ring, bytes + first, len - first);
   session->ring_used += len;
+  session->edit.active = false;
   return (int)len;
 }
 

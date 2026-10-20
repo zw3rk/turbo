@@ -66,6 +66,38 @@ static TimuiBorlandWindowState help_window_(SampleApp *app,
   return model->windows[0];
 }
 
+static TimuiBorlandFrameLayout help_frame_(SampleApp *app, SampleModel *model,
+                                           TimuiBorlandWindowState modal) {
+  TimuiBorlandFrameLayout layout;
+  TimuiBorlandFrameSpec spec;
+  TimuiBorlandEditorPosition position;
+  TimuiBorlandTextSnapshot text;
+  char position_text[44];
+  size_t i;
+  int n;
+  memset(&spec, 0, sizeof spec);
+  spec.bounds = modal.rect;
+  spec.title = SAMPLE_SPAN("Help");
+  for (i = 0; i < model->value.view_count; ++i)
+    if (model->views[i].state.view_id == modal.view_id)
+      break;
+  assert(i < model->value.view_count);
+  spec.flags = model->views[i].frame_flags | TIMUI_BORLAND_FRAME_ACTIVE;
+  assert(timui_borland_text_snapshot(app->path_document, &text) ==
+         TIMUI_BORLAND_OK);
+  assert(timui_borland_editor_position(
+             &app->context, &text, &model->views[i].state,
+             &model->views[i].options, &position) == TIMUI_BORLAND_OK);
+  assert(position.physical_row != SIZE_MAX && position.cell_column != SIZE_MAX);
+  n = snprintf(position_text, sizeof position_text, "%zu:%zu",
+               position.physical_row + 1, position.cell_column + 1);
+  assert(n > 0 && (size_t)n < sizeof position_text);
+  spec.position = (TimuiBorlandSpan){position_text, (size_t)n};
+  assert(timui_borland_frame_layout(&app->context, &app->style, &spec,
+                                    &layout) == TIMUI_BORLAND_OK);
+  return layout;
+}
+
 static void help_idle_(SampleApp *app) {
   TimuiInputStatus input;
   assert(timui_input_status(app->ui, &input) == TIMUI_OK);
@@ -86,28 +118,28 @@ static void help_native_(int width, int height) {
   SampleModel model;
   TimuiBorlandTextSnapshot source;
   TimuiBorlandWindowState modal;
-  TimuiBorlandFrameLayout frame;
-  TimuiBorlandFrameSpec spec;
-  TimuiBorlandEditorPosition position;
-  char position_text[44];
+  TimuiBorlandFrameLayout frame, initial_frame;
   TimuiRect ed, desktop;
-  HelpCapture before, opened;
-  int x, y, overlap_x, overlap_y, found_text = 0, found_hint = 0;
+  HelpCapture live, before, opened;
+  static const char first_help_line[] =
+      "  --- File & Workspace -------------------------------------------";
+  int x, y, overlap_x, overlap_y, found_dash_over_ed = 0, found_hint = 0;
   assert(fd >= 0 && sink >= 0);
   assert(write(fd, "workspace source", 16) == 16 && close(fd) == 0);
   app = sample_native_open_(path, sink, NULL);
   app->run_supported = true;
   app->pre_end_capture = help_capture_;
-  app->pre_end_capture_userdata = &before;
+  app->pre_end_capture_userdata = &live;
   assert(timui_ui_resize(app->ui, width, height) == TIMUI_OK);
   assert(sample_native_step_(app));
   help_keys_(app, "\0331"); /* Alt+1: open Ed dock. */
   assert(app->dock_right && app->ed.used);
   help_keys_(app, "\033a"); /* Alt+A: open/focus Ask Ed. */
   assert(app->dock_right && app->ed.input_focused);
+  before = live; /* Immutable real Ed frame before Help overlays it. */
   help_keys_(app, "\033OP"); /* F1: actual Help command. */
   assert(help_window_(app, &model).rect.w > 0);
-  opened = before;
+  opened = live;
   modal = help_window_(app, &model);
   desktop = app->desktop;
   ed = app->dock_layout.right.pane;
@@ -121,6 +153,22 @@ static void help_native_(int width, int height) {
     overlap_y = ed.y > modal.rect.y ? ed.y : modal.rect.y;
     assert(overlap_x < ed.x + ed.w && overlap_y < ed.y + ed.h);
   }
+  initial_frame = help_frame_(app, &model, modal);
+  assert(initial_frame.content.w >= (int)(sizeof first_help_line - 1u));
+  for (x = 0; x < (int)(sizeof first_help_line - 1u); ++x)
+    assert(opened.cells[initial_frame.content.y][initial_frame.content.x + x]
+               .codepoint == (unsigned char)first_help_line[x]);
+  if (ed.w && ed.h) {
+    for (x = 0; x < (int)(sizeof first_help_line - 1u); ++x) {
+      int cell_x = initial_frame.content.x + x;
+      if (cell_x >= ed.x && cell_x < ed.x + ed.w && first_help_line[x] == '-') {
+        found_dash_over_ed = 1;
+        assert(before.cells[initial_frame.content.y][cell_x].codepoint != '-' ||
+               before.cells[initial_frame.content.y][cell_x].bg != 0x00aaaau);
+      }
+    }
+    assert(found_dash_over_ed);
+  }
   for (y = modal.rect.y; y < modal.rect.y + modal.rect.h; ++y)
     for (x = modal.rect.x; x < modal.rect.x + modal.rect.w; ++x) {
       const HelpCell *cell = &opened.cells[y][x];
@@ -132,17 +180,15 @@ static void help_native_(int width, int height) {
       if (y == modal.rect.y + modal.rect.h - 1 &&
           (x == modal.rect.x || x == modal.rect.x + modal.rect.w - 1))
         assert(cell->fg == 0xffffffu && cell->codepoint != ' ');
-      if (cell->codepoint == 'F' && x + 1 < modal.rect.x + modal.rect.w &&
-          opened.cells[y][x + 1].codepoint == '1')
-        found_text = 1;
       if (y == modal.rect.y + modal.rect.h - 1 && cell->codepoint == 'E' &&
           x + 8 < modal.rect.x + modal.rect.w &&
           opened.cells[y][x + 1].codepoint == 's' &&
           opened.cells[y][x + 2].codepoint == 'c')
         found_hint = 1;
     }
-  assert(found_text);
   assert(found_hint);
+  assert(opened.cells[modal.rect.y + 2][modal.rect.x + modal.rect.w - 1]
+             .codepoint != ' ');
   if (ed.w && ed.h) {
     /* The visible Ed area beyond Help keeps its exact real packed cells. */
     for (y = ed.y + 1; y < ed.y + ed.h - 1; ++y)
@@ -152,6 +198,13 @@ static void help_native_(int width, int height) {
               y >= modal.rect.y && y < modal.rect.y + modal.rect.h))
           assert(help_cell_eq_(&before.cells[y][x], &opened.cells[y][x]));
   }
+  if (overlap_x >= 0) {
+    help_mouse_(app, 0, overlap_x, overlap_y, 'M');
+    help_mouse_(app, 0, overlap_x, overlap_y, 'm');
+    help_idle_(app);
+    assert(app->help_visible && app->dock_right && app->ed.used);
+    assert(help_window_(app, &model).view_id == modal.view_id);
+  }
   assert(timui_borland_text_snapshot(app->files[0].text, &source) ==
              TIMUI_BORLAND_OK &&
          source.length == 16 &&
@@ -159,33 +212,7 @@ static void help_native_(int width, int height) {
 
   /* A real Help resize creates horizontal extent, then a shifted wheel must
    * move the Help view without dispatching input into the source or Ed. */
-  memset(&spec, 0, sizeof spec);
-  spec.bounds = modal.rect;
-  spec.title = SAMPLE_SPAN("Help");
-  {
-    size_t i;
-    TimuiBorlandTextSnapshot help_text;
-    for (i = 0; i < model.value.view_count; ++i)
-      if (model.views[i].state.view_id == modal.view_id)
-        break;
-    assert(i < model.value.view_count);
-    spec.flags = model.views[i].frame_flags | TIMUI_BORLAND_FRAME_ACTIVE;
-    assert(timui_borland_text_snapshot(app->path_document, &help_text) ==
-           TIMUI_BORLAND_OK);
-    assert(timui_borland_editor_position(
-               &app->context, &help_text, &model.views[i].state,
-               &model.views[i].options, &position) == TIMUI_BORLAND_OK);
-    assert(position.physical_row != SIZE_MAX &&
-           position.cell_column != SIZE_MAX);
-    {
-      int n = snprintf(position_text, sizeof position_text, "%zu:%zu",
-                       position.physical_row + 1, position.cell_column + 1);
-      assert(n > 0 && (size_t)n < sizeof position_text);
-      spec.position = (TimuiBorlandSpan){position_text, (size_t)n};
-    }
-  }
-  assert(timui_borland_frame_layout(&app->context, &app->style, &spec,
-                                    &frame) == TIMUI_BORLAND_OK);
+  frame = help_frame_(app, &model, modal);
   assert(frame.resize.w && frame.resize.h);
   x = frame.resize.x;
   y = frame.resize.y;
@@ -194,11 +221,9 @@ static void help_native_(int width, int height) {
   help_mouse_(app, 0, x - 24, y, 'm');
   help_idle_(app);
   modal = help_window_(app, &model);
+  frame = help_frame_(app, &model, modal);
   assert(modal.rect.w < 72 && modal.rect.x >= app->desktop.x &&
          modal.rect.x + modal.rect.w <= app->desktop.x + app->desktop.w);
-  spec.bounds = modal.rect;
-  assert(timui_borland_frame_layout(&app->context, &app->style, &spec,
-                                    &frame) == TIMUI_BORLAND_OK);
   assert(frame.hscroll.w > 1);
   {
     uint64_t help_id = modal.view_id;
@@ -250,15 +275,54 @@ static void help_native_(int width, int height) {
            memcmp(source.bytes.ptr, "workspace source", 16) == 0);
   }
 
-  /* Click the part of Ed covered by Help: the modal remains the only active
-   * window and the underlying source stays byte-for-byte unchanged. */
+  /* After narrowing Help, clicks in the uncovered Ed input and menu bar are
+   * still blocked by the modal scope, with no state or overlay change. */
   modal = help_window_(app, &model);
-  if (overlap_x >= 0) {
-    help_mouse_(app, 0, overlap_x, overlap_y, 'M');
-    help_mouse_(app, 0, overlap_x, overlap_y, 'm');
+  if (ed.w && ed.h) {
+    TimuiRect input_box =
+        sample_ed_input_rect_(app, ed, NULL, NULL, 0, NULL, NULL);
+    TimuiBorlandWindowState active = modal;
+    uint64_t active_window = model.value.workspace.active_window;
+    uint64_t focus = model.value.workspace.focus;
+    uint64_t focus_generation = model.value.workspace.focus_generation;
+    uint64_t modal_scope = model.value.workspace.modal_scope;
+    uint64_t popup_scope = model.value.workspace.popup_scope;
+    size_t ed_input_len = app->ed.input_len;
+    bool ed_input_focused = app->ed.input_focused;
+    char ed_input[sizeof app->ed.input];
+    memcpy(ed_input, app->ed.input, sizeof ed_input);
+    assert(input_box.w > 4 && input_box.h > 0);
+    assert(modal_scope != 0 && popup_scope == 0);
+    x = input_box.x + 2;
+    y = input_box.y + input_box.h / 2;
+    help_mouse_(app, 0, x, y, 'M');
+    help_mouse_(app, 0, x, y, 'm');
     help_idle_(app);
-    assert(app->help_visible && app->dock_right && app->ed.used);
-    assert(help_window_(app, &model).view_id == modal.view_id);
+    assert(sample_model_(app, &model));
+    assert(model.value.workspace.modal_scope == modal_scope &&
+           model.value.workspace.popup_scope == popup_scope &&
+           model.value.workspace.active_window == active_window &&
+           model.value.workspace.focus == focus &&
+           model.value.workspace.focus_generation == focus_generation);
+    assert(app->ed.input_focused == ed_input_focused &&
+           app->ed.input_len == ed_input_len &&
+           memcmp(app->ed.input, ed_input, sizeof ed_input) == 0 &&
+           !app->workbench->frontend.menu.open);
+    assert(help_window_(app, &model).view_id == active.view_id);
+    /* The top menu is likewise inert while the modal owns the desktop. */
+    help_mouse_(app, 0, 3, 0, 'M');
+    help_mouse_(app, 0, 3, 0, 'm');
+    help_idle_(app);
+    assert(sample_model_(app, &model));
+    assert(model.value.workspace.modal_scope == modal_scope &&
+           model.value.workspace.popup_scope == popup_scope &&
+           model.value.workspace.active_window == active_window &&
+           model.value.workspace.focus == focus &&
+           model.value.workspace.focus_generation == focus_generation &&
+           !app->workbench->frontend.menu.open);
+    assert(app->ed.input_focused == ed_input_focused &&
+           app->ed.input_len == ed_input_len &&
+           memcmp(app->ed.input, ed_input, sizeof ed_input) == 0);
   }
   assert(timui_borland_text_snapshot(app->files[0].text, &source) ==
              TIMUI_BORLAND_OK &&
@@ -279,7 +343,7 @@ static void help_native_(int width, int height) {
 int main(void) {
   (void)borland_sample_run;
   help_native_(80, 22);
-  help_native_(120, 40);
+  help_native_(90, 35);
   puts("Turbo Help floating dock/modal paint, scroll and input PASS");
   return 0;
 }

@@ -151,8 +151,8 @@ export async function checkTurboHelpDocks(browser, base) {
     let state = await probe(page);
     let modal = state.windows.find(window => window.view_id !== sourceId);
     assertDesktopFit(state, modal);
-    const hscrollPoint = await cellPoint(page, modal.x + 3, modal.y + modal.h - 1);
-    await page.mouse.move(hscrollPoint.x, hscrollPoint.y);
+    const helpBodyPoint = await cellPoint(page, modal.x + 3, modal.y + 3);
+    await page.mouse.move(helpBodyPoint.x, helpBodyPoint.y);
     const wheelGeneration = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
     const yBeforeHorizontal = modal.scroll_y;
     await page.mouse.wheel(120, 0);

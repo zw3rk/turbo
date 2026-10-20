@@ -1,6 +1,14 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 
+import {
+  encodeNativeEdit,
+  MAX_NATIVE_EDIT_BYTES,
+  NATIVE_EDIT_INSERT,
+  NATIVE_EDIT_REPLACE,
+  validUnicodeScalars,
+} from "./native_edit.js?v=20261020.9";
+
 const MAX_PENDING_BYTES = 1024 * 1024;
 const RELEASE_RESERVE_BYTES = 256;
 const MAX_PASTE_BYTES = 256 * 1024;
@@ -93,17 +101,6 @@ function normalizePaste(text) {
   return text.replace(/\r\n?/g, "\n");
 }
 
-function validUnicodeScalars(text) {
-  for (const scalar of text) {
-    const cp = scalar.codePointAt(0);
-    if ((cp < 0x20 && cp !== 0x09 && cp !== 0x0a) ||
-        (cp >= 0x7f && cp <= 0x9f) || (cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff) {
-      return false;
-    }
-  }
-  return true;
-}
-
 function pasteBytes(text) {
   const normalized = normalizePaste(text);
   if (!validUnicodeScalars(normalized)) return { error: "Paste contains unsupported control characters." };
@@ -167,6 +164,9 @@ export function createTerminalInput({
   let ignoreCompositionInput = null;
   let ignorePasteInput = null;
   let handledBeforeInput = null;
+  let nativeEdit = null;
+  let nextNativeRunId = 0;
+  let settlingNativeBoundary = false;
 
   const show = (message) => {
     try { report(message); } catch { /* Reporting must not break input ownership. */ }
@@ -180,12 +180,25 @@ export function createTerminalInput({
       let result;
       try { result = sendBytes(item.bytes.subarray(item.offset)); }
       catch (error) {
+        if (item.nativeRunId !== undefined) {
+          rejectNativeRun(item.nativeRunId, `Input was refused by the preview session: ${error?.message || "transport error"}`);
+          continue;
+        }
         pending.shift();
         pendingBytes -= remaining;
         show(`Input could not be sent: ${error?.message || "transport error"}`);
         continue;
       }
       if (result === 0) break;
+      if (item.nativeRunId !== undefined) {
+        if (result === item.bytes.length) {
+          pending.shift();
+          pendingBytes -= item.bytes.length;
+        } else {
+          rejectNativeRun(item.nativeRunId, "The preview refused a partial native text edit; the edit was discarded.");
+        }
+        continue;
+      }
       if (!Number.isInteger(result) || result < 0 || result > remaining) {
         pending.shift();
         pendingBytes -= remaining;
@@ -199,7 +212,7 @@ export function createTerminalInput({
     if (releasePending && !heldPointer) retryRelease();
   }
 
-  function enqueue(raw, { reserved = false, quiet = false } = {}) {
+  function enqueue(raw, { reserved = false, quiet = false, nativeRunId, newValue } = {}) {
     if (disposed || !raw?.length) return false;
     const limit = reserved ? MAX_PENDING_BYTES : MAX_PENDING_BYTES - RELEASE_RESERVE_BYTES;
     if (raw.length > limit - pendingBytes) {
@@ -207,10 +220,97 @@ export function createTerminalInput({
       return false;
     }
     const copy = raw instanceof Uint8Array ? raw.slice() : bytes(String(raw));
-    pending.push({ bytes: copy, offset: 0, reserved });
+    pending.push({ bytes: copy, offset: 0, reserved, nativeRunId, newValue });
     pendingBytes += copy.length;
     flush();
     return true;
+  }
+
+  function rejectNativeRun(runId, message, quiet = false) {
+    const keep = [];
+    for (const item of pending) {
+      if (item.nativeRunId === runId) pendingBytes -= item.bytes.length - item.offset;
+      else keep.push(item);
+    }
+    pending.length = 0;
+    for (const item of keep) pending.push(item);
+    if (nativeEdit?.runId === runId) {
+      nativeEdit = null;
+      clearProxy();
+    }
+    if (!quiet) show(message);
+  }
+
+  function resetNativeEdit() {
+    nativeEdit = null;
+    clearProxy();
+  }
+
+  function nativeBoundary() {
+    const wasFocused = textarea.ownerDocument?.activeElement === textarea;
+    if (nativeEdit && !settlingNativeBoundary && typeof textarea.blur === "function") {
+      settlingNativeBoundary = true;
+      try { textarea.blur(); }
+      catch { /* A failed blur must not leave a stale edit owner alive. */ }
+      finally { settlingNativeBoundary = false; }
+    }
+    resetNativeEdit();
+    return wasFocused;
+  }
+
+  function restoreFocus(wasFocused) {
+    if (wasFocused) textarea.focus?.({ preventScroll: true });
+  }
+
+  function nativeTextEdit(type) {
+    const newValue = String(textarea.value ?? "");
+    if (!ready()) {
+      const message = "The editor is not ready; native text was not sent.";
+      if (nativeEdit) rejectNativeRun(nativeEdit.runId, message);
+      else { show(message); clearProxy(); }
+      return false;
+    }
+    if (!validUnicodeScalars(newValue)) {
+      const message = "Text contains unsupported control characters and was refused.";
+      if (nativeEdit) rejectNativeRun(nativeEdit.runId, message);
+      else { show(message); clearProxy(); }
+      return false;
+    }
+
+    let run = nativeEdit;
+    const first = run === null;
+    if (first) {
+      if (type !== "insertText" || !newValue) {
+        show("A native replacement arrived without an active text edit; it was discarded.");
+        clearProxy();
+        return false;
+      }
+      if (nextNativeRunId >= 0xffffffff) {
+        show("Native text input reached its session limit; the edit was discarded.");
+        clearProxy();
+        return false;
+      }
+      run = { runId: ++nextNativeRunId, sequence: 0, value: "" };
+      nativeEdit = run;
+    }
+
+    const sequence = run.sequence + 1;
+    const oldValue = run.value;
+    const kind = first ? NATIVE_EDIT_INSERT : NATIVE_EDIT_REPLACE;
+    let packet;
+    try {
+      packet = encodeNativeEdit({ runId: run.runId, sequence, kind, oldValue, newValue });
+      if (packet.length > MAX_NATIVE_EDIT_BYTES) throw new RangeError("Native edit packet exceeds its size limit.");
+    } catch (error) {
+      rejectNativeRun(run.runId, error?.message || "Native text edit was refused.");
+      return false;
+    }
+
+    run.sequence = sequence;
+    run.value = newValue;
+    if (enqueue(packet, { nativeRunId: run.runId, newValue })) return true;
+    rejectNativeRun(run.runId, "", true);
+    return false;
   }
 
   function ready() {
@@ -240,7 +340,10 @@ export function createTerminalInput({
 
     const encoded = keyBytes(event);
     if (encoded === null) return;
-    if (enqueue(bytes(encoded))) event.preventDefault();
+    const wasFocused = nativeEdit ? nativeBoundary() : false;
+    const queued = enqueue(bytes(encoded));
+    restoreFocus(wasFocused);
+    if (queued) event.preventDefault();
   }
 
   function commitText(text) {
@@ -268,16 +371,22 @@ export function createTerminalInput({
     const type = event.inputType || "";
     if (!type.startsWith("insert")) return;
     if (type === "insertFromComposition") return;
-    const data = event.data;
-    if (typeof data !== "string") return;
-    if (["insertText", "insertReplacementText"].includes(type) &&
-        ignoreCompositionInput === data) {
-      ignoreCompositionInput = null;
-      if (event.cancelable) event.preventDefault();
-      handledBeforeInput = { data, type };
-      clearProxy();
+    if (["insertText", "insertReplacementText"].includes(type)) {
+      if (typeof event.data === "string" && ignoreCompositionInput === event.data) {
+        ignoreCompositionInput = null;
+        if (event.cancelable) event.preventDefault();
+        handledBeforeInput = { data: event.data, type };
+        clearProxy();
+        return;
+      }
+      if (typeof event.data === "string" && !validUnicodeScalars(event.data) && event.cancelable) {
+        event.preventDefault();
+        show("Text contains unsupported control characters and was refused.");
+      }
       return;
     }
+    const data = event.data;
+    if (typeof data !== "string") return;
     if (type === "insertFromPaste") {
       if (ignorePasteInput !== null) {
         if (event.cancelable) event.preventDefault();
@@ -286,13 +395,16 @@ export function createTerminalInput({
       if (event.cancelable) {
         event.preventDefault();
         ignorePasteInput = normalizePaste(data);
+        const wasFocused = nativeEdit ? nativeBoundary() : false;
         const encoded = pasteBytes(data);
         if (encoded.error) show(encoded.error);
         else enqueue(encoded.bytes);
-        clearProxy();
+        resetNativeEdit();
+        restoreFocus(wasFocused);
       }
       return;
     }
+    const wasFocused = nativeEdit ? nativeBoundary() : false;
     if (!validUnicodeScalars(data)) {
       if (event.cancelable) {
         event.preventDefault();
@@ -300,13 +412,15 @@ export function createTerminalInput({
       handledBeforeInput = { data, type };
       show("Text contains unsupported control characters and was refused.");
       clearProxy();
+      restoreFocus(wasFocused);
       return;
     }
     if (event.cancelable) {
       event.preventDefault();
       commitText(data);
       handledBeforeInput = { data, type };
-      clearProxy();
+      resetNativeEdit();
+      restoreFocus(wasFocused);
     }
   }
 
@@ -333,23 +447,36 @@ export function createTerminalInput({
       clearProxy();
       return;
     }
+    if (["insertText", "insertReplacementText"].includes(type)) {
+      nativeTextEdit(type);
+      return;
+    }
     if (type === "insertFromPaste") {
       if (ignorePasteInput !== null) {
         ignorePasteInput = null;
         clearProxy();
         return;
       }
+      const wasFocused = nativeEdit ? nativeBoundary() : false;
       const encoded = pasteBytes(data);
       if (encoded.error) show(encoded.error);
       else enqueue(encoded.bytes);
-      clearProxy();
+      resetNativeEdit();
+      restoreFocus(wasFocused);
       return;
     }
-    if (data) commitText(data);
-    clearProxy();
+    if (data) {
+      const wasFocused = nativeEdit ? nativeBoundary() : false;
+      commitText(data);
+      resetNativeEdit();
+      restoreFocus(wasFocused);
+    } else clearProxy();
   }
 
   function onCompositionStart() {
+    /* Preserve the browser's composition buffer; compositionend clears the
+     * old native proxy context after the marked text is committed. */
+    nativeEdit = null;
     composing = true;
     ignoreCompositionInput = null;
   }
@@ -358,6 +485,7 @@ export function createTerminalInput({
     composing = false;
     const data = typeof event.data === "string" ? event.data : "";
     if (data) {
+      if (nativeEdit) resetNativeEdit();
       commitText(data);
       ignoreCompositionInput = data;
     }
@@ -368,25 +496,30 @@ export function createTerminalInput({
     event.preventDefault();
     ignoreCompositionInput = null;
     ignorePasteInput = null;
+    const wasFocused = nativeEdit ? nativeBoundary() : false;
     if (!ready()) {
       show("The editor is not ready; paste was not sent.");
+      restoreFocus(wasFocused);
       return;
     }
     const text = event.clipboardData?.getData?.("text/plain");
     if (typeof text !== "string") {
       show("Clipboard text is unavailable.");
+      restoreFocus(wasFocused);
       return;
     }
     const encoded = pasteBytes(text);
     if (encoded.error) {
       ignorePasteInput = normalizePaste(text);
       show(encoded.error);
-      clearProxy();
+      resetNativeEdit();
+      restoreFocus(wasFocused);
       return;
     }
     ignorePasteInput = normalizePaste(text);
     enqueue(encoded.bytes);
-    clearProxy();
+    resetNativeEdit();
+    restoreFocus(wasFocused);
   }
 
   function rejectDrop(event) {
@@ -426,6 +559,7 @@ export function createTerminalInput({
     if (!cell) return;
     const modifiers = { shiftKey: Boolean(event.shiftKey), altKey: Boolean(event.altKey), ctrlKey: Boolean(event.ctrlKey) };
     const sequence = sgr(event.button, cell.x, cell.y, modifiers);
+    if (nativeEdit) nativeBoundary();
     if (!enqueue(bytes(sequence))) return;
     heldPointer = { pointerId: event.pointerId, button: event.button, mods: modifiers, cell };
     try { canvas.setPointerCapture?.(event.pointerId); } catch { /* Pointer capture may be unavailable. */ }
@@ -478,11 +612,13 @@ export function createTerminalInput({
     // workbench convention for horizontal scrolling, including trackpads.
     const modifiers = { shiftKey: horizontal || Boolean(event.shiftKey), altKey: Boolean(event.altKey), ctrlKey: Boolean(event.ctrlKey) };
     const sequence = sgr(64 | button, cell.x, cell.y, modifiers);
+    const wasFocused = nativeEdit ? nativeBoundary() : false;
     let handled = false;
     for (let i = 0; i < raw; i++) {
       if (!enqueue(bytes(sequence))) break;
       handled = true;
     }
+    restoreFocus(wasFocused);
     if (handled) event.preventDefault();
   }
 
@@ -514,6 +650,7 @@ export function createTerminalInput({
       if (disposed) return;
       releaseHeld(null);
       flush();
+      resetNativeEdit();
       disposed = true;
       for (const remove of removers.splice(0)) remove();
       pending.length = 0;

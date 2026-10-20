@@ -11,10 +11,19 @@ import {
   normalizePaste,
   pasteBytes,
 } from "../../www/turbo/input.js";
+import {
+  encodeNativeEdit,
+  NATIVE_EDIT_INSERT,
+  NATIVE_EDIT_REPLACE,
+} from "../../www/turbo/native_edit.js";
+import { safariKoreanNative } from "./fixtures/turbo_korean_native.mjs";
 
 class Target {
   listeners = new Map();
   value = "";
+  selectionStart = 0;
+  selectionEnd = 0;
+  ownerDocument = null;
   focusCount = 0;
   captures = [];
   releases = [];
@@ -42,8 +51,16 @@ class Target {
     return event;
   }
 
-  focus() { this.focusCount++; }
-  setSelectionRange() {}
+  focus() {
+    this.focusCount++;
+    if (this.ownerDocument) this.ownerDocument.activeElement = this;
+  }
+  blur() {
+    if (this.ownerDocument?.activeElement === this) this.ownerDocument.activeElement = null;
+    this.onBlurNative?.();
+    this.dispatch("blur");
+  }
+  setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; }
   setPointerCapture(id) { this.captures.push(id); }
   releasePointerCapture(id) { this.releases.push(id); }
 }
@@ -52,15 +69,25 @@ function fixture({ blocked = false, ready = true, maxChunk = Infinity, platform 
   const view = new Target();
   view.navigator = { platform };
   const canvas = new Target();
-  canvas.ownerDocument = { defaultView: view };
+  const document = { defaultView: view, activeElement: null };
+  canvas.ownerDocument = document;
   const textarea = new Target();
+  textarea.ownerDocument = document;
   const accepted = [];
+  const calls = [];
   const messages = [];
   let canSend = !blocked;
+  let nextResult = null;
   const bridge = createTerminalInput({
     canvas,
     textarea,
     sendBytes(data) {
+      calls.push(data.slice());
+      if (nextResult !== null) {
+        const result = nextResult;
+        nextResult = null;
+        return result;
+      }
       if (!canSend) return 0;
       const chunk = data.slice(0, maxChunk);
       accepted.push(chunk);
@@ -77,12 +104,22 @@ function fixture({ blocked = false, ready = true, maxChunk = Infinity, platform 
     isReady: () => ready,
   });
   return {
-    bridge, canvas, textarea, view, accepted, messages,
+    bridge, canvas, textarea, view, accepted, calls, messages,
     allowSend() { canSend = true; },
+    rejectNext(result = -1) { nextResult = result; },
   };
 }
 
 const textOf = (list) => new TextDecoder().decode(Uint8Array.from(list.flatMap((chunk) => [...chunk])));
+
+function nativeInput(f, type, data, newValue, selectionStart = newValue.length, selectionEnd = selectionStart) {
+  const before = f.textarea.dispatch("beforeinput", { inputType: type, data, cancelable: true });
+  if (before.defaultPrevented) return { before, input: null };
+  f.textarea.value = newValue;
+  f.textarea.setSelectionRange(selectionStart, selectionEnd);
+  const input = f.textarea.dispatch("input", { inputType: type, data });
+  return { before, input };
+}
 
 test("key encodings match the input parser's CSI, SS3, back-tab, and control forms", () => {
   assert.equal(keyBytes({ key: "ArrowLeft", shiftKey: true }), "\x1b[1;2D");
@@ -101,20 +138,171 @@ test("key encodings match the input parser's CSI, SS3, back-tab, and control for
   assert.equal(keyBytes({ key: "v", ctrlKey: true }), "\x16");
 });
 
-test("ordinary committed input and its matching input event are sent once", () => {
+test("ordinary textarea input is forwarded once as a native edit packet", () => {
   const f = fixture();
-  const before = f.textarea.dispatch("beforeinput", { inputType: "insertText", data: "λ", cancelable: true });
-  assert.equal(before.defaultPrevented, true);
-  f.textarea.dispatch("input", { inputType: "insertText", data: "λ" });
-  assert.equal(textOf(f.accepted), "λ");
+  const { before } = nativeInput(f, "insertText", "λ", "λ");
+  assert.equal(before.defaultPrevented, false, "the browser applies its native textarea edit");
+  assert.deepEqual(f.accepted.map(packet => [...packet]), [[...encodeNativeEdit({
+    runId: 1, sequence: 1, kind: NATIVE_EDIT_INSERT, oldValue: "", newValue: "λ",
+  })]]);
+  assert.equal(f.textarea.value, "λ", "the proxy retains context between unmarked native edits");
   assert.equal(f.bridge.pendingBytes, 0);
 });
 
-test("noncancelable replacement input uses the input event fallback", () => {
+test("native replacement uses the actual textarea value, even when input data is null", () => {
   const f = fixture();
-  f.textarea.dispatch("beforeinput", { inputType: "insertReplacementText", data: "word", cancelable: false });
-  f.textarea.dispatch("input", { inputType: "insertReplacementText", data: "word" });
-  assert.equal(textOf(f.accepted), "word");
+  nativeInput(f, "insertText", "w", "w");
+  const replacement = f.textarea.dispatch("beforeinput", {
+    inputType: "insertReplacementText", data: null, cancelable: false,
+  });
+  assert.equal(replacement.defaultPrevented, false);
+  f.textarea.value = "word";
+  f.textarea.setSelectionRange(4, 4);
+  f.textarea.dispatch("input", { inputType: "insertReplacementText", data: null });
+  assert.deepEqual(f.accepted.map(packet => [...packet]), [
+    [...encodeNativeEdit({ runId: 1, sequence: 1, kind: NATIVE_EDIT_INSERT, oldValue: "", newValue: "w" })],
+    [...encodeNativeEdit({ runId: 1, sequence: 2, kind: NATIVE_EDIT_REPLACE, oldValue: "w", newValue: "word" })],
+  ]);
+});
+
+test("native text entered before the C view is ready is discarded instead of replayed", () => {
+  const f = fixture({ ready: false });
+  const { before } = nativeInput(f, "insertText", "stale", "stale");
+  assert.equal(before.defaultPrevented, false, "the browser keeps its native textarea behavior");
+  assert.equal(f.accepted.length, 0);
+  assert.equal(f.bridge.pendingBytes, 0);
+  assert.equal(f.textarea.value, "");
+  assert.match(f.messages[0], /not ready/);
+});
+
+test("recorded Safari Korean unmarked edits replay as ordered transactions without trusting synthetic events", () => {
+  const f = fixture();
+  const inputs = [];
+  for (const record of safariKoreanNative.events) {
+    assert.equal(record.isTrusted, true, "the fixture preserves native trustedness as provenance");
+    if (record.type === "beforeinput") {
+      f.textarea.setSelectionRange(...record.selectionUtf16);
+      const event = f.textarea.dispatch("beforeinput", {
+        inputType: record.inputType, data: record.data, isComposing: record.isComposing, cancelable: true,
+      });
+      assert.equal(event.defaultPrevented, false, "synthetic semantic replay leaves browser-default input uncancelled");
+    } else if (record.type === "input") {
+      f.textarea.value = record.value;
+      f.textarea.setSelectionRange(...record.selectionUtf16);
+      f.textarea.dispatch("input", {
+        inputType: record.inputType, data: record.data, isComposing: record.isComposing,
+      });
+      inputs.push(record);
+    } else if (record.type === "keydown") {
+      const event = f.textarea.dispatch("keydown", {
+        key: record.key, code: record.code, keyCode: record.keyCode, isComposing: record.isComposing,
+      });
+      if (record.keyCode === 229) assert.equal(event.defaultPrevented, false, "late IME keyCode 229 does not end the native run");
+    }
+  }
+
+  const edits = [
+    [NATIVE_EDIT_INSERT, "", "ㄱ"],
+    [NATIVE_EDIT_REPLACE, "ㄱ", "가"],
+    [NATIVE_EDIT_REPLACE, "가", "간"],
+    [NATIVE_EDIT_REPLACE, "간", "가"],
+    [NATIVE_EDIT_REPLACE, "가", "가나"],
+    [NATIVE_EDIT_REPLACE, "가나", "가나"],
+    [NATIVE_EDIT_REPLACE, "가나", "가나1"],
+  ];
+  assert.equal(inputs.length, edits.length);
+  assert.deepEqual(f.accepted.map(packet => [...packet]), edits.map(([kind, oldValue, newValue], index) => [
+    ...encodeNativeEdit({ runId: 1, sequence: index + 1, kind, oldValue, newValue }),
+  ]));
+  assert.equal(f.textarea.value, safariKoreanNative.expected);
+  assert.equal(f.bridge.pendingBytes, 0);
+  assert.deepEqual(safariKoreanNative.observedFinalValues,
+    { plain: "가나1", autocorrectOff: "가나1", editable: "가나1", plaintext: "가나1" });
+});
+
+test("a replacement after a virtual command cannot start a new native owner", () => {
+  const f = fixture();
+  nativeInput(f, "insertText", "a", "a");
+  f.textarea.focus();
+  const command = f.textarea.dispatch("keydown", { key: "ArrowRight" });
+  assert.equal(command.defaultPrevented, true);
+  f.textarea.value = "stale";
+  f.textarea.setSelectionRange(5, 5);
+  f.textarea.dispatch("input", { inputType: "insertReplacementText", data: null });
+  assert.deepEqual(f.accepted.map(packet => [...packet]), [
+    [...encodeNativeEdit({ runId: 1, sequence: 1, kind: NATIVE_EDIT_INSERT, oldValue: "", newValue: "a" })],
+    [...new TextEncoder().encode("\x1b[C")],
+  ]);
+  assert.equal(f.textarea.value, "", "only stale text in the reset run is cleared");
+  assert.match(f.messages.at(-1), /without an active text edit/);
+});
+
+test("pointer and paste inputs terminate native runs in FIFO order", () => {
+  const pointer = fixture();
+  nativeInput(pointer, "insertText", "a", "a");
+  pointer.textarea.focus();
+  pointer.canvas.dispatch("pointerdown", { pointerId: 3, button: 0, clientX: 1, clientY: 2 });
+  assert.deepEqual(pointer.accepted.map(packet => [...packet]), [
+    [...encodeNativeEdit({ runId: 1, sequence: 1, kind: NATIVE_EDIT_INSERT, oldValue: "", newValue: "a" })],
+    [...new TextEncoder().encode("\x1b[<0;2;3M")],
+  ]);
+  assert.equal(pointer.textarea.ownerDocument.activeElement, pointer.textarea);
+
+  const pasted = fixture();
+  nativeInput(pasted, "insertText", "b", "b");
+  pasted.textarea.focus();
+  pasted.textarea.dispatch("paste", { clipboardData: { getData: () => "clip" } });
+  assert.deepEqual(pasted.accepted.map(packet => [...packet]), [
+    [...encodeNativeEdit({ runId: 1, sequence: 1, kind: NATIVE_EDIT_INSERT, oldValue: "", newValue: "b" })],
+    [...pasteBytes("clip").bytes],
+  ]);
+  assert.equal(pasted.textarea.value, "");
+  assert.equal(pasted.textarea.ownerDocument.activeElement, pasted.textarea);
+});
+
+test("blur settles a final replacement before the virtual command boundary", () => {
+  const f = fixture();
+  nativeInput(f, "insertText", "가", "가");
+  f.textarea.focus();
+  f.textarea.onBlurNative = () => {
+    f.textarea.value = "가나";
+    f.textarea.setSelectionRange(2, 2);
+    f.textarea.dispatch("input", { inputType: "insertReplacementText", data: null });
+  };
+  f.textarea.dispatch("keydown", { key: "ArrowLeft" });
+  assert.deepEqual(f.accepted.map(packet => [...packet]), [
+    [...encodeNativeEdit({ runId: 1, sequence: 1, kind: NATIVE_EDIT_INSERT, oldValue: "", newValue: "가" })],
+    [...encodeNativeEdit({ runId: 1, sequence: 2, kind: NATIVE_EDIT_REPLACE, oldValue: "가", newValue: "가나" })],
+    [...new TextEncoder().encode("\x1b[D")],
+  ]);
+  assert.equal(f.textarea.ownerDocument.activeElement, f.textarea, "virtual commands restore editor focus");
+});
+
+test("native refusal drops dependent queued edits and clears only its own proxy run", () => {
+  const f = fixture({ blocked: true });
+  nativeInput(f, "insertText", "a", "a");
+  nativeInput(f, "insertReplacementText", null, "ab");
+  assert.ok(f.bridge.pendingBytes > 0);
+  f.allowSend();
+  f.rejectNext();
+  f.bridge.flush();
+  assert.equal(f.accepted.length, 0, "the refused proposal and its dependent same-run edit do not reach C");
+  assert.equal(f.bridge.pendingBytes, 0);
+  assert.equal(f.textarea.value, "", "a matching refused run clears its proxy value");
+  assert.match(f.messages.at(-1), /refused/);
+
+  const newer = fixture({ blocked: true });
+  nativeInput(newer, "insertText", "old", "old");
+  newer.textarea.dispatch("keydown", { key: "ArrowRight" });
+  nativeInput(newer, "insertText", "n", "n");
+  newer.allowSend();
+  newer.rejectNext();
+  newer.bridge.flush();
+  assert.equal(newer.textarea.value, "n", "a stale failure does not clear a newer run's proxy");
+  assert.deepEqual(newer.accepted.map(packet => [...packet]), [
+    [...new TextEncoder().encode("\x1b[C")],
+    [...encodeNativeEdit({ runId: 2, sequence: 1, kind: NATIVE_EDIT_INSERT, oldValue: "", newValue: "n" })],
+  ]);
 });
 
 test("composition commits once and live composition updates stay local", () => {
@@ -142,8 +330,11 @@ test("composition commits once and live composition updates stay local", () => {
   /* A later real keydown expires the composition duplicate token, even when
    * the next committed scalar happens to be identical. */
   f.textarea.dispatch("keydown", { key: "a" });
-  f.textarea.dispatch("beforeinput", { inputType: "insertText", data: "日本", cancelable: true });
-  assert.equal(textOf(f.accepted), "日本日本");
+  nativeInput(f, "insertText", "日本", "日本");
+  assert.deepEqual(f.accepted.map(packet => [...packet]), [
+    [...new TextEncoder().encode("日本")],
+    [...encodeNativeEdit({ runId: 1, sequence: 1, kind: NATIVE_EDIT_INSERT, oldValue: "", newValue: "日本" })],
+  ]);
 });
 
 test("Safari Option dead-key composition commits before its trailing keydown", () => {
@@ -203,7 +394,6 @@ test("C1 controls in replacement input are rejected", () => {
   const f = fixture();
   const event = f.textarea.dispatch("beforeinput", { inputType: "insertReplacementText", data: "x\u009bA", cancelable: true });
   assert.equal(event.defaultPrevented, true);
-  f.textarea.dispatch("input", { inputType: "insertReplacementText", data: "x\u009bA" });
   assert.equal(f.accepted.length, 0);
   assert.equal(f.messages.length, 1);
 });
@@ -314,9 +504,10 @@ test("Mac Option shortcuts can report AltGraph while non-Mac AltGraph stays text
   });
   assert.equal(altGrF.defaultPrevented, false, "Linux AltGr remains browser-owned even with altKey and no ctrlKey");
   assert.equal(linux.accepted.length, 0, "AltGr keydown does not become an editor shortcut");
-  linux.textarea.dispatch("beforeinput", { inputType: "insertText", data: "ƒ", cancelable: true });
-  linux.textarea.dispatch("input", { inputType: "insertText", data: "ƒ" });
-  assert.equal(textOf(linux.accepted), "ƒ", "the browser's committed AltGr text reaches the editor literally");
+  nativeInput(linux, "insertText", "ƒ", "ƒ");
+  assert.deepEqual(linux.accepted.map(packet => [...packet]), [[...encodeNativeEdit({
+    runId: 1, sequence: 1, kind: NATIVE_EDIT_INSERT, oldValue: "", newValue: "ƒ",
+  })]], "the browser's committed AltGr text reaches the editor as a native edit");
 
   const windows = fixture({ platform: "Win32" });
   const windowsAltGraph = windows.textarea.dispatch("keydown", {
@@ -354,27 +545,48 @@ test("paste stays out of the textarea while a fresh grid mapping is unavailable"
 
 test("queue preserves byte order across backpressure and refuses a whole oversized paste", () => {
   const f = fixture({ blocked: true });
-  f.textarea.dispatch("beforeinput", { inputType: "insertText", data: "first", cancelable: true });
+  nativeInput(f, "insertText", "first", "first");
+  const firstPacket = encodeNativeEdit({
+    runId: 1, sequence: 1, kind: NATIVE_EDIT_INSERT, oldValue: "", newValue: "first",
+  });
   f.textarea.dispatch("keydown", { key: "ArrowRight" });
-  assert.equal(f.bridge.pendingBytes, 5 + 3);
+  assert.equal(f.bridge.pendingBytes, firstPacket.length + 3);
   f.allowSend();
   f.bridge.flush();
-  assert.equal(textOf(f.accepted), "first\x1b[C");
+  assert.deepEqual(f.accepted.map(packet => [...packet]), [
+    [...firstPacket], [...new TextEncoder().encode("\x1b[C")],
+  ]);
 
   const g = fixture({ blocked: true });
   const ordinaryLimit = MAX_PENDING_BYTES - 256;
-  g.textarea.dispatch("beforeinput", {
-    inputType: "insertText", data: "z".repeat(ordinaryLimit), cancelable: true,
-  });
+  for (let index = 0; index < 3; index++) {
+    g.textarea.dispatch("paste", { clipboardData: { getData: () => "z".repeat(MAX_PASTE_BYTES) } });
+  }
+  const finalPasteLength = ordinaryLimit - g.bridge.pendingBytes - 12;
+  assert.ok(finalPasteLength > 0 && finalPasteLength <= MAX_PASTE_BYTES);
+  g.textarea.dispatch("paste", { clipboardData: { getData: () => "z".repeat(finalPasteLength) } });
+  assert.equal(g.bridge.pendingBytes, ordinaryLimit);
   const event = g.textarea.dispatch("paste", { clipboardData: { getData: () => "small" } });
   assert.equal(event.defaultPrevented, true);
   assert.equal(g.bridge.pendingBytes, ordinaryLimit);
   assert.match(g.messages[0], /queue is full/);
 
+  const nativePartial = fixture({ blocked: true, maxChunk: 2 });
+  nativeInput(nativePartial, "insertText", "abc", "abc");
+  nativePartial.allowSend();
+  nativePartial.bridge.flush();
+  assert.equal(nativePartial.calls.length, 2, "a zero result retries one whole native packet exactly once");
+  const nativePacketLength = encodeNativeEdit({
+    runId: 1, sequence: 1, kind: NATIVE_EDIT_INSERT, oldValue: "", newValue: "abc",
+  }).length;
+  assert.ok(nativePartial.calls.every(call => call.length === nativePacketLength),
+    "native packets are never retried as partial byte slices");
+  assert.equal(nativePartial.bridge.pendingBytes, 0, "a partial native acknowledgement is refused and not retried");
+  assert.match(nativePartial.messages.at(-1), /partial native text edit/);
+
   const partial = fixture({ maxChunk: 2 });
-  partial.textarea.dispatch("beforeinput", { inputType: "insertText", data: "abc", cancelable: true });
   partial.textarea.dispatch("keydown", { key: "ArrowRight" });
-  assert.equal(textOf(partial.accepted), "abc\x1b[C");
+  assert.equal(textOf(partial.accepted), "\x1b[C");
   assert.equal(partial.bridge.pendingBytes, 0);
 });
 
@@ -409,12 +621,16 @@ test("pointer press, clamped drag, release, wheel, and cancellation use SGR cell
   assert.equal(textOf(f.accepted).endsWith("\x1b[<2;2;2m"), true);
 });
 
-test("release reports fit in reserved queue space when ordinary input reaches its limit", () => {
+test("release reports fit in reserved queue space when the ordinary queue reaches its limit", () => {
   const f = fixture({ blocked: true });
   const ordinaryLimit = MAX_PENDING_BYTES - 256;
-  f.textarea.dispatch("beforeinput", {
-    inputType: "insertText", data: "x".repeat(ordinaryLimit - 9), cancelable: true,
-  });
+  for (let index = 0; index < 3; index++) {
+    f.textarea.dispatch("paste", { clipboardData: { getData: () => "x".repeat(MAX_PASTE_BYTES) } });
+  }
+  const finalPasteLength = ordinaryLimit - 9 - f.bridge.pendingBytes - 12;
+  assert.ok(finalPasteLength > 0 && finalPasteLength <= MAX_PASTE_BYTES);
+  f.textarea.dispatch("paste", { clipboardData: { getData: () => "x".repeat(finalPasteLength) } });
+  assert.equal(f.bridge.pendingBytes, ordinaryLimit - 9);
   f.canvas.dispatch("pointerdown", { pointerId: 2, button: 0, clientX: 1, clientY: 2 });
   assert.equal(f.bridge.pendingBytes, ordinaryLimit);
   f.canvas.dispatch("pointerup", { pointerId: 2, clientX: 1, clientY: 2 });
@@ -428,10 +644,12 @@ test("canvas click focuses the proxy, drops are blocked, and dispose detaches ha
   const f = fixture();
   f.canvas.dispatch("click");
   assert.equal(f.textarea.focusCount, 1);
+  nativeInput(f, "insertText", "x", "x");
   const drop = f.canvas.dispatch("drop", { dataTransfer: { types: ["text/plain"], getData() {} } });
   assert.equal(drop.defaultPrevented, true);
   f.bridge.dispose();
   assert.equal(f.canvas.listeners.get("pointerdown").length, 0);
   assert.equal(f.textarea.listeners.get("keydown").length, 0);
+  assert.equal(f.textarea.value, "", "dispose clears the retained native proxy context");
   assert.equal(f.bridge.pendingBytes, 0);
 });

@@ -615,12 +615,16 @@ async function uiSmoke(browser) {
 async function qualificationSmoke(browser) {
   const server = await startServer();
   try {
-    console.log("Turbo browser: live C caret pixels and proxy placement");
-    await checkTurboLiveCaret(browser, server.base);
-    console.log("Turbo browser: live C caret passed at DPR 1 and 2");
-    console.log("Turbo browser: frame-loop and listener teardown across restarts");
-    await checkTurboLifecycle(browser, server.base);
-    console.log("Turbo browser: repeated lifecycle and trusted pagehide passed");
+    if (qualificationCase === "all" || qualificationCase === "caret") {
+      console.log("Turbo browser: live C caret pixels and proxy placement");
+      await checkTurboLiveCaret(browser, server.base);
+      console.log("Turbo browser: live C caret passed at DPR 1 and 2");
+    }
+    if (qualificationCase === "all" || qualificationCase === "lifecycle") {
+      console.log("Turbo browser: frame-loop and listener teardown across restarts");
+      await checkTurboLifecycle(browser, server.base);
+      console.log("Turbo browser: repeated lifecycle and trusted pagehide passed");
+    }
   } finally {
     await boundedClose(() => server.close(), "local HTTP server");
   }
@@ -680,6 +684,10 @@ async function failureSmoke(browser, assetFailure) {
 const suite = process.env.TURBO_BROWSER_SUITE ?? "all";
 if (!new Set(["ui", "editing", "qualification", "all"]).has(suite)) {
   throw new Error(`TURBO_BROWSER_SUITE must be ui, editing, qualification, or all; got ${JSON.stringify(suite)}.`);
+}
+const qualificationCase = process.env.TURBO_QUALIFICATION_CASE ?? "all";
+if (!new Set(["all", "caret", "lifecycle"]).has(qualificationCase)) {
+  throw new Error(`TURBO_QUALIFICATION_CASE must be all, caret, or lifecycle; got ${JSON.stringify(qualificationCase)}.`);
 }
 
 const { chromium } = await loadPlaywright();

@@ -291,6 +291,19 @@ test("a failed suspend read is not treated as a null storage baseline", () => {
   controller.dispose();
 });
 
+test("an unchanged readable suspend baseline resumes without changing saved settings", () => {
+  const FS = new MemoryFS();
+  const storage = new MemoryStorage();
+  storage.value = record(preferences);
+  const controller = open(FS, storage);
+  const saved = storage.value;
+  controller.suspend();
+  assert.equal(controller.resume(), true);
+  assert.equal(storage.value, saved);
+  assert.equal(controller.status.kind, "persistent");
+  controller.dispose();
+});
+
 test("status callback failures and storage events do not leak secrets or break the live file", () => {
   const FS = new MemoryFS();
   FS.seed(ED_CONFIG_PATH, config({ keyEnv: "CALLBACK_SECRET" }));

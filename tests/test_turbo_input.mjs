@@ -283,9 +283,17 @@ test("Mac Option shortcuts can report AltGraph while non-Mac AltGraph stays text
   assert.equal(unknown.defaultPrevented, false, "unknown physical keys remain browser-owned");
   assert.equal(macUnknown.accepted.length, 0, "unknown physical keys produce no terminal bytes");
 
+  const unknownPlatform = fixture({ platform: "" });
+  const unknownAltGraph = unknownPlatform.textarea.dispatch("keydown", {
+    key: "ƒ", code: "KeyF", altKey: true,
+    getModifierState: (name) => name === "AltGraph",
+  });
+  assert.equal(unknownAltGraph.defaultPrevented, false, "unknown platforms keep AltGraph browser-owned");
+  assert.equal(unknownPlatform.accepted.length, 0);
+
   const macControlAlt = fixture({ platform: "MacIntel" });
   const controlAlt = macControlAlt.textarea.dispatch("keydown", {
-    key: "@", code: "Digit2", altKey: true, ctrlKey: true,
+    key: "ArrowLeft", code: "ArrowLeft", altKey: true, ctrlKey: true,
     getModifierState: (name) => name === "AltGraph",
   });
   assert.equal(controlAlt.defaultPrevented, false, "Mac Ctrl+Alt remains browser-owned");
@@ -312,7 +320,7 @@ test("Mac Option shortcuts can report AltGraph while non-Mac AltGraph stays text
 
   const windows = fixture({ platform: "Win32" });
   const windowsAltGraph = windows.textarea.dispatch("keydown", {
-    key: "@", code: "Digit2", altKey: true, ctrlKey: true,
+    key: "ArrowLeft", code: "ArrowLeft", altKey: true, ctrlKey: true,
     getModifierState: (name) => name === "AltGraph",
   });
   assert.equal(windowsAltGraph.defaultPrevented, false, "Windows AltGr remains browser-owned");

@@ -261,6 +261,16 @@ test("queue preserves byte order across backpressure and refuses a whole oversiz
   assert.equal(partial.bridge.pendingBytes, 0);
 });
 
+test("horizontal trackpad and shift-wheel use the workbench horizontal convention", () => {
+  const f = fixture();
+  f.canvas.dispatch("wheel", { clientX: 4, clientY: 1, deltaX: 240, deltaY: 0 });
+  f.canvas.dispatch("wheel", { clientX: 4, clientY: 1, deltaX: -120, deltaY: 2 });
+  f.canvas.dispatch("wheel", { clientX: 4, clientY: 1, deltaX: 0, deltaY: 120, shiftKey: true });
+  f.canvas.dispatch("wheel", { clientX: 4, clientY: 1, deltaX: 2, deltaY: -120 });
+  assert.equal(textOf(f.accepted),
+    "\x1b[<69;5;2M\x1b[<69;5;2M\x1b[<68;5;2M\x1b[<69;5;2M\x1b[<64;5;2M");
+});
+
 test("pointer press, clamped drag, release, wheel, and cancellation use SGR cells", () => {
   const f = fixture();
   const press = f.canvas.dispatch("pointerdown", {

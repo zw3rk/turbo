@@ -462,10 +462,16 @@ export function createTerminalInput({
   function onWheel(event) {
     if (!ready()) return;
     const cell = point(event, false);
-    if (!cell || !Number.isFinite(event.deltaY) || event.deltaY === 0) return;
-    const raw = Math.min(16, Math.max(1, Math.abs(Math.trunc(event.deltaY / 100) || 1)));
-    const button = event.deltaY < 0 ? 0 : 1;
-    const modifiers = { shiftKey: Boolean(event.shiftKey), altKey: Boolean(event.altKey), ctrlKey: Boolean(event.ctrlKey) };
+    const dx = Number.isFinite(event.deltaX) ? event.deltaX : 0;
+    const dy = Number.isFinite(event.deltaY) ? event.deltaY : 0;
+    if (!cell || (!dx && !dy)) return;
+    const horizontal = Math.abs(dx) > Math.abs(dy);
+    const delta = horizontal ? dx : dy;
+    const raw = Math.min(16, Math.max(1, Math.abs(Math.trunc(delta / 100) || 1)));
+    const button = delta < 0 ? 0 : 1;
+    // The terminal mouse ABI carries one wheel axis. Shift-wheel is the
+    // workbench convention for horizontal scrolling, including trackpads.
+    const modifiers = { shiftKey: horizontal || Boolean(event.shiftKey), altKey: Boolean(event.altKey), ctrlKey: Boolean(event.ctrlKey) };
     const sequence = sgr(64 | button, cell.x, cell.y, modifiers);
     let handled = false;
     for (let i = 0; i < raw; i++) {

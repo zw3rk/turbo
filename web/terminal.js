@@ -29,6 +29,7 @@ let queuedResize = null;
 let loadGeneration = 0;
 let noticeTimer = 0;
 let snapshotGeneration = null;
+let testFrame = null;
 let composingInput = false;
 let workspaceStorage;
 let workspacePromise;
@@ -155,6 +156,7 @@ function stopSession() {
   input?.dispose();
   input = null;
   links?.clear();
+  testFrame = null;
   const oldHandle = handle;
   handle = 0;
   if (oldHandle && moduleInstance) moduleInstance._turbo_c_stop(oldHandle);
@@ -166,6 +168,7 @@ function publish(pointer) {
   if (!pointer) return false;
   const frame = readSnapshot(moduleInstance, pointer);
   snapshotGeneration = frame.generation;
+  if (testMode) testFrame = frame;
   renderer.accept(frame);
   links?.accept(frame);
   screen.classList.add("is-running");
@@ -274,6 +277,12 @@ function exposeTestProbe() {
     pendingBytes: { enumerable: true, get: () => input?.pendingBytes ?? 0 },
     geometry: { enumerable: true, get: () => renderer?.acceptedSize ?? null },
     snapshotGeneration: { enumerable: true, get: () => snapshotGeneration },
+    screen: { enumerable: true, get: () => {
+      if (!testFrame || !live || !renderer.mappingReady) return null;
+      return Array.from({ length: testFrame.rows }, (_, row) =>
+        testFrame.cells.slice(row * testFrame.cols, (row + 1) * testFrame.cols)
+          .map(cell => cell.continuation ? " " : cell.text).join(""));
+    } },
     probe: { enumerable: true, value: () => {
       if (!live || !handle || typeof moduleInstance._turbo_c_probe !== "function") throw new Error("The debug preview probe is unavailable.");
       const pointer = moduleInstance._turbo_c_probe(handle);

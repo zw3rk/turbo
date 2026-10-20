@@ -38,20 +38,12 @@
 
 enum { TURBO_C_WEB_RING_BYTES = 1024 * 1024 };
 enum {
-  TURBO_C_WEB_GRID_COLS_MAX = 160,
-  TURBO_C_WEB_GRID_ROWS_MAX = 60,
+  TURBO_C_WEB_GRID_AXIS_MAX = 4096,
   TURBO_C_WEB_CELL_WORDS = 6,
   TURBO_C_WEB_LINK_WORDS = 5,
   TURBO_C_WEB_ARENA_BYTES = 1024 * 1024
 };
-#define TURBO_C_WEB_CELL_COUNT_MAX                                             \
-  ((size_t)TURBO_C_WEB_GRID_COLS_MAX * (size_t)TURBO_C_WEB_GRID_ROWS_MAX)
-#define TURBO_C_WEB_CELL_BYTES_MAX                                             \
-  (TURBO_C_WEB_CELL_COUNT_MAX * (size_t)TURBO_C_WEB_CELL_WORDS *               \
-   sizeof(uint32_t))
-#define TURBO_C_WEB_LINK_BYTES_MAX                                             \
-  (TURBO_C_WEB_CELL_COUNT_MAX * (size_t)TURBO_C_WEB_LINK_WORDS *                 \
-   sizeof(uint32_t))
+#define TURBO_C_WEB_CELL_COUNT_MAX ((size_t)262144u)
 
 typedef struct {
   uint32_t descriptor[16];
@@ -182,19 +174,40 @@ static void turbo_c_web_snapshot_free_(TurboCWebSnapshot *snapshot) {
   memset(snapshot, 0, sizeof *snapshot);
 }
 
-static int turbo_c_web_snapshot_init_(TurboCWebSnapshot *snapshot) {
-  if (!snapshot || TURBO_C_WEB_CELL_COUNT_MAX >
-                       SIZE_MAX / (TURBO_C_WEB_CELL_WORDS * sizeof(uint32_t)))
+static int turbo_c_web_geometry_(int cols, int rows) {
+  return cols >= 80 && rows >= 22 && cols <= TURBO_C_WEB_GRID_AXIS_MAX &&
+         rows <= TURBO_C_WEB_GRID_AXIS_MAX &&
+         (size_t)cols <= TURBO_C_WEB_CELL_COUNT_MAX / (size_t)rows;
+}
+
+static uint32_t *turbo_c_web_snapshot_block_(size_t capacity) {
+  size_t stride = (TURBO_C_WEB_CELL_WORDS + TURBO_C_WEB_LINK_WORDS) *
+                  sizeof(uint32_t);
+  if (!capacity || capacity > TURBO_C_WEB_CELL_COUNT_MAX ||
+      capacity > SIZE_MAX / stride)
+    return NULL;
+  return (uint32_t *)TURBO_C_WEB_MALLOC(capacity * stride);
+}
+
+static void turbo_c_web_snapshot_install_(TurboCWebSnapshot *snapshot,
+                                          uint32_t *block, size_t capacity) {
+  TURBO_C_WEB_FREE(snapshot->cells);
+  snapshot->cells = block;
+  snapshot->cell_capacity = capacity;
+  snapshot->links = block + capacity * TURBO_C_WEB_CELL_WORDS;
+}
+
+static int turbo_c_web_snapshot_init_(TurboCWebSnapshot *snapshot,
+                                      size_t capacity) {
+  if (!snapshot)
     return 0;
   memset(snapshot, 0, sizeof *snapshot);
-  snapshot->cell_capacity = TURBO_C_WEB_CELL_COUNT_MAX;
   snapshot->arena_capacity = TURBO_C_WEB_ARENA_BYTES;
-  snapshot->cells = (uint32_t *)TURBO_C_WEB_MALLOC(
-      TURBO_C_WEB_CELL_BYTES_MAX + TURBO_C_WEB_LINK_BYTES_MAX);
+  snapshot->cells = turbo_c_web_snapshot_block_(capacity);
   if (!snapshot->cells)
     goto failed;
-  snapshot->links = snapshot->cells +
-                    TURBO_C_WEB_CELL_COUNT_MAX * TURBO_C_WEB_CELL_WORDS;
+  snapshot->cell_capacity = capacity;
+  snapshot->links = snapshot->cells + capacity * TURBO_C_WEB_CELL_WORDS;
   snapshot->arena = (char *)TURBO_C_WEB_MALLOC(snapshot->arena_capacity);
   if (!snapshot->arena)
     goto failed;
@@ -385,6 +398,7 @@ const char *turbo_c_probe(uintptr_t handle) {
   SampleApp *app;
   TimuiBorlandTextSnapshot document;
   TimuiBorlandWorkbenchModel pending = {0};
+  SampleModel typed;
   TimuiInputStatus input = {0};
   const char *doc_bytes = "";
   size_t doc_len = 0, used = 0;
@@ -403,6 +417,9 @@ const char *turbo_c_probe(uintptr_t handle) {
   workbench_ok = app->workbench &&
                  timui_borland_workbench_snapshot(app->workbench, &pending) ==
                      TIMUI_BORLAND_OK;
+  memset(&typed, 0, sizeof typed);
+  if (workbench_ok && !sample_model_(app, &typed))
+    workbench_ok = 0;
   capture_kind = workbench_ok ? (int)pending.workspace.capture.kind : -1;
   capture_active =
       !workbench_ok || capture_kind != (int)TIMUI_BORLAND_GESTURE_NONE;
@@ -458,12 +475,20 @@ const char *turbo_c_probe(uintptr_t handle) {
   }
   for (size_t i = 0; workbench_ok && i < pending.workspace.window_count; ++i) {
     const TimuiBorlandWindowState *w = &pending.workspace.windows[i];
+    size_t scroll_x = 0, scroll_y = 0;
+    for (size_t v = 0; v < typed.value.view_count; ++v)
+      if (typed.views[v].state.view_id == w->view_id) {
+        scroll_x = typed.views[v].state.scroll_x;
+        scroll_y = typed.views[v].state.scroll_y;
+        break;
+      }
     if (!turbo_c_web_probe_append_(
             session->probe_text, session->probe_capacity, &used,
             "%s{\"scope\":%llu,\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,"
-            "\"maximized\":%s}",
+            "\"maximized\":%s,\"view_id\":%llu,\"scroll_x\":%zu,\"scroll_y\":%zu}",
             i ? "," : "", (unsigned long long)w->scope_id, w->rect.x,
-            w->rect.y, w->rect.w, w->rect.h, w->maximized ? "true" : "false"))
+            w->rect.y, w->rect.w, w->rect.h, w->maximized ? "true" : "false",
+            (unsigned long long)w->view_id, scroll_x, scroll_y))
       goto failed;
   }
   if (!turbo_c_web_probe_append_(session->probe_text, session->probe_capacity,
@@ -506,7 +531,7 @@ uintptr_t turbo_c_start(int cols, int rows) {
   TimuiTransport transport;
   TimuiAllocator allocator;
   TimuiBorlandResult br;
-  if (cols < 80 || cols > 160 || rows < 22 || rows > 60)
+  if (!turbo_c_web_geometry_(cols, rows))
     return (uintptr_t)0;
 #if defined(__wasm32__)
   _Static_assert(sizeof(void *) == 4u, "Turbo C web ABI requires wasm32");
@@ -532,8 +557,10 @@ uintptr_t turbo_c_start(int cols, int rows) {
   session->ring = (unsigned char *)TURBO_C_WEB_MALLOC(TURBO_C_WEB_RING_BYTES);
   if (!session->ring)
     goto failed;
-  if (!turbo_c_web_snapshot_init_(&session->staging) ||
-      !turbo_c_web_snapshot_init_(&session->published))
+  if (!turbo_c_web_snapshot_init_(&session->staging,
+                                  (size_t)cols * (size_t)rows) ||
+      !turbo_c_web_snapshot_init_(&session->published,
+                                  (size_t)cols * (size_t)rows))
     goto failed;
 #ifdef TURBO_C_WEB_TESTING
   session->probe_capacity = BORLAND_SAMPLE_FILE_BYTES * 6u + 256u * 1024u;
@@ -665,18 +692,41 @@ int turbo_c_input(uintptr_t handle, const unsigned char *bytes, size_t len) {
 
 int turbo_c_resize(uintptr_t handle, int cols, int rows) {
   TurboCWebSession *session = turbo_c_web_session_(handle);
+  uint32_t *staging = NULL, *published = NULL;
+  size_t capacity;
   if (!session || session->stopped || !session->app || !session->app->ui ||
-      cols < 80 || cols > 160 || rows < 22 || rows > 60)
+      !turbo_c_web_geometry_(cols, rows))
     return -1;
   if (cols == session->cols && rows == session->rows)
     return 0;
+  capacity = (size_t)cols * (size_t)rows;
+  /* Reserve both alternating snapshots before accepting new UI geometry.
+   * Any refusal leaves the published frame, its pointers and dimensions live. */
+  if (capacity > session->staging.cell_capacity) {
+    staging = turbo_c_web_snapshot_block_(capacity);
+    if (!staging)
+      goto failed;
+  }
+  if (capacity > session->published.cell_capacity) {
+    published = turbo_c_web_snapshot_block_(capacity);
+    if (!published)
+      goto failed;
+  }
   if (timui_ui_resize(session->app->ui, cols, rows) != TIMUI_OK)
-    return -1;
+    goto failed;
+  if (staging)
+    turbo_c_web_snapshot_install_(&session->staging, staging, capacity);
+  if (published)
+    turbo_c_web_snapshot_install_(&session->published, published, capacity);
   session->cols = cols;
   session->rows = rows;
   session->snapshot_ready = false;
   timui_full_redraw(session->app->ui);
   return 0;
+failed:
+  TURBO_C_WEB_FREE(staging);
+  TURBO_C_WEB_FREE(published);
+  return -1;
 }
 
 const uint32_t *turbo_c_snapshot(uintptr_t handle) {

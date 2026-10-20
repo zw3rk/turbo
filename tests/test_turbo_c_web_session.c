@@ -117,12 +117,13 @@ static void check_resize(void) {
   TurboCWebSession *session = turbo_c_web_session_(handle);
   SampleModel model;
   TimuiRect restore;
-  static const int sizes[][2] = {{120, 40}, {80, 22}, {150, 55}};
+  static const int sizes[][2] = {{240, 100}, {80, 22}, {400, 140}};
   assert(handle);
   assert(turbo_c_frame(handle) == 0);
   for (size_t i = 0; i < sizeof sizes / sizeof sizes[0]; ++i) {
     assert(turbo_c_resize(handle, sizes[i][0], sizes[i][1]) == 0);
     assert(turbo_c_frame(handle) == 0);
+    assert(turbo_c_frame(handle) == 0); /* Exercise both resized snapshot blocks. */
     assert(sample_model_(session->app, &model));
     assert(model.windows[0].maximized);
     assert(sample_rect_eq_(model.windows[0].rect,
@@ -141,6 +142,55 @@ static void check_resize(void) {
   assert(!model.windows[0].maximized);
   assert(sample_rect_eq_(model.windows[0].rect, restore));
   turbo_c_stop(handle);
+}
+
+static void *fail_ui_alloc_(void *userdata, size_t size) {
+  (void)userdata;
+  (void)size;
+  return NULL;
+}
+
+static void check_resize_refusal(void) {
+  uintptr_t handle = turbo_c_start(80, 22);
+  TurboCWebSession *session = turbo_c_web_session_(handle);
+  uint32_t descriptor[16], *cells;
+  size_t bytes;
+  assert(handle && turbo_c_frame(handle) == 0);
+  bytes = session->published.cell_count * TURBO_C_WEB_CELL_WORDS * sizeof(uint32_t);
+  cells = malloc(bytes);
+  assert(cells);
+  memcpy(descriptor, turbo_c_snapshot(handle), sizeof descriptor);
+  memcpy(cells, session->published.cells, bytes);
+  for (int failure = 0; failure < 3; ++failure) {
+    TimuiAllocator saved = session->app->ui->alloc;
+    int freed = web_alloc_frees;
+    if (failure < 2)
+      web_fail_call = web_alloc_calls + failure;
+    else
+      session->app->ui->alloc.alloc = fail_ui_alloc_;
+    assert(turbo_c_resize(handle, 240, 100) < 0);
+    web_fail_call = -1;
+    session->app->ui->alloc = saved;
+    assert(session->cols == 80 && session->rows == 22);
+    assert(session->app->ui->w == 80 && session->app->ui->h == 22);
+    assert(turbo_c_snapshot(handle));
+    assert(memcmp(descriptor, turbo_c_snapshot(handle), sizeof descriptor) == 0);
+    assert(memcmp(cells, session->published.cells, bytes) == 0);
+    assert(web_alloc_frees - freed == (failure == 2 ? 2 : failure));
+  }
+  assert(turbo_c_resize(handle, 4097, 22) < 0);
+  assert(turbo_c_resize(handle, 4096, 65) < 0); /* Aggregate cell budget. */
+  assert(memcmp(descriptor, turbo_c_snapshot(handle), sizeof descriptor) == 0);
+  assert(turbo_c_resize(handle, 240, 100) == 0);
+  assert(!turbo_c_snapshot(handle));
+  assert(turbo_c_frame(handle) == 0 && turbo_c_frame(handle) == 0);
+  assert(turbo_c_snapshot(handle)[2] == 240u && turbo_c_snapshot(handle)[3] == 100u);
+  free(cells);
+  turbo_c_stop(handle);
+  handle = turbo_c_start(240, 100);
+  assert(handle && turbo_c_frame(handle) == 0);
+  turbo_c_stop(handle);
+  assert(!turbo_c_start(4096, 65));
 }
 
 static void check_links(void) {
@@ -306,6 +356,7 @@ int main(void) {
   check_snapshot();
   check_links();
   check_resize();
+  check_resize_refusal();
   start_and_check(hello, sizeof hello - 1u);
 
   file = fopen("new.c", "wb");

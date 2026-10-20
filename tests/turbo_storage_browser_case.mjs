@@ -59,7 +59,8 @@ async function editAtEnd(page, marker) {
   await page.keyboard.press("Control+End");
   await page.keyboard.insertText(marker);
   await page.waitForFunction(value => window.__turboPreview?.ready === true &&
-    window.__turboPreview.probe().document.includes(value) && window.__turboPreview.pendingBytes === 0,
+    window.__turboPreview.probe().document.includes(value) && window.__turboPreview.pendingBytes === 0 &&
+    window.__turboPreview.probe().input.debt === false,
   marker, { timeout: timeoutMs });
   const state = await probe(page);
   assert.equal(state.input.debt, false, "real editor input leaves no C input debt");
@@ -127,14 +128,14 @@ export async function checkWorkspacePersistence(browser, base) {
 
     const other = await context.newPage();
     await openPreview(other, base);
-    await waitForNote(other, { kind: "conflict", warning: true });
+    await waitForNote(other, { kind: "session", warning: true });
     assert.ok((await other.locator(noteSelector).innerText()).trim().length >= 12,
       "a second tab explains why its workspace is session-only");
     const recordBeforeConflictSave = await readRaw(other);
     assert.equal(recordBeforeConflictSave, savedRecord, "same-origin tab sees the owner’s saved bytes");
     await pressF2(other);
     await waitForStatus(other);
-    await waitForNote(other, { kind: "conflict", warning: true });
+    await waitForNote(other, { kind: "session", warning: true });
     assert.equal(await readRaw(other), savedRecord, "non-owner F2 does not replace the stored owner record");
 
     await bounded(() => owner.close(), "owner tab close");

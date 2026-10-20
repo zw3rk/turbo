@@ -321,9 +321,13 @@ async function normalSmoke(browser) {
     await checkTurboRender(browser, server.base);
     await checkTurboGlyphs(browser, server.base);
     await checkWorkspacePersistence(browser, server.base);
+    console.log("Turbo browser: expanded menu and window controls");
     await checkTurboWindowInteractions(browser, server.base);
+    console.log("Turbo browser: source and modal resize");
     await checkTurboResize(browser, server.base);
+    console.log("Turbo browser: About links and cleanup");
     await checkTurboLinks(browser, server.base);
+    console.log("Turbo browser: integrated editing and lifecycle");
     await stat(resolve(debugRoot, "turbo_c.js"));
     await stat(resolve(debugRoot, "turbo_c.wasm"));
     context = await browser.newContext({ viewport: { width: 900, height: 620 } });

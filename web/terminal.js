@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
 
-import { createTerminalRenderer, readSnapshot } from "./render.js?v=20261020.3";
-import { openWorkspaceStorage } from "./storage.js?v=20261020.3";
+import { createTerminalRenderer, readSnapshot } from "./render.js?v=20261020.4";
+import { openWorkspaceStorage } from "./storage.js?v=20261020.4";
+import { createTerminalLinks } from "./links.js?v=20261020.4";
 
 const screen = document.querySelector("#screen");
 const canvas = document.querySelector("#terminal");
@@ -12,12 +13,13 @@ const restart = document.querySelector("#restart");
 const expandButton = document.querySelector("#fullscreen");
 const windowElement = document.querySelector(".window");
 const sessionNote = document.querySelector("#session-note");
-const assetRevision = "20261020.3";
+const assetRevision = "20261020.4";
 
 let modulePromise;
 let moduleInstance;
 let inputFactoryPromise;
 let renderer;
+let links;
 let handle = 0;
 let input;
 let animation = 0;
@@ -152,6 +154,7 @@ function stopSession() {
   animation = 0;
   input?.dispose();
   input = null;
+  links?.clear();
   const oldHandle = handle;
   handle = 0;
   if (oldHandle && moduleInstance) moduleInstance._turbo_c_stop(oldHandle);
@@ -164,6 +167,7 @@ function publish(pointer) {
   const frame = readSnapshot(moduleInstance, pointer);
   snapshotGeneration = frame.generation;
   renderer.accept(frame);
+  links?.accept(frame);
   screen.classList.add("is-running");
   restart.hidden = true;
   if (!status.classList.contains("notice")) status.hidden = true;
@@ -192,6 +196,7 @@ function applyResize(cols, rows, complete) {
   try {
     const result = moduleInstance._turbo_c_resize(handle, cols, rows);
     if (result < 0) { complete(false); return; }
+    links?.clear();
     renderer.setAcceptedSize(cols, rows);
     complete(true);
   } catch (error) {
@@ -229,6 +234,7 @@ async function start() {
   show("Loading preview…", "Starting the local Turbo C session.");
   try {
     renderer ||= createTerminalRenderer({ canvas, screen, textarea, report, onResize: (cols, rows, done) => applyResize(cols, rows, done) });
+    links ||= createTerminalLinks({ screen, canvas, renderer });
     const size = renderer.prepareRestart();
     const [mod, createTerminalInput] = await Promise.all([getModule(), getInputFactory()]);
     if (generation !== loadGeneration) return;
@@ -336,6 +342,8 @@ window.addEventListener("pagehide", event => {
   pageHidden = true;
   loadGeneration++;
   stopSession();
+  links?.dispose();
+  links = null;
   renderer?.dispose();
   renderer = null;
   queuedResize = null;

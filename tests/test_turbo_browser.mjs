@@ -12,6 +12,9 @@ import { checkBrowserInput } from "./turbo_input_browser_case.mjs";
 import { checkTurboRender } from "./turbo_render_browser_case.mjs";
 import { checkTurboGlyphs } from "./turbo_glyph_browser_case.mjs";
 import { checkWorkspacePersistence } from "./turbo_storage_browser_case.mjs";
+import { checkTurboWindowInteractions } from "./turbo_window_interactions.mjs";
+import { checkTurboResize } from "./turbo_resize_browser_case.mjs";
+import { checkTurboLinks } from "./turbo_links_browser_case.mjs";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const webRoot = resolve(root, "www");
@@ -318,6 +321,9 @@ async function normalSmoke(browser) {
     await checkTurboRender(browser, server.base);
     await checkTurboGlyphs(browser, server.base);
     await checkWorkspacePersistence(browser, server.base);
+    await checkTurboWindowInteractions(browser, server.base);
+    await checkTurboResize(browser, server.base);
+    await checkTurboLinks(browser, server.base);
     await stat(resolve(debugRoot, "turbo_c.js"));
     await stat(resolve(debugRoot, "turbo_c.wasm"));
     context = await browser.newContext({ viewport: { width: 900, height: 620 } });

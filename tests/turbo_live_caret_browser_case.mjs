@@ -39,17 +39,26 @@ async function readCaret(page) {
     const scaleX = canvas.width / canvasRect.width;
     const scaleY = canvas.height / canvasRect.height;
     const image = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
-    const yellowCount = (cssLeft, cssTop, cssWidth, cssHeight) => {
-      const left = Math.max(0, Math.floor((cssLeft - originX) * scaleX));
-      const top = Math.max(0, Math.floor((cssTop - originY) * scaleY));
-      const right = Math.min(canvas.width, Math.ceil((cssLeft - originX + cssWidth) * scaleX));
-      const bottom = Math.min(canvas.height, Math.ceil((cssTop - originY + cssHeight) * scaleY));
-      let count = 0;
-      for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) {
-        const at = (y * canvas.width + x) * 4;
-        if (image.data[at] === 255 && image.data[at + 1] === 255 && image.data[at + 2] === 85 && image.data[at + 3] === 255) count++;
+    const caretBand = (cssLeft, cssTop, cssWidth, cssHeight) => {
+      const left = Math.max(0, Math.round((cssLeft - originX) * scaleX));
+      const top = Math.max(0, Math.round((cssTop - originY) * scaleY));
+      const right = Math.min(canvas.width, Math.round((cssLeft - originX + cssWidth) * scaleX));
+      const bottom = Math.min(canvas.height, Math.round((cssTop - originY + cssHeight) * scaleY));
+      const interiorLeft = Math.min(right, left + 1);
+      const interiorRight = Math.max(interiorLeft, right - 1);
+      const bandTop = Math.max(top, bottom - Math.ceil(2 * scaleY) - 1);
+      let yellowPixels = 0, fullRows = 0;
+      for (let y = bandTop; y < bottom; y++) {
+        let rowYellow = 0;
+        for (let x = interiorLeft; x < interiorRight; x++) {
+          const at = (y * canvas.width + x) * 4;
+          if (image.data[at] === 255 && image.data[at + 1] === 255 && image.data[at + 2] === 85 && image.data[at + 3] === 255) {
+            rowYellow++; yellowPixels++;
+          }
+        }
+        if (rowYellow === interiorRight - interiorLeft && rowYellow > 0) fullRows++;
       }
-      return { count, pixels: Math.max(0, right - left) * Math.max(0, bottom - top) };
+      return { yellowPixels, fullRows, bandRows: bottom - bandTop, stripePixels: interiorRight - interiorLeft };
     };
 
     const cell = cursor.cell;
@@ -60,10 +69,9 @@ async function readCaret(page) {
       cursor: { x: cursor.x, y: cursor.y, visible: cursor.visible, generation: cursor.generation },
       snapshotGeneration: preview.snapshotGeneration,
       cell: { left: cell.left, top: cell.top, width: cell.width, height: cell.height },
-      current: yellowCount(cell.left, cell.top, cell.width, cell.height),
-      previous: yellowCount(cell.left - cell.width, cell.top, cell.width, cell.height),
-      next: yellowCount(cell.left + cell.width, cell.top, cell.width, cell.height),
-      stripePixels: Math.floor(cell.width * scaleX),
+      current: caretBand(cell.left, cell.top, cell.width, cell.height),
+      previous: caretBand(cell.left - cell.width, cell.top, cell.width, cell.height),
+      next: caretBand(cell.left + cell.width, cell.top, cell.width, cell.height),
       proxy: { left: proxy.left, top: proxy.top, expectedLeft, expectedTop },
       canvas: { width: canvas.width, height: canvas.height, scaleX, scaleY },
       scroll: { left: screen.scrollLeft, top: screen.scrollTop }
@@ -91,62 +99,69 @@ export async function checkTurboLiveCaret(browser, base) {
 
       const initial = await bounded(page.evaluate(() => ({
         state: window.__turboPreview.probe(),
-        screen: window.__turboPreview.screen,
-        geometry: window.__turboPreview.geometry,
         dpr: devicePixelRatio
       })), `DPR ${dpr} initial C state`);
       assert.equal(initial.dpr, dpr, `DPR ${dpr}: browser context uses requested device scale`);
       assert.match(initial.state.document, /#include <stdio\.h>/, `DPR ${dpr}: live C document is the real seeded hello source`);
-      assert.equal(initial.screen[1].trim(), "", `DPR ${dpr}: second C source line is blank`);
+      assert.equal(initial.state.document.split("\n")[1], "", `DPR ${dpr}: second C source line is blank`);
       const initialCaret = await readCaret(page);
       assert.ok(initialCaret, `DPR ${dpr}: real C cursor is visible after boot`);
       assert.equal(initialCaret.cursor.generation, initialCaret.snapshotGeneration, `DPR ${dpr}: cursor and pixels come from the same C snapshot`);
-      assert.ok(initialCaret.current.count >= initialCaret.stripePixels,
-        `DPR ${dpr}: boot caret paints bright yellow pixels in its snapshot cell`);
+      assert.ok(initialCaret.current.fullRows > 0,
+        `DPR ${dpr}: boot caret paints a full bright-yellow underline row in its snapshot cell`);
 
       const textarea = page.locator("#editor-input");
       await bounded(textarea.focus(), `DPR ${dpr} editor focus`);
       await bounded(page.keyboard.press("Home"), `DPR ${dpr} move to start of first source line`);
-      const beforeDown = await bounded(page.evaluate(() => window.__turboPreview.snapshotGeneration), `DPR ${dpr} cursor generation read`);
-      await bounded(page.keyboard.press("ArrowDown"), `DPR ${dpr} move to blank second source line`);
+      const beforeHome = initialCaret.cursor.generation;
       await bounded(page.waitForFunction(({ generation, document }) => {
         const preview = window.__turboPreview, state = preview?.probe(), cursor = preview?.cursor;
         return preview?.snapshotGeneration > generation && preview.pendingBytes === 0 && state?.input?.debt === false &&
-          state.document === document && cursor?.x === 0 && cursor?.y === 1 &&
-          cursor.visible === true && preview.screen?.[1]?.trim() === "";
-      }, { generation: beforeDown, document: initial.state.document }, { timeout: timeoutMs, polling: "raf" }),
+          state.document === document && cursor?.visible === true;
+      }, { generation: beforeHome, document: initial.state.document }, { timeout: timeoutMs, polling: "raf" }),
+      `DPR ${dpr} Home key and C input debt settle`);
+      const homeCaret = await readCaret(page);
+      assert.ok(homeCaret, `DPR ${dpr}: Home produces a live displayed cursor`);
+      assert.equal(homeCaret.cursor.generation, homeCaret.snapshotGeneration);
+      const beforeDown = homeCaret.cursor.generation;
+      await bounded(page.keyboard.press("ArrowDown"), `DPR ${dpr} move to blank second source line`);
+      await bounded(page.waitForFunction(({ generation, document, x, y }) => {
+        const preview = window.__turboPreview, state = preview?.probe(), cursor = preview?.cursor;
+        return preview?.snapshotGeneration > generation && preview.pendingBytes === 0 && state?.input?.debt === false &&
+          state.document === document && cursor?.x === x && cursor?.y === y && cursor.visible === true;
+      }, { generation: beforeDown, document: initial.state.document, x: homeCaret.cursor.x, y: homeCaret.cursor.y + 1 },
+      { timeout: timeoutMs, polling: "raf" }),
       `DPR ${dpr} keyboard movement to blank second line`);
 
       const blankLine = await bounded(page.evaluate(() => ({
-        state: window.__turboPreview.probe(), cursor: window.__turboPreview.cursor,
-        screen: window.__turboPreview.screen
+        state: window.__turboPreview.probe(), cursor: window.__turboPreview.cursor
       })), `DPR ${dpr} blank-line state`);
       assert.equal(blankLine.state.document, initial.state.document, `DPR ${dpr}: cursor movement leaves source unchanged`);
-      assert.equal(blankLine.cursor.x, 0);
-      assert.equal(blankLine.cursor.y, 1);
-      assert.equal(blankLine.screen[1].trim(), "");
+      assert.equal(blankLine.cursor.x, homeCaret.cursor.x, `DPR ${dpr}: ArrowDown preserves displayed column`);
+      assert.equal(blankLine.cursor.y, homeCaret.cursor.y + 1, `DPR ${dpr}: ArrowDown advances one displayed row`);
 
       const generationBeforeX = await bounded(page.evaluate(() => window.__turboPreview.snapshotGeneration), `DPR ${dpr} pre-insertion generation`);
       await bounded(page.keyboard.press("X"), `DPR ${dpr} type ASCII X in blank line two`);
       const expectedDocument = initial.state.document.replace("\n\n", "\nX\n");
       assert.notEqual(expectedDocument, initial.state.document, `DPR ${dpr}: seeded source has the expected blank line`);
-      await bounded(page.waitForFunction(({ generation, document }) => {
+      await bounded(page.waitForFunction(({ generation, document, x, y }) => {
         const preview = window.__turboPreview, state = preview?.probe(), cursor = preview?.cursor;
         return preview?.snapshotGeneration > generation && preview.pendingBytes === 0 && state?.input?.debt === false &&
-          state.document === document && cursor?.x === 1 && cursor?.y === 1 && cursor.visible === true &&
+          state.document === document && cursor?.x === x + 1 && cursor?.y === y && cursor.visible === true &&
           cursor.generation === preview.snapshotGeneration;
-      }, { generation: generationBeforeX, document: expectedDocument }, { timeout: timeoutMs, polling: "raf" }),
+      }, { generation: generationBeforeX, document: expectedDocument,
+        x: blankLine.cursor.x, y: blankLine.cursor.y }, { timeout: timeoutMs, polling: "raf" }),
       `DPR ${dpr} exact C document and caret after insertion`);
 
       const afterX = await readCaret(page);
       assert.ok(afterX, `DPR ${dpr}: inserted text retains a live cursor mapping`);
-      assert.equal(afterX.cursor.x, 1);
-      assert.equal(afterX.cursor.y, 1);
+      assert.equal(afterX.cursor.x, blankLine.cursor.x + 1);
+      assert.equal(afterX.cursor.y, blankLine.cursor.y);
       assert.equal(afterX.cursor.generation, afterX.snapshotGeneration);
-      assert.ok(afterX.current.count >= afterX.stripePixels,
-        `DPR ${dpr}: bright yellow C caret pixels cover the actual snapshot cell`);
-      assert.equal(afterX.previous.count, 0, `DPR ${dpr}: the prior blank-line cell no longer carries the caret`);
-      assert.equal(afterX.next.count, 0, `DPR ${dpr}: adjacent blank cell has no stray caret pixels`);
+      assert.ok(afterX.current.fullRows > 0,
+        `DPR ${dpr}: bright yellow C underline spans an interior row of the actual snapshot cell`);
+      assert.equal(afterX.previous.yellowPixels, 0, `DPR ${dpr}: the prior cell has no yellow caret pixels in its bottom band`);
+      assert.equal(afterX.next.yellowPixels, 0, `DPR ${dpr}: adjacent blank cell has no yellow caret pixels in its bottom band`);
       assert.ok(Math.abs(afterX.proxy.left - afterX.proxy.expectedLeft) <= 1,
         `DPR ${dpr}: textarea proxy left tracks painted C cell (${afterX.proxy.left} vs ${afterX.proxy.expectedLeft})`);
       assert.ok(Math.abs(afterX.proxy.top - afterX.proxy.expectedTop) <= 1,

@@ -265,6 +265,22 @@ test("writable files outside the workspace warn without disabling workspace save
   controller.dispose();
 });
 
+test("a separately persisted settings path avoids only its own outside-workspace warning", async () => {
+  const FS = seededFS();
+  FS.writeFile("/settings.conf", "model=test");
+  FS.writeFile("/export.c", "source");
+  const controller = await openWorkspaceStorage({
+    FS, storage: new MemoryStorage(), lockManager: new MemoryLocks(),
+    isManagedPath: path => path === "/settings.conf",
+  });
+  FS.close({ path: "/settings.conf", flags: 1 });
+  assert.equal(controller.status.kind, "persistent");
+  FS.close({ path: "/export.c", flags: 1 });
+  assert.equal(controller.status.kind, "session");
+  assert.match(controller.status.message, /outside \/workspace/);
+  controller.dispose();
+});
+
 test("directory ancestors are checked for symlinks before restore", async () => {
   const storage = new MemoryStorage();
   const raw = JSON.stringify({ version: 1, directories: ["a/b"], files: [] });

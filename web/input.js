@@ -6,7 +6,7 @@ import {
   NATIVE_EDIT_INSERT,
   NATIVE_EDIT_REPLACE,
   validUnicodeScalars,
-} from "./native_edit.js?v=20261020.9";
+} from "./native_edit.js?v=20261020.10";
 
 const MAX_PENDING_BYTES = 1024 * 1024;
 const RELEASE_RESERVE_BYTES = 256;

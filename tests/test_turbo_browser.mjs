@@ -20,10 +20,14 @@ import { checkTurboHelpDocks } from "./turbo_help_docks_browser_case.mjs";
 import { checkTurboLiveCaret } from "./turbo_live_caret_browser_case.mjs";
 import { checkTurboLifecycle } from "./turbo_lifecycle_browser_case.mjs";
 import { checkTurboNativeEdits } from "./turbo_native_edit_browser_case.mjs";
+import { checkTurboSettings } from "./turbo_settings_browser_case.mjs";
+import { checkTurboSingle, checkTurboSingleFile } from "./turbo_single_browser_case.mjs";
+import { checkTurboReleaseSingle } from "./turbo_release_single_case.mjs";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const webRoot = resolve(root, "www");
 const debugRoot = resolve(process.env.TURBO_DEBUG_DIR || resolve(root, "build/turbo-web/debug"));
+const singleHtml = resolve(process.env.TURBO_SINGLE_HTML || resolve(debugRoot, "standalone.html"));
 const timeoutMs = 20_000;
 const screenshotDir = resolve(process.env.TURBO_SCREENSHOT_DIR || resolve(root, "build/turbo-web/browser-shots"));
 const pasteShortcut = process.platform === "darwin" ? "Meta+V" : "Control+V";
@@ -110,7 +114,11 @@ async function startServer({ assetFailure = "" } = {}) {
       return;
     }
     let file;
-    if (pathname === "/turbo/turbo_c.js" || pathname === "/turbo/turbo_c.wasm") {
+    if (pathname === "/turbo/standalone.html") {
+      file = singleHtml;
+    } else if (pathname === "/turbo/standalone-release.html") {
+      file = resolve(webRoot, "turbo/standalone.html");
+    } else if (pathname === "/turbo/turbo_c.js" || pathname === "/turbo/turbo_c.wasm") {
       file = resolve(debugRoot, pathname.endsWith(".js") ? "turbo_c.js" : "turbo_c.wasm");
     } else {
       if (pathname === "/") pathname = "/index.html";
@@ -692,9 +700,26 @@ async function failureSmoke(browser, assetFailure) {
   }
 }
 
+async function persistenceSmoke(browser, standalone) {
+  const server = await startServer();
+  let failure;
+  try {
+    if (standalone) {
+      await checkTurboSingle(browser, server.base);
+      await checkTurboSingleFile(browser, singleHtml);
+      await checkTurboReleaseSingle(browser, server.base);
+    } else await checkTurboSettings(browser, server.base);
+  } catch (error) { failure = error; }
+  finally {
+    try { await boundedClose(() => server.close(), "persistence HTTP server"); }
+    catch (error) { failure = failure ? new AggregateError([failure, error], "Persistence check and cleanup failed.") : error; }
+  }
+  if (failure) throw failure;
+}
+
 const suite = process.env.TURBO_BROWSER_SUITE ?? "all";
-if (!new Set(["ui", "editing", "native", "qualification", "all"]).has(suite)) {
-  throw new Error(`TURBO_BROWSER_SUITE must be ui, editing, native, qualification, or all; got ${JSON.stringify(suite)}.`);
+if (!new Set(["ui", "editing", "native", "qualification", "settings", "single", "all"]).has(suite)) {
+  throw new Error(`TURBO_BROWSER_SUITE must be ui, editing, native, qualification, settings, single, or all; got ${JSON.stringify(suite)}.`);
 }
 const qualificationCase = process.env.TURBO_QUALIFICATION_CASE ?? "all";
 if (!new Set(["all", "caret", "lifecycle"]).has(qualificationCase)) {
@@ -717,6 +742,8 @@ try {
   }
   if (suite === "qualification" || suite === "all") await qualificationSmoke(browser);
   if (suite === "native" || suite === "all") await nativeEditSmoke(browser);
+  if (suite === "settings" || suite === "all") await persistenceSmoke(browser, false);
+  if (suite === "single" || suite === "all") await persistenceSmoke(browser, true);
 } catch (error) {
   checkFailure = error;
 } finally {

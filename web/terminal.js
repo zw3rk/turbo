@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
 
-import { createTerminalRenderer, readSnapshot } from "./render.js?v=20261020.9";
-import { openWorkspaceStorage } from "./storage.js?v=20261020.9";
-import { createTerminalLinks } from "./links.js?v=20261020.9";
+import { createTerminalRenderer, readSnapshot } from "./render.js?v=20261020.10";
+import { openWorkspaceStorage } from "./storage.js?v=20261020.10";
+import { createTerminalLinks } from "./links.js?v=20261020.10";
+import { openSettingsStorage, ED_CONFIG_PATH } from "./settings.js?v=20261020.10";
 
 const screen = document.querySelector("#screen");
 const canvas = document.querySelector("#terminal");
@@ -13,7 +14,7 @@ const restart = document.querySelector("#restart");
 const expandButton = document.querySelector("#fullscreen");
 const windowElement = document.querySelector(".window");
 const sessionNote = document.querySelector("#session-note");
-const assetRevision = "20261020.9";
+const assetRevision = "20261020.10";
 
 let modulePromise;
 let moduleInstance;
@@ -34,6 +35,9 @@ let composingInput = false;
 let workspaceStorage;
 let workspacePromise;
 let workspaceEpoch = 0;
+let settingsStorage;
+let workspaceStatus;
+let settingsStatus;
 let pageHidden = false;
 const testMode = new URLSearchParams(location.search).get("test") === "1";
 
@@ -44,17 +48,40 @@ function assetURL(file) {
 }
 
 function showStorageStatus({ kind, message }) {
+  workspaceStatus = { kind, message };
+  showPersistenceStatus();
+}
+
+function showSettingsStatus(state) {
+  settingsStatus = state;
+  showPersistenceStatus();
+}
+
+function showPersistenceStatus() {
+  if (!workspaceStatus) return;
+  const { kind, message } = workspaceStatus;
+  const settingsWarning = settingsStatus && settingsStatus.kind !== "persistent" && settingsStatus.warning !== false;
   sessionNote.dataset.storageKind = kind;
-  sessionNote.classList.toggle("is-warning", kind !== "persistent");
-  sessionNote.textContent = kind === "persistent"
+  sessionNote.classList.toggle("is-warning", kind !== "persistent" || Boolean(settingsWarning));
+  const workspaceMessage = kind === "persistent"
     ? "F2/Save keeps /workspace files in this browser at this address. Other paths are session-only."
     : `${message} Copy out edits before closing or reloading.`;
+  sessionNote.textContent = `${workspaceMessage} ${settingsWarning
+    ? settingsStatus.message
+    : settingsStatus ? settingsStatus.kind === "persistent"
+      ? "Ed preferences are saved in this browser; API keys stay in this session."
+      : `${settingsStatus.message} API keys stay in this session.`
+      : "Opening Ed preferences…"}`;
 }
 
 async function ensureWorkspace(module) {
+  const currentEpoch = workspaceEpoch;
   if (!workspacePromise) {
     const epoch = workspaceEpoch;
-    workspacePromise = openWorkspaceStorage({ FS: module.FS, onStatus: showStorageStatus }).then(controller => {
+    workspacePromise = openWorkspaceStorage({
+      FS: module.FS, onStatus: showStorageStatus,
+      isManagedPath: path => path === ED_CONFIG_PATH,
+    }).then(controller => {
       if (epoch !== workspaceEpoch) {
         controller.dispose();
         throw new Error("Workspace startup was canceled.");
@@ -65,7 +92,12 @@ async function ensureWorkspace(module) {
     }).catch(error => { if (epoch === workspaceEpoch) workspacePromise = null; throw error; });
   }
   const controller = await workspacePromise;
+  if (currentEpoch !== workspaceEpoch) return;
   if (!pageHidden) await controller.resume();
+  if (currentEpoch !== workspaceEpoch) return;
+  settingsStorage ||= openSettingsStorage({ FS: module.FS, onStatus: showSettingsStatus });
+  if (pageHidden) settingsStorage.suspend();
+  else settingsStorage.resume();
 }
 
 function show(message, detail = "", { canRestart = false, closed = false } = {}) {
@@ -124,9 +156,16 @@ async function getModule() {
           typeof WebAssembly.Memory !== "function" || typeof WebAssembly.RuntimeError !== "function") {
         throw new Error("This browser does not support WebAssembly.");
       }
-      await loadClassicScript(assetURL("./turbo_c.js"));
+      const embedded = document.querySelector("#turbo-embedded-wasm");
+      let wasmBinary;
+      if (embedded) {
+        const data = atob(embedded.textContent.trim());
+        wasmBinary = Uint8Array.from(data, value => value.charCodeAt(0));
+      } else await loadClassicScript(assetURL("./turbo_c.js"));
       if (typeof globalThis.TurboC !== "function") throw new Error("The Wasm loader did not provide the TurboC factory.");
-      moduleInstance = await globalThis.TurboC({ locateFile: file => assetURL(file) });
+      moduleInstance = await globalThis.TurboC(wasmBinary
+        ? { wasmBinary }
+        : { locateFile: file => assetURL(file) });
       for (const name of ["_turbo_c_start", "_turbo_c_frame", "_turbo_c_input", "_turbo_c_resize", "_turbo_c_snapshot", "_turbo_c_stop", "_malloc", "_free"]) {
         if (typeof moduleInstance[name] !== "function") throw new Error(`The preview module is missing ${name}.`);
       }
@@ -139,7 +178,9 @@ async function getModule() {
 
 async function getInputFactory() {
   if (!inputFactoryPromise) {
-    inputFactoryPromise = import(assetURL("./input.js")).then(mod => {
+    // A literal import lets the standalone bundle inline this module while
+    // preserving the modular page's useful missing-input startup failure.
+    inputFactoryPromise = import("./input.js?v=20261020.10").then(mod => {
       if (typeof mod.createTerminalInput !== "function") throw new Error("The keyboard input module is incomplete.");
       return mod.createTerminalInput;
     }).catch(error => { inputFactoryPromise = null; throw error; });
@@ -160,6 +201,7 @@ function stopSession() {
   const oldHandle = handle;
   handle = 0;
   if (oldHandle && moduleInstance) moduleInstance._turbo_c_stop(oldHandle);
+  settingsStorage?.flush();
   workspaceStorage?.flush();
   stopping = false;
 }
@@ -364,9 +406,14 @@ window.addEventListener("pagehide", event => {
   queuedResize = null;
   snapshotGeneration = null;
   clearTimeout(noticeTimer);
-  if (event.persisted) workspaceStorage?.suspend();
+  if (event.persisted) {
+    settingsStorage?.suspend();
+    workspaceStorage?.suspend();
+  }
   else {
     workspaceEpoch++;
+    settingsStorage?.dispose();
+    settingsStorage = null;
     workspaceStorage?.dispose();
     workspaceStorage = null;
     workspacePromise = null;

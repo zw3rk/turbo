@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
 
-import { drawTerminalGlyph } from "./glyphs.js?v=20261020.9";
+import { drawTerminalGlyph } from "./glyphs.js?v=20261020.10";
 
 const ABI_VERSION = 1;
 const DESCRIPTOR_WORDS = 16;

@@ -236,7 +236,7 @@ function defaultLocks() {
 
 export async function openWorkspaceStorage({
   FS, onStatus = () => {}, storage = defaultStorage(), lockManager = defaultLocks(),
-  eventTarget = globalThis.window,
+  eventTarget = globalThis.window, isManagedPath = () => false,
 }) {
   if (!FS || typeof FS.readdir !== "function" || typeof FS.lstat !== "function") {
     throw new TypeError("A compatible Emscripten FS is required.");
@@ -287,6 +287,9 @@ export async function openWorkspaceStorage({
   const warnOutsideWorkspace = path => {
     const absolute = absolutePath(FS, path);
     if (!absolute || workspacePath(FS, path)) return;
+    // Other explicit persistence controllers can own non-workspace files.
+    // A broken classifier falls back to the ordinary session-only warning.
+    try { if (isManagedPath(absolute)) return; } catch { /* Keep the warning. */ }
     let stat;
     try { stat = exists(FS, absolute); } catch { return; }
     if (stat && modeKind(FS, stat) === "file") {

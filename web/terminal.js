@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
 
-import { createTerminalRenderer, readSnapshot } from "./render.js?v=20261020.8";
-import { openWorkspaceStorage } from "./storage.js?v=20261020.8";
-import { createTerminalLinks } from "./links.js?v=20261020.8";
+import { createTerminalRenderer, readSnapshot } from "./render.js?v=20261020.9";
+import { openWorkspaceStorage } from "./storage.js?v=20261020.9";
+import { createTerminalLinks } from "./links.js?v=20261020.9";
 
 const screen = document.querySelector("#screen");
 const canvas = document.querySelector("#terminal");
@@ -13,7 +13,7 @@ const restart = document.querySelector("#restart");
 const expandButton = document.querySelector("#fullscreen");
 const windowElement = document.querySelector(".window");
 const sessionNote = document.querySelector("#session-note");
-const assetRevision = "20261020.8";
+const assetRevision = "20261020.9";
 
 let modulePromise;
 let moduleInstance;

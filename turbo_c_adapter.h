@@ -406,8 +406,10 @@ static inline TurboCResult turbo_c_ed_job_start(TurboCJob *job, const char *bin,
 }
 
 /* Performs HTTP LLM queries via Python's stdlib urllib.request with strictly
- * positional sys.argv arguments. No sh -c, no eval, and no API keys exposed in
- * process argv listings. */
+ * positional sys.argv arguments. No sh -c, no eval. api_key_env is an
+ * environment-variable NAME, strictly: argv carries that name and never a
+ * resolved secret, and a configured value that does not currently name a set
+ * variable refuses the query before any helper spawns. */
 static inline TurboCResult
 turbo_c_ed_http_start(TurboCJob *job, const char *provider,
                       const char *endpoint, const char *model,
@@ -434,8 +436,6 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
       "  except Exception as e: print(f'SimpleX Chat error: {e}')\n"
       "  sys.exit(0)\n"
       "k = os.environ.get(key_spec, '') if key_spec else ''\n"
-      "if not k and key_spec not in ('OPENAI_API_KEY', 'ANTHROPIC_API_KEY', "
-      "'OPENCODE_API_KEY'): k = key_spec\n"
       "if mode == 'opencode-go' and not k:\n"
       "  try: k = json.load(open(os.path.expanduser("
       "'~/.local/share/opencode/auth.json'))).get('opencode', {}).get('key', "
@@ -534,6 +534,14 @@ turbo_c_ed_http_start(TurboCJob *job, const char *provider,
                                : is_opencode_go ? "OPENCODE_API_KEY"
                                : is_anthropic   ? "ANTHROPIC_API_KEY"
                                                 : "OPENAI_API_KEY";
+    /* The configured value is an environment-variable NAME, strictly. When it
+     * does not currently name a set variable, refuse before any spawn so a
+     * pasted literal key never travels in this child's argv. Browser stubs
+     * never spawn and keep their unsupported outcome. */
+#ifndef TURBO_C_NO_HOST
+    if (api_key_env && api_key_env[0] && !getenv(api_key_env))
+      return TURBO_C_INVALID_ARGUMENT;
+#endif
     char *py_args[] = {(char *)mode_str, (char *)resolved_ep,
                        (char *)resolved_mod, (char *)resolved_key,
                        (char *)prompt};

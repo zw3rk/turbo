@@ -370,7 +370,8 @@ static int aux_spawners_(void) {
   CHECK(lstat("/tmp/timui-ed-data", &st) < 0 && errno == ENOENT);
 
   /* 2. HTTP spawner: cli:<bin> routing, IDLE/argument validation,
-   * loopback connection failure and shell-injection resistance */
+   * loopback connection failure, shell-injection resistance and the API-key
+   * environment-name gate */
   {
     char cli_ep[4096];
     int n_cli = snprintf(cli_ep, sizeof cli_ep, "cli:%s", self);
@@ -388,15 +389,75 @@ static int aux_spawners_(void) {
   }
   CHECK(mkdtemp(aux_dir));
   (void)unlink("/tmp/timui-injected");
+  CHECK(setenv("TIMUI_TURBO_TEST_KEY", "set-before-injection", 1) == 0);
   CHECK(turbo_c_ed_http_start(
             &job, "openai", "http://127.0.0.1:1/v1/chat/completions",
-            "gpt;$(touch /tmp/timui-injected)",
-            "KEY;$(touch /tmp/timui-injected)", "hello injection test", options,
-            clock_()) == TURBO_C_OK);
+            "gpt;$(touch /tmp/timui-injected)", "TIMUI_TURBO_TEST_KEY",
+            "hello injection test", options, clock_()) == TURBO_C_OK);
   CHECK(wait_(&job) == 0 && job.outcome == TURBO_C_JOB_EXITED &&
         job.exit_code != 0);
   CHECK(lstat("/tmp/timui-injected", &st) < 0 && errno == ENOENT);
   CHECK(turbo_c_job_release(&job) == TURBO_C_OK);
+
+  /* The API Key field is an environment-variable NAME, strictly. A value that
+   * names no currently set variable refuses the query before any spawn, so a
+   * pasted literal key never travels in a child argv; the env-name form with
+   * the variable set still spawns and argv carries the name, never the
+   * resolved secret. */
+  CHECK(unsetenv("TIMUI_TURBO_TEST_KEY") == 0);
+  CHECK(turbo_c_ed_http_start(
+            &job, "openai", "http://127.0.0.1:1/v1/chat/completions",
+            "gpt-test", "TIMUI_TURBO_TEST_KEY", "hello missing key test",
+            options, clock_()) == TURBO_C_INVALID_ARGUMENT);
+  CHECK(job.state == TURBO_C_JOB_IDLE && job.pid == 0);
+  CHECK(turbo_c_job_release(&job) == TURBO_C_OK);
+  {
+    /* Own PATH-prepend directory: the debugger lane later prepends aux_dir
+     * itself and must still resolve the real python3 launcher. */
+    char fake_py_dir[512], fake_py_path[512];
+    n = snprintf(fake_py_dir, sizeof fake_py_dir, "%s/pybin", aux_dir);
+    CHECK(n > 0 && (size_t)n < sizeof fake_py_dir &&
+          mkdir(fake_py_dir, 0700) == 0);
+    n = snprintf(fake_py_path, sizeof fake_py_path, "%s/python3", fake_py_dir);
+    CHECK(n > 0 && (size_t)n < sizeof fake_py_path);
+    fd = open(fake_py_path, O_WRONLY | O_CREAT | O_TRUNC, 0700);
+    CHECK(fd >= 0);
+    {
+      const char py_argv_dump[] =
+          "#!/bin/sh\n"
+          "for a in \"$@\"; do printf 'ARG:%s\\n' \"$a\"; done\n";
+      CHECK(write(fd, py_argv_dump, sizeof py_argv_dump - 1u) ==
+            (ssize_t)(sizeof py_argv_dump - 1u));
+      CHECK(close(fd) == 0);
+    }
+    old_path = getenv("PATH");
+    if (old_path) {
+      n = snprintf(saved_path, sizeof saved_path, "%s", old_path);
+      CHECK(n > 0 && (size_t)n < sizeof saved_path);
+      n = snprintf(new_path, sizeof new_path, "%s:%s", fake_py_dir, old_path);
+      CHECK(n > 0 && (size_t)n < sizeof new_path);
+    } else {
+      saved_path[0] = '\0';
+      n = snprintf(new_path, sizeof new_path, "%s", fake_py_dir);
+      CHECK(n > 0 && (size_t)n < sizeof new_path);
+    }
+    CHECK(setenv("PATH", new_path, 1) == 0);
+    CHECK(setenv("TIMUI_TURBO_TEST_KEY", "never-in-argv-secret", 1) == 0);
+    CHECK(turbo_c_ed_http_start(
+              &job, "openai", "http://127.0.0.1:1/v1/chat/completions",
+              "gpt-test", "TIMUI_TURBO_TEST_KEY", "hello env name test",
+              options, clock_()) == TURBO_C_OK);
+    CHECK(wait_(&job) == 0 && job.outcome == TURBO_C_JOB_EXITED &&
+          job.exit_code == 0);
+    CHECK(strstr(job.output, "ARG:TIMUI_TURBO_TEST_KEY\n"));
+    CHECK(!strstr(job.output, "never-in-argv-secret"));
+    CHECK(turbo_c_job_release(&job) == TURBO_C_OK);
+    if (saved_path[0])
+      CHECK(setenv("PATH", saved_path, 1) == 0);
+    else
+      CHECK(unsetenv("PATH") == 0);
+    CHECK(unsetenv("TIMUI_TURBO_TEST_KEY") == 0);
+  }
 
   /* 3. Debugger spawner: validates $CC via turbo_c_command_parse,
    * executes fake lldb from PATH on valid C source */

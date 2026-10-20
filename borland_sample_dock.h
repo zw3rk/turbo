@@ -806,7 +806,20 @@ static FILE *sample_ed_config_open_(const char *mode) {
 }
 
 static void sample_ed_config_save_(SampleApp *app) {
-  FILE *fp = sample_ed_config_open_("w");
+  FILE *fp;
+  /* The API Key field is an environment-variable NAME, strictly: a value that
+   * does not currently name a set variable is cleared with a warning and is
+   * never persisted. */
+  if (app->ed.key_env[0] && !getenv(app->ed.key_env)) {
+    char warn[sizeof app->ed.key_env + 64u];
+    (void)snprintf(warn, sizeof warn,
+                   "API key environment variable '%s' is not set; key_env "
+                   "cleared.",
+                   app->ed.key_env);
+    app->ed.key_env[0] = '\0';
+    sample_msg_and_log_(app, warn, false);
+  }
+  fp = sample_ed_config_open_("w");
   if (!fp)
     return;
   fprintf(fp, "provider=%s\nendpoint=%s\nmodel=%s\nkey_env=%s\nborders=%d\n",
@@ -1102,16 +1115,32 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
         &app->ed.job, app->ed.provider, app->ed.endpoint, app->ed.model,
         app->ed.key_env, prompt, opt, timui_now_ms());
     if (res != TURBO_C_OK) {
-      app->ed.len = sample_copy_str_(
-          app->ed.text, sizeof app->ed.text,
-          res == TURBO_C_UNSUPPORTED
-              ? "This preview has no network helper."
-              : "Failed to start Ed query. Check configuration or opencode.");
+      /* A configured key_env that names no set variable refused before any
+       * spawn; surface the expected name instead of the generic failure. */
+      int key_missing = res == TURBO_C_INVALID_ARGUMENT && app->ed.key_env[0] &&
+                        getenv(app->ed.key_env) == NULL;
+      if (key_missing) {
+        char key_err[128];
+        (void)snprintf(key_err, sizeof key_err,
+                       "API key environment variable '%s' is not set.",
+                       app->ed.key_env);
+        app->ed.len =
+            sample_copy_str_(app->ed.text, sizeof app->ed.text, key_err);
+      } else {
+        app->ed.len = sample_copy_str_(
+            app->ed.text, sizeof app->ed.text,
+            res == TURBO_C_UNSUPPORTED
+                ? "This preview has no network helper."
+                : "Failed to start Ed query. Check configuration or opencode.");
+      }
       sample_ed_push_turn_(app, SAMPLE_ED_ROLE_ASSISTANT, app->ed.text,
                            app->ed.len);
-      sample_log_message_(app, res == TURBO_C_UNSUPPORTED
-                                   ? "This preview has no network helper."
-                                   : "Ed: failed to start query");
+      if (key_missing)
+        sample_log_message_(app, app->ed.text);
+      else
+        sample_log_message_(app, res == TURBO_C_UNSUPPORTED
+                                     ? "This preview has no network helper."
+                                     : "Ed: failed to start query");
       if (res == TURBO_C_UNSUPPORTED)
         sample_message_(app, "This preview has no network helper.", true);
       if (app->run_supported)

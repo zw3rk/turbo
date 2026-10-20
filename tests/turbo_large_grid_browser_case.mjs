@@ -79,6 +79,14 @@ function assertRestingWindowFits(result, label) {
 export async function checkTurboLargeGrid(browser, base) {
   const context = await browser.newContext({ viewport: { width: 1200, height: 800 }, deviceScaleFactor: 2 });
   try {
+    await context.addInitScript(() => {
+      let ratio = window.devicePixelRatio;
+      Object.defineProperty(window, "devicePixelRatio", { configurable: true, get: () => ratio });
+      Object.defineProperty(window, "__setTestDevicePixelRatio", { value: value => {
+        ratio = value;
+        window.dispatchEvent(new Event("resize"));
+      } });
+    });
     const page = await context.newPage();
     const response = await page.goto(`${base}/turbo/?test=1`, { waitUntil: "domcontentloaded", timeout: timeoutMs });
     assert.equal(response?.status(), 200, "Turbo preview page responds successfully");
@@ -111,39 +119,58 @@ export async function checkTurboLargeGrid(browser, base) {
     assert.equal(regrown.inputDebt, false, "growing leaves no C input debt");
 
     const accepted = regrown.geometry;
+    await page.evaluate(() => window.__setTestDevicePixelRatio(1));
+    await page.waitForFunction(() => window.__turboPreview.ready && window.devicePixelRatio === 1 &&
+      window.__turboPreview.snapshotGeneration > 0, null, { timeout: timeoutMs, polling: "raf" });
     await page.locator("#screen").evaluate(node => { node.style.width = "8500px"; });
+    await page.waitForFunction(cols => window.__turboPreview.geometry.cols > cols, accepted.cols,
+      { timeout: timeoutMs, polling: "raf" });
+    const wideAccepted = await page.evaluate(() => ({ geometry: window.__turboPreview.geometry,
+      canvas: { width: document.querySelector("#terminal").width, height: document.querySelector("#terminal").height },
+      document: window.__turboPreview.probe().document }));
+    const generationBeforeDprRefusal = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
+    await page.evaluate(() => window.__setTestDevicePixelRatio(2));
     await page.waitForFunction(() => {
       const status = document.querySelector("#status");
       return !status.hidden && status.classList.contains("notice") && status.textContent.includes("too large to render safely");
     }, null, { timeout: timeoutMs, polling: "raf" });
     const refusedCanvas = await page.evaluate(() => ({ geometry: window.__turboPreview.geometry,
+      canvas: { width: document.querySelector("#terminal").width, height: document.querySelector("#terminal").height },
       document: window.__turboPreview.probe().document, inputDebt: window.__turboPreview.probe().input.debt,
-      pendingBytes: window.__turboPreview.pendingBytes }));
-    assert.deepEqual(refusedCanvas.geometry, accepted, "DPR-scaled canvas-axis over-budget geometry preserves the accepted mapping");
+      pendingBytes: window.__turboPreview.pendingBytes, generation: window.__turboPreview.snapshotGeneration }));
+    assert.deepEqual(refusedCanvas.geometry, wideAccepted.geometry, "DPR-scaled canvas-axis refusal preserves the accepted cell mapping");
+    assert.deepEqual(refusedCanvas.canvas, wideAccepted.canvas, "DPR refusal preserves the previous canvas backing dimensions");
+    assert.ok(refusedCanvas.generation > generationBeforeDprRefusal, "the accepted frame continues rendering after DPR refusal");
     assert.equal(refusedCanvas.document, documentBefore, "DPR-scaled canvas refusal preserves the C source");
     assert.equal(refusedCanvas.inputDebt, false, "DPR-scaled canvas refusal leaves no C input debt");
     assert.equal(refusedCanvas.pendingBytes, 0, "DPR-scaled canvas refusal emits no terminal bytes");
 
     const previousLimitNotice = await page.locator("#status").textContent();
+    const beforeGridRefusalGeneration = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
     await page.locator("#screen").evaluate(node => { node.style.width = "50000px"; });
-    await page.waitForFunction(previousNotice => {
+    await page.waitForFunction(({ previousNotice, generation }) => {
       const status = document.querySelector("#status");
-      return !status.hidden && status.classList.contains("notice") && status.textContent !== previousNotice &&
-        status.textContent.includes("too large to render safely");
-    }, previousLimitNotice, { timeout: timeoutMs, polling: "raf" });
+      return !status.hidden && status.classList.contains("notice") && status.textContent === previousNotice &&
+        window.__turboPreview.snapshotGeneration > generation;
+    }, { previousNotice: previousLimitNotice, generation: beforeGridRefusalGeneration }, { timeout: timeoutMs, polling: "raf" });
     const refused = await page.evaluate(() => ({
       geometry: window.__turboPreview.geometry,
       document: window.__turboPreview.probe().document,
       inputDebt: window.__turboPreview.probe().input.debt,
       pendingBytes: window.__turboPreview.pendingBytes,
     }));
-    assert.deepEqual(refused.geometry, accepted, "over-budget geometry preserves the last accepted cell mapping");
+    assert.deepEqual(refused.geometry, wideAccepted.geometry, "over-budget geometry preserves the last accepted cell mapping");
     assert.equal(refused.document, documentBefore, "over-budget geometry preserves the C source");
     assert.equal(refused.inputDebt, false, "over-budget geometry leaves no C input debt");
     assert.equal(refused.pendingBytes, 0, "over-budget geometry produces no terminal input bytes");
 
     await page.locator("#screen").evaluate(node => { node.style.width = ""; });
-    await page.waitForFunction(() => document.querySelector("#status").hidden, null, { timeout: timeoutMs, polling: "raf" });
+    await page.evaluate(() => window.__setTestDevicePixelRatio(2));
+    await page.waitForFunction(size => window.__turboPreview.ready &&
+      window.__turboPreview.geometry.cols === size.cols && window.__turboPreview.geometry.rows === size.rows,
+    accepted, { timeout: timeoutMs, polling: "raf" });
+    await page.waitForFunction(() => document.querySelector("#status").hidden, null,
+      { timeout: timeoutMs, polling: "raf" });
     const final = await page.evaluate(() => ({ geometry: window.__turboPreview.geometry, document: window.__turboPreview.probe().document }));
     assert.deepEqual(final.geometry, accepted, "returning under the grid budget retains the accepted viewport mapping");
     assert.equal(final.document, documentBefore, "returning under the grid budget preserves the C source");

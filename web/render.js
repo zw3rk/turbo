@@ -115,8 +115,10 @@ export function createTerminalRenderer({ canvas, screen, textarea, report, onRes
   const measure = () => {
     context.font = `${fontSize}px ${fontFamily}`;
     const metrics = context.measureText("M");
-    cellWidth = metrics.width || 9.6;
-    cellHeight = Math.ceil((metrics.actualBoundingBoxAscent || 12) + (metrics.actualBoundingBoxDescent || 4) + 3);
+    return {
+      cellWidth: metrics.width || 9.6,
+      cellHeight: Math.ceil((metrics.actualBoundingBoxAscent || 12) + (metrics.actualBoundingBoxDescent || 4) + 3)
+    };
   };
   const setTextareaPosition = () => {
     if (!snapshot?.cursor.visible || !mapping()) return;
@@ -202,26 +204,43 @@ export function createTerminalRenderer({ canvas, screen, textarea, report, onRes
     setTextareaPosition();
   };
   const remeasure = () => {
-    measure();
+    const measured = measure();
     const rect = screen.getBoundingClientRect();
     const availableWidth = screen.clientWidth;
     const availableHeight = screen.clientHeight;
     if (rect.width <= 0 || rect.height <= 0 || availableWidth <= 0 || availableHeight <= 0) return;
     const nextDpr = Math.max(1, window.devicePixelRatio || 1);
     if (nextDpr !== dpr) watchDpr(nextDpr);
-    const cols = Math.max(minCols, Math.floor(availableWidth / cellWidth));
-    const rows = Math.max(minRows, Math.floor(availableHeight / cellHeight));
+    const cols = Math.max(minCols, Math.floor(availableWidth / measured.cellWidth));
+    const rows = Math.max(minRows, Math.floor(availableHeight / measured.cellHeight));
     requested = { cols, rows };
-    canvas.style.minWidth = `${Math.round(minCols * cellWidth * dpr) / dpr}px`;
-    canvas.style.minHeight = `${Math.round(minRows * cellHeight * dpr) / dpr}px`;
-    if (!canvasSizeWithinBudget(cols, rows, cellWidth, cellHeight, dpr)) {
+    const candidate = { ...measured, dpr: nextDpr };
+    if (!canvasSizeWithinBudget(cols, rows, candidate.cellWidth, candidate.cellHeight, candidate.dpr)) {
       report("This view is too large to render safely. Make the window smaller or zoom in; the previous editor size remains active.");
       return;
     }
-    dpr = nextDpr;
-    if (cols === accepted.cols && rows === accepted.rows) { if (snapshot) draw(snapshot); return; }
+    const applyGeometry = () => {
+      cellWidth = candidate.cellWidth;
+      cellHeight = candidate.cellHeight;
+      dpr = candidate.dpr;
+      canvas.style.minWidth = `${Math.round(minCols * cellWidth * dpr) / dpr}px`;
+      canvas.style.minHeight = `${Math.round(minRows * cellHeight * dpr) / dpr}px`;
+    };
+    if (cols === accepted.cols && rows === accepted.rows) {
+      if (snapshot) {
+        const previous = { cellWidth, cellHeight, dpr };
+        applyGeometry();
+        try { draw(snapshot); }
+        catch (error) {
+          cellWidth = previous.cellWidth; cellHeight = previous.cellHeight; dpr = previous.dpr;
+          try { draw(snapshot); } catch {}
+          report(`The view could not be redrawn safely. ${error.message || "The previous editor size remains active."}`);
+        }
+      } else applyGeometry();
+      return;
+    }
     onResize(cols, rows, (ok) => {
-      if (ok) { accepted = { cols, rows }; snapshot = null; }
+      if (ok) { applyGeometry(); accepted = { cols, rows }; snapshot = null; }
       else report("The terminal could not be resized. Continuing at the previous size.");
     });
   };

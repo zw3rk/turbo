@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
 
-import { createTerminalRenderer, readSnapshot } from "./render.js?v=20261020.7";
-import { openWorkspaceStorage } from "./storage.js?v=20261020.7";
-import { createTerminalLinks } from "./links.js?v=20261020.7";
+import { createTerminalRenderer, readSnapshot } from "./render.js?v=20261020.8";
+import { openWorkspaceStorage } from "./storage.js?v=20261020.8";
+import { createTerminalLinks } from "./links.js?v=20261020.8";
 
 const screen = document.querySelector("#screen");
 const canvas = document.querySelector("#terminal");
@@ -13,7 +13,7 @@ const restart = document.querySelector("#restart");
 const expandButton = document.querySelector("#fullscreen");
 const windowElement = document.querySelector(".window");
 const sessionNote = document.querySelector("#session-note");
-const assetRevision = "20261020.7";
+const assetRevision = "20261020.8";
 
 let modulePromise;
 let moduleInstance;
@@ -277,6 +277,12 @@ function exposeTestProbe() {
     pendingBytes: { enumerable: true, get: () => input?.pendingBytes ?? 0 },
     geometry: { enumerable: true, get: () => renderer?.acceptedSize ?? null },
     snapshotGeneration: { enumerable: true, get: () => snapshotGeneration },
+    cursor: { enumerable: true, get: () => {
+      if (!testFrame || !live || !renderer.mappingReady) return null;
+      const { x, y, visible } = testFrame.cursor;
+      // Fresh values from the published C frame; cell uses screen-content CSS coordinates.
+      return { x, y, visible, generation: testFrame.generation, cell: renderer.cellRect(x, y) };
+    } },
     screen: { enumerable: true, get: () => {
       if (!testFrame || !live || !renderer.mappingReady) return null;
       return Array.from({ length: testFrame.rows }, (_, row) =>

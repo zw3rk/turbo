@@ -21,6 +21,7 @@ body { background: radial-gradient(ellipse at 50% 35%, #3b3c40, #222326 72%); }
 }
 .titlebar {
   flex: 0 0 28px; display: grid; grid-template-columns: 1fr auto 1fr;
+  grid-template-rows: minmax(0, 1fr);
   align-items: center; padding: 0 10px; color: #292a2d;
   background: linear-gradient(#ececee, #d6d6d9); border-bottom: 1px solid #aaa;
   user-select: none;
@@ -33,6 +34,8 @@ body { background: radial-gradient(ellipse at 50% 35%, #3b3c40, #222326 72%); }
 .light-yellow { background: #febc2e; }
 .light-green {
   justify-self: end; padding: 0; cursor: pointer; background: #28c840;
+  -webkit-appearance: none; appearance: none; display: block; margin: 0;
+  min-width: 12px; min-height: 12px; line-height: 0;
   box-shadow: inset 0 0 0 1px #168d29;
 }
 .light-green:disabled { cursor: not-allowed; filter: grayscale(1); opacity: .48; }
@@ -41,6 +44,7 @@ body { background: radial-gradient(ellipse at 50% 35%, #3b3c40, #222326 72%); }
   flex: 0 0 auto; margin: 0; padding: 5px 10px; color: #e7e7ff;
   background: #10105f; font: 11px/1.3 -apple-system, sans-serif;
 }
+.session-note.is-warning { color: #fff4d6; background: #684000; border-bottom: 1px solid #d09b37; }
 .screen {
   flex: 1 1 auto; min-height: 0; position: relative; overflow: auto;
   background: #0000aa; outline: none;
@@ -73,6 +77,11 @@ canvas { display: block; background: #0000aa; image-rendering: auto; }
   border: 0; border-radius: 0; box-shadow: none;
 }
 .window.is-maximized .session-note { display: none; }
+.window.is-maximized .session-note.is-warning {
+  position: absolute; z-index: 3; inset: auto 12px 12px; display: block;
+  max-width: calc(100% - 24px); border: 1px solid #d09b37; border-radius: 5px;
+  box-shadow: 0 2px 8px #0008;
+}
 .window.is-maximized .titlebar {
   position: absolute; z-index: 3; inset: 0 0 auto; transform: translateY(-100%);
   height: 28px; min-height: 28px;

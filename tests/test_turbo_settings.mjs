@@ -154,6 +154,7 @@ test("absence does not save seeded defaults and unrelated writes do not persist"
   const storage = new MemoryStorage();
   const controller = open(FS, storage);
   assert.equal(storage.value, null);
+  assert.equal(controller.status.warning, false, "normal local-save availability is not a warning state");
   assert.equal(FS.text(ED_CONFIG_PATH), config({ keyEnv: "SESSION_KEY" }));
   FS.mkdir("/workspace");
   FS.writeFile("/workspace/note.txt", "hello");
@@ -161,6 +162,12 @@ test("absence does not save seeded defaults and unrelated writes do not persist"
   assert.notEqual(FS.writeFile, original, "the settings hook is installed after initialization");
   controller.dispose();
   assert.equal(FS.writeFile, original, "dispose restores only the installed wrapper");
+
+  const unavailable = open(new MemoryFS(), null);
+  assert.equal(unavailable.status.kind, "session");
+  assert.equal(Object.hasOwn(unavailable.status, "warning"), false,
+    "unavailable local storage remains a visible warning state");
+  unavailable.dispose();
 });
 
 test("corrupt, malformed, secret-bearing, and oversized records are not partially restored or overwritten", () => {
@@ -238,6 +245,39 @@ test("external storage changes cancel failed-save retries but a later explicit s
   assert.equal(JSON.parse(storage.value).settings.provider, "explicit",
     "a new explicit settings write can win after the external record is observed");
   controller.dispose();
+});
+
+test("localStorage clear cancels failed retries, while sessionStorage clear is unrelated", () => {
+  const clearedFS = new MemoryFS();
+  clearedFS.seed(ED_CONFIG_PATH, config());
+  const clearedStorage = new MemoryStorage();
+  clearedStorage.value = record(preferences);
+  const clearedEvents = new Events();
+  const cleared = open(clearedFS, clearedStorage, { eventTarget: clearedEvents });
+  clearedStorage.failWrite = true;
+  clearedFS.writeFile(ED_CONFIG_PATH, config({ provider: "failed-before-clear" }));
+  clearedStorage.value = null;
+  clearedEvents.dispatch({ key: null, newValue: null, storageArea: clearedStorage });
+  clearedStorage.failWrite = false;
+  assert.equal(cleared.flush(), true);
+  assert.equal(clearedStorage.value, null, "localStorage.clear does not resurrect the failed pending snapshot");
+  clearedFS.writeFile(ED_CONFIG_PATH, config({ provider: "explicit-after-clear" }));
+  assert.equal(JSON.parse(clearedStorage.value).settings.provider, "explicit-after-clear");
+  cleared.dispose();
+
+  const otherFS = new MemoryFS();
+  otherFS.seed(ED_CONFIG_PATH, config());
+  const otherStorage = new MemoryStorage();
+  otherStorage.value = record(preferences);
+  const otherEvents = new Events();
+  const other = open(otherFS, otherStorage, { eventTarget: otherEvents });
+  otherStorage.failWrite = true;
+  otherFS.writeFile(ED_CONFIG_PATH, config({ provider: "pending-local" }));
+  otherEvents.dispatch({ key: null, newValue: null, storageArea: {} });
+  otherStorage.failWrite = false;
+  assert.equal(other.flush(), true, "sessionStorage.clear does not cancel the localStorage retry");
+  assert.equal(JSON.parse(otherStorage.value).settings.provider, "pending-local");
+  other.dispose();
 });
 
 test("close captures path before close, preserves return and errors, and does not recurse on readFile", () => {

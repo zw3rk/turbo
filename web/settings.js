@@ -180,7 +180,7 @@ function ensureConfigParents(FS) {
 
 function defaultStatus(storageAvailable) {
   return storageAvailable
-    ? { kind: "session", message: "Ed preferences will be saved on this device after you save them." }
+    ? { kind: "session", message: "Ed preferences will be saved on this device after you save them.", warning: false }
     : { kind: "session", message: "Ed preferences stay in this session because local storage is unavailable." };
 }
 
@@ -269,9 +269,15 @@ export function openSettingsStorage({
   }
 
   function onStorageEvent(event) {
-    if (!alive || event?.key !== SETTINGS_STORAGE_KEY) return;
+    if (!alive || (event?.key !== SETTINGS_STORAGE_KEY && event?.key !== null) ||
+        (event.storageArea && event.storageArea !== storage)) return;
     if (suspended) return;
     dirty = false;
+    if (event.key === null) {
+      storageBlocked = false;
+      setStatus({ kind: "session", message: "Saved Ed preferences were cleared in another session; reload to use defaults." });
+      return;
+    }
     if (event.newValue !== null) {
       try { decodeRecord(event.newValue); }
       catch (error) {

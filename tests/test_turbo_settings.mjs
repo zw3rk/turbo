@@ -216,6 +216,30 @@ test("invalid saved config and storage quota preserve the previous record", () =
   controller.dispose();
 });
 
+test("external storage changes cancel failed-save retries but a later explicit save wins", () => {
+  const FS = new MemoryFS();
+  FS.seed(ED_CONFIG_PATH, config());
+  const storage = new MemoryStorage();
+  storage.value = record(preferences);
+  const events = new Events();
+  const controller = open(FS, storage, { eventTarget: events });
+  storage.failWrite = true;
+  FS.writeFile(ED_CONFIG_PATH, config({ provider: "unsaved-local" }));
+  assert.equal(controller.status.kind, "error");
+
+  const external = record({ provider: "external", endpoint: "https://external.test", model: "other", borders: false });
+  storage.value = external;
+  events.dispatch({ key: SETTINGS_STORAGE_KEY, newValue: external });
+  storage.failWrite = false;
+  assert.equal(controller.flush(), true);
+  assert.equal(storage.value, external, "automatic retry cannot overwrite the external record");
+
+  FS.writeFile(ED_CONFIG_PATH, config({ provider: "explicit" }));
+  assert.equal(JSON.parse(storage.value).settings.provider, "explicit",
+    "a new explicit settings write can win after the external record is observed");
+  controller.dispose();
+});
+
 test("close captures path before close, preserves return and errors, and does not recurse on readFile", () => {
   const FS = new MemoryFS();
   FS.seed(ED_CONFIG_PATH, config());
@@ -250,6 +274,20 @@ test("suspend and resume detect external changes without rehydrating or overwrit
   assert.equal(storage.value, external, "the resumed stale session cannot overwrite another session's record");
   assert.equal(controller.status.kind, "error");
   assert.match(controller.status.message, /changed while this session was suspended/);
+  controller.dispose();
+});
+
+test("a failed suspend read is not treated as a null storage baseline", () => {
+  const FS = new MemoryFS();
+  const storage = new MemoryStorage();
+  const controller = open(FS, storage);
+  storage.failRead = true;
+  controller.suspend();
+  storage.failRead = false;
+  assert.equal(storage.value, null);
+  assert.equal(controller.resume(), false);
+  assert.equal(controller.status.kind, "error");
+  assert.match(controller.status.message, /could not be checked while this session was suspended/);
   controller.dispose();
 });
 

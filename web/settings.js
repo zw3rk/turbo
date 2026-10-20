@@ -205,6 +205,7 @@ export function openSettingsStorage({
   let conflict = false;
   let storageBlocked = false;
   let suspendRaw = null;
+  let suspendBaselineValid = false;
   let reading = false;
   let wrappers = null;
   const removers = [];
@@ -270,6 +271,7 @@ export function openSettingsStorage({
   function onStorageEvent(event) {
     if (!alive || event?.key !== SETTINGS_STORAGE_KEY) return;
     if (suspended) return;
+    dirty = false;
     if (event.newValue !== null) {
       try { decodeRecord(event.newValue); }
       catch (error) {
@@ -341,12 +343,21 @@ export function openSettingsStorage({
       if (!alive || suspended) return;
       persistCurrent();
       suspended = true;
-      try { suspendRaw = storageGet(); }
-      catch (error) { notifyError(error); suspendRaw = null; }
+      suspendBaselineValid = false;
+      try {
+        suspendRaw = storageGet();
+        suspendBaselineValid = readable;
+      } catch (error) { notifyError(error); suspendRaw = null; }
     },
     resume() {
       if (!alive || !suspended) return !conflict;
       suspended = false;
+      if (!suspendBaselineValid) {
+        conflict = true;
+        storageBlocked = true;
+        setStatus({ kind: "error", message: "Saved Ed preferences could not be checked while this session was suspended; reload before saving." });
+        return false;
+      }
       let current;
       try { current = storageGet(); }
       catch (error) { notifyError(error); storageBlocked = true; conflict = true; return false; }
@@ -356,6 +367,7 @@ export function openSettingsStorage({
         setStatus({ kind: "error", message: "Saved Ed preferences changed while this session was suspended; reload to use them." });
         return false;
       }
+      suspendBaselineValid = false;
       return true;
     },
     dispose() {

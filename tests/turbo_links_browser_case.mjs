@@ -16,6 +16,16 @@ async function boundedClose(context) {
   } finally { clearTimeout(timer); }
 }
 
+async function boundedEvaluate(locator, fn, label) {
+  let timer;
+  try {
+    return await Promise.race([
+      locator.evaluate(fn),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${label} exceeded ${timeoutMs} ms`)), timeoutMs); })
+    ]);
+  } finally { clearTimeout(timer); }
+}
+
 async function idle(page, label) {
   await page.waitForFunction(() => {
     const preview = window.__turboPreview;
@@ -58,33 +68,36 @@ export async function checkTurboLinks(browser, base) {
     assert.match(await link.getAttribute("aria-label"), /Apache/i, "anchor has an accessible label from the visible About text");
     const before = await link.boundingBox();
     assert.ok(before && before.width > 0 && before.height > 0, "link covers the snapped About text run");
-    const stableWhileFocused = await link.evaluate(async anchor => {
+    await page.bringToFront();
+    const stableWhileFocused = await boundedEvaluate(link, async anchor => {
       anchor.focus();
       const original = anchor;
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       return original.isConnected && document.activeElement === original;
-    });
+    }, "focused About link frame check");
     assert.equal(stableWhileFocused, true, "new frames preserve the focused anchor node");
 
     // Observe context pages because rel=noopener intentionally removes the
     // popup's relationship to its source page.
     const popupPromise = context.waitForEvent("page", { timeout: timeoutMs });
+    await page.bringToFront();
     await page.mouse.move(before.x + before.width / 2, before.y + before.height / 2);
     await page.mouse.down();
-    const stableDuringPress = await link.evaluate(async anchor => {
+    const stableDuringPress = await boundedEvaluate(link, async anchor => {
       const original = anchor;
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const rect = original.getBoundingClientRect();
       return original.isConnected && document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === original;
-    });
+    }, "pressed About link frame check");
     assert.equal(stableDuringPress, true, "new frames preserve the pressed anchor under the pointer");
     await page.mouse.up();
     const popup = await popupPromise;
     await popup.waitForURL(licenseUrl, { waitUntil: "domcontentloaded", timeout: timeoutMs });
-    assert.equal(await popup.opener(), null, "external link opens without retaining an opener reference");
+    assert.equal(await popup.evaluate(() => window.opener === null), true, "external link has no DOM opener reference");
     assert.equal(new URL(popup.url()).hostname, "www.apache.org");
     assert.equal(await popup.title(), "License fixture", "click opens the URI through the context's safe local route");
     await popup.close();
+    await page.bringToFront();
     assert.equal(await page.evaluate(() => window.__turboPreview.probe().document), original, "opening the link leaves C source unchanged");
 
     await page.setViewportSize({ width: 1400, height: 900 });

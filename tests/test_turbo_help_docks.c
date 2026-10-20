@@ -255,7 +255,7 @@ static void help_native_(int width, int height) {
     assert(model.views[i].state.scroll_x < old_state.scroll_x);
     assert(model.views[i].state.scroll_y == old_state.scroll_y);
     old_state = model.views[i].state;
-    if (width >= 120) {
+    if (width >= 90) {
       x = frame.hscroll.x + frame.hscroll.w - 1;
       y = frame.hscroll.y;
       help_mouse_(app, 0, x, y, 'M');

@@ -190,9 +190,15 @@ export async function checkTurboHelpDocks(browser, base) {
     modal = state.windows.find(window => window.view_id !== sourceId);
     assert.ok(modal.scroll_x > xBeforeArrow,
       "clicking the visible scrollbar arrow advances Help horizontally");
+    const verticalBodyPoint = await cellPoint(page, modal.x + 3, modal.y + 3);
+    await page.mouse.move(verticalBodyPoint.x, verticalBodyPoint.y);
     const xBeforeVertical = modal.scroll_x;
+    const verticalGeneration = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
     await page.mouse.wheel(0, 120);
     await waitIdle(page, "ordinary vertical wheel");
+    await page.waitForFunction(previous =>
+      window.__turboPreview?.snapshotGeneration > previous, verticalGeneration,
+    { timeout: timeoutMs, polling: "raf" });
     state = await probe(page);
     modal = state.windows.find(window => window.view_id !== sourceId);
     assert.equal(modal.scroll_x, xBeforeVertical,

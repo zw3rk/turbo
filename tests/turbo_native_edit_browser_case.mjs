@@ -187,7 +187,10 @@ async function replayNativeTrace(browser, base, mode) {
       }
     }
     const expected = expectedDocument(original, mode, "가나1", consumed);
-    assert.equal(expected, `가나1${original.slice(3)}`,
+    const expectedConsumed = mode === "insert" ? 0 : 3;
+    const expectedTail = mode === "insert" ? original : original.slice(3);
+    assert.equal(consumed, expectedConsumed, `${mode}: native run consumes only its owned original span`);
+    assert.equal(expected, `가나1${expectedTail}`,
       `${mode}: native replacement run leaves the correct original tail`);
     const final = await bounded(page.evaluate(() => window.__turboPreview.probe()), `${mode} final state`);
     assert.equal(final.document, expected, `${mode}: committed Korean text appears once with the untouched original suffix`);

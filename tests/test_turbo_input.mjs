@@ -149,6 +149,16 @@ test("ordinary textarea input is forwarded once as a native edit packet", () => 
   assert.equal(f.bridge.pendingBytes, 0);
 });
 
+test("native insertText prefix growth stays an insertion for overwrite semantics", () => {
+  const f = fixture();
+  nativeInput(f, "insertText", "a", "a");
+  nativeInput(f, "insertText", "b", "ab");
+  assert.deepEqual(f.accepted.map(packet => [...packet]), [
+    [...encodeNativeEdit({ runId: 1, sequence: 1, kind: NATIVE_EDIT_INSERT, oldValue: "", newValue: "a" })],
+    [...encodeNativeEdit({ runId: 1, sequence: 2, kind: NATIVE_EDIT_INSERT, oldValue: "a", newValue: "ab" })],
+  ]);
+});
+
 test("native replacement uses the actual textarea value, even when input data is null", () => {
   const f = fixture();
   nativeInput(f, "insertText", "w", "w");
@@ -163,6 +173,39 @@ test("native replacement uses the actual textarea value, even when input data is
     [...encodeNativeEdit({ runId: 1, sequence: 1, kind: NATIVE_EDIT_INSERT, oldValue: "", newValue: "w" })],
     [...encodeNativeEdit({ runId: 1, sequence: 2, kind: NATIVE_EDIT_REPLACE, oldValue: "w", newValue: "word" })],
   ]);
+});
+
+test("native values each honor their codec limit even when the packet exceeds it", () => {
+  const f = fixture();
+  const oldValue = "a".repeat(40000);
+  const newValue = `${"a".repeat(39999)}b`;
+  nativeInput(f, "insertText", oldValue, oldValue);
+  nativeInput(f, "insertReplacementText", null, newValue);
+  const expected = encodeNativeEdit({
+    runId: 1, sequence: 2, kind: NATIVE_EDIT_REPLACE, oldValue, newValue,
+  });
+  assert.ok(expected.length > 65536, "the valid packet is larger than either per-value limit");
+  assert.deepEqual([...f.accepted[1]], [...expected]);
+  assert.equal(f.bridge.pendingBytes, 0);
+});
+
+test("unsupported null-data deletion resets a retained proxy without appending its postvalue", () => {
+  const f = fixture();
+  nativeInput(f, "insertText", "abc", "abc");
+  const beforeDeletion = f.accepted.map(packet => [...packet]);
+  f.textarea.value = "ab";
+  f.textarea.setSelectionRange(2, 2);
+  f.textarea.dispatch("input", { inputType: "deleteContentBackward", data: null });
+  assert.deepEqual(f.accepted.map(packet => [...packet]), beforeDeletion,
+    "the whole retained textarea value is not misread as newly typed text");
+  assert.equal(f.textarea.value, "", "unsupported browser mutations clear the stale proxy");
+  assert.equal(f.bridge.pendingBytes, 0);
+  assert.match(f.messages.at(-1), /deleteContentBackward.*refused/);
+
+  nativeInput(f, "insertText", "n", "n");
+  assert.deepEqual(f.accepted.at(-1), encodeNativeEdit({
+    runId: 2, sequence: 1, kind: NATIVE_EDIT_INSERT, oldValue: "", newValue: "n",
+  }), "a fresh insert begins a new ownership run");
 });
 
 test("native text entered before the C view is ready is discarded instead of replayed", () => {
@@ -206,9 +249,9 @@ test("recorded Safari Korean unmarked edits replay as ordered transactions witho
     [NATIVE_EDIT_REPLACE, "ㄱ", "가"],
     [NATIVE_EDIT_REPLACE, "가", "간"],
     [NATIVE_EDIT_REPLACE, "간", "가"],
-    [NATIVE_EDIT_REPLACE, "가", "가나"],
+    [NATIVE_EDIT_INSERT, "가", "가나"],
     [NATIVE_EDIT_REPLACE, "가나", "가나"],
-    [NATIVE_EDIT_REPLACE, "가나", "가나1"],
+    [NATIVE_EDIT_INSERT, "가나", "가나1"],
   ];
   assert.equal(inputs.length, edits.length);
   assert.deepEqual(f.accepted.map(packet => [...packet]), edits.map(([kind, oldValue, newValue], index) => [

@@ -3,7 +3,6 @@
 
 import {
   encodeNativeEdit,
-  MAX_NATIVE_EDIT_BYTES,
   NATIVE_EDIT_INSERT,
   NATIVE_EDIT_REPLACE,
   validUnicodeScalars,
@@ -296,11 +295,11 @@ export function createTerminalInput({
 
     const sequence = run.sequence + 1;
     const oldValue = run.value;
-    const kind = first ? NATIVE_EDIT_INSERT : NATIVE_EDIT_REPLACE;
+    const appends = type === "insertText" && newValue.startsWith(oldValue) && newValue.length > oldValue.length;
+    const kind = first || appends ? NATIVE_EDIT_INSERT : NATIVE_EDIT_REPLACE;
     let packet;
     try {
       packet = encodeNativeEdit({ runId: run.runId, sequence, kind, oldValue, newValue });
-      if (packet.length > MAX_NATIVE_EDIT_BYTES) throw new RangeError("Native edit packet exceeds its size limit.");
     } catch (error) {
       rejectNativeRun(run.runId, error?.message || "Native text edit was refused.");
       return false;
@@ -426,7 +425,8 @@ export function createTerminalInput({
 
   function onInput(event) {
     const type = event.inputType || "";
-    const data = typeof event.data === "string" ? event.data : textarea.value;
+    const nativeTextType = type === "insertText" || type === "insertReplacementText";
+    const data = typeof event.data === "string" ? event.data : nativeTextType ? textarea.value : "";
     if (composing || event.isComposing) return;
     if (type === "insertCompositionText") {
       if (ignoreCompositionInput === data) {
@@ -463,6 +463,11 @@ export function createTerminalInput({
       else enqueue(encoded.bytes);
       resetNativeEdit();
       restoreFocus(wasFocused);
+      return;
+    }
+    if (nativeEdit) {
+      show(`Native input type ${type || "unknown"} was refused; the text edit was reset.`);
+      resetNativeEdit();
       return;
     }
     if (data) {

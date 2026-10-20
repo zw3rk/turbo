@@ -11,15 +11,16 @@ const DIR = 0o040755;
 const FILE = 0o100644;
 
 class FakeFS {
-  nodes = new Map([[WORKSPACE_ROOT, { mode: DIR }]]);
+  nodes = new Map([["/", { mode: DIR }], [WORKSPACE_ROOT, { mode: DIR }]]);
   cwd = "/";
   closeCount = 0;
+  readPaths = [];
   resolve(path) { return path.startsWith("/") ? path : `${this.cwd}/${path}`; }
   lstat(path) {
     path = this.resolve(path);
     const node = this.nodes.get(path);
     if (!node) { const error = new Error("missing"); error.code = "ENOENT"; throw error; }
-    return { mode: node.mode };
+    return { mode: node.mode, size: node.data?.byteLength ?? 0 };
   }
   isDir(mode) { return (mode & 0o170000) === 0o040000; }
   isFile(mode) { return (mode & 0o170000) === 0o100000; }
@@ -38,6 +39,7 @@ class FakeFS {
   }
   readFile(path) {
     path = this.resolve(path);
+    this.readPaths.push(path);
     const node = this.nodes.get(path);
     if (!node || node.mode !== FILE) throw new Error("not file");
     const bytes = node.data.slice();
@@ -48,7 +50,7 @@ class FakeFS {
   writeFile(path, data) {
     path = this.resolve(path);
     const slash = path.lastIndexOf("/");
-    if (!this.nodes.has(path.slice(0, slash))) throw new Error("missing parent");
+    if (!this.nodes.has(slash === 0 ? "/" : path.slice(0, slash))) throw new Error("missing parent");
     this.nodes.set(path, { mode: FILE, data: data instanceof Uint8Array ? data.slice() : new TextEncoder().encode(data) });
   }
   unlink(path) { path = this.resolve(path); if (!this.nodes.delete(path)) throw new Error("missing"); }
@@ -80,6 +82,27 @@ class MemoryLocks {
     try { return await callback({ name: "lock" }); }
     finally { this.held = false; }
   }
+}
+
+class DelayedSecondLocks {
+  held = false;
+  requests = 0;
+  pending = [];
+  async request(_name, _options, callback) {
+    this.requests++;
+    if (this.requests === 1) {
+      this.held = true;
+      try { return await callback({ name: "initial" }); }
+      finally { this.held = false; }
+    }
+    return new Promise((resolve, reject) => this.pending.push(async () => {
+      this.held = true;
+      try { resolve(await callback({ name: "delayed" })); }
+      catch (error) { reject(error); }
+      finally { this.held = false; }
+    }));
+  }
+  grant() { return this.pending.shift()?.(); }
 }
 
 class Events {
@@ -196,6 +219,12 @@ test("corrupt or conflicting records are rejected before workspace writes", asyn
     assert.equal(controller.status.kind, "error");
     controller.dispose();
   }
+  const unsupported = new MemoryStorage();
+  unsupported.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify({ version: 99, directories: [], files: [] }));
+  const readOnly = await openWorkspaceStorage({ FS: new FakeFS(), storage: unsupported, lockManager: null });
+  assert.equal(readOnly.status.kind, "error", "missing Web Locks must not hide corrupt-record diagnostics");
+  readOnly.dispose();
+
   const storage = new MemoryStorage();
   const conflicting = JSON.stringify({ version: 1, directories: [], files: [{ path: "blocked", data: "AQ==" }] });
   storage.setItem(WORKSPACE_STORAGE_KEY, conflicting);
@@ -215,6 +244,24 @@ test("symlinks prevent snapshots from being persisted", async () => {
   const controller = await openWorkspaceStorage({ FS, storage, lockManager: new MemoryLocks() });
   assert.equal(controller.status.kind, "error");
   assert.equal(storage.getItem(WORKSPACE_STORAGE_KEY), null);
+  controller.dispose();
+});
+
+test("writable files outside the workspace warn without disabling workspace saves", async () => {
+  const storage = new MemoryStorage();
+  const FS = seededFS();
+  FS.writeFile("/export.tmp", new Uint8Array([7]));
+  const controller = await openWorkspaceStorage({ FS, storage, lockManager: new MemoryLocks() });
+  FS.close({ path: "/export.tmp", flags: 1 });
+  assert.equal(controller.status.kind, "session");
+  assert.match(controller.status.message, /outside \/workspace/);
+  FS.rename("/export.tmp", "/export.c");
+  const before = storage.getItem(WORKSPACE_STORAGE_KEY);
+  FS.writeFile(`${WORKSPACE_ROOT}/saved.c`, new Uint8Array([8]));
+  await Promise.resolve();
+  assert.notEqual(storage.getItem(WORKSPACE_STORAGE_KEY), before);
+  assert.equal(controller.status.kind, "session");
+  assert.match(controller.status.message, /outside \/workspace/);
   controller.dispose();
 });
 
@@ -249,6 +296,44 @@ test("external changes while suspended and quota failures disable persistence", 
   assert.equal(failed.status.kind, "error");
   assert.match(failed.status.message, /storage may be full/);
   failed.dispose();
+});
+
+test("delayed lock grants are invalidated by suspend and dispose; concurrent resume is shared", async () => {
+  for (const invalidation of ["suspend", "dispose"]) {
+    const storage = new MemoryStorage();
+    const locks = new DelayedSecondLocks();
+    const controller = await openWorkspaceStorage({ FS: seededFS(), storage, lockManager: locks });
+    controller.suspend();
+    const first = controller.resume();
+    const second = controller.resume();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(locks.requests, 2, "concurrent resume requests share one lock attempt");
+    assert.equal(locks.pending.length, 1);
+    if (invalidation === "dispose") controller.dispose();
+    else controller.suspend();
+    const grant = locks.grant();
+    await grant;
+    assert.equal(await first, false);
+    assert.equal(await second, false);
+    assert.equal(locks.held, false, "a stale grant never retains the lock");
+    if (invalidation === "suspend") {
+      const resumed = controller.resume();
+      await new Promise(resolve => setImmediate(resolve));
+      const secondGrant = locks.grant();
+      assert.equal(await resumed, true);
+      controller.dispose();
+      await secondGrant;
+    }
+  }
+});
+
+test("oversized files are refused before readFile allocates their contents", async () => {
+  const FS = seededFS();
+  FS.writeFile(`${WORKSPACE_ROOT}/too-large.bin`, new Uint8Array(1024 * 1024 + 1));
+  const controller = await openWorkspaceStorage({ FS, storage: new MemoryStorage(), lockManager: new MemoryLocks() });
+  assert.equal(controller.status.kind, "error");
+  assert.equal(FS.readPaths.includes(`${WORKSPACE_ROOT}/too-large.bin`), false);
+  controller.dispose();
 });
 
 test("record validation enforces binary size and path grammar", () => {

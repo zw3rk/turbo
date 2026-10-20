@@ -129,8 +129,8 @@ function exists(FS, path) {
   }
 }
 
-function workspacePath(FS, path) {
-  if (typeof path !== "string" || !path) return false;
+function absolutePath(FS, path) {
+  if (typeof path !== "string" || !path) return null;
   const cwd = typeof FS.cwd === "function" ? FS.cwd() : typeof FS.cwd === "string" ? FS.cwd : "/";
   const parts = (path.startsWith("/") ? path : `${cwd}/${path}`).split("/");
   const normalized = [];
@@ -139,8 +139,18 @@ function workspacePath(FS, path) {
     if (part === "..") normalized.pop();
     else normalized.push(part);
   }
-  const absolute = `/${normalized.join("/")}`;
+  return `/${normalized.join("/")}`;
+}
+
+function workspacePath(FS, path) {
+  const absolute = absolutePath(FS, path);
+  if (!absolute) return false;
   return absolute === WORKSPACE_ROOT || absolute.startsWith(`${WORKSPACE_ROOT}/`);
+}
+
+function writableStream(stream) {
+  const access = Number.isInteger(stream?.flags) ? stream.flags & 3 : 0;
+  return access === 1 || access === 2;
 }
 
 function snapshotFS(FS) {
@@ -165,11 +175,16 @@ function snapshotFS(FS) {
         visit(child, path, depth + 1);
       } else if (kind === "file") {
         if (files.length >= MAX_FILES) throw new Error("Workspace exceeds the 64 file limit.");
+        if (!Number.isSafeInteger(stat.size) || stat.size < 0) throw new Error("Workspace file size could not be checked safely.");
+        if (stat.size > MAX_FILE_BYTES) throw new Error("A workspace file exceeds the 1 MiB limit.");
+        if (total + stat.size > MAX_TOTAL_BYTES) throw new Error("Workspace exceeds the 2 MiB total file limit.");
+        total += stat.size;
         const data = FS.readFile(child);
         if (!(data instanceof Uint8Array)) throw new Error("Workspace file could not be read as binary data.");
-        if (data.byteLength > MAX_FILE_BYTES) throw new Error("A workspace file exceeds the 1 MiB limit.");
-        total += data.byteLength;
-        if (total > MAX_TOTAL_BYTES) throw new Error("Workspace exceeds the 2 MiB total file limit.");
+        if (data.byteLength !== stat.size) throw new Error("Workspace file changed while it was being saved.");
+        if (data.byteLength > MAX_FILE_BYTES || total - stat.size + data.byteLength > MAX_TOTAL_BYTES) {
+          throw new Error("Workspace file data exceeded its validated size limits.");
+        }
         files.push({ path, data: data.slice() });
       } else {
         throw new Error("Workspace contains a symlink or unsupported file type.");
@@ -242,7 +257,11 @@ export async function openWorkspaceStorage({
   let lockHeld = false;
   let releaseHeldLock = null;
   let activeLockTask = null;
+  let lifecycleGeneration = 0;
+  let resumePromise = null;
+  let lockFailure = null;
   let lastAcceptedRaw = null;
+  let outsideWorkspaceSaved = false;
   const original = new Map();
   const setStatus = (kind, message) => {
     state = Object.freeze({ kind, message });
@@ -259,8 +278,22 @@ export async function openWorkspaceStorage({
     releaseHeldLock = null;
     release?.();
   };
-  async function acquireLock() {
+  const savedStatus = () => outsideWorkspaceSaved
+    ? setStatus("session", "Files saved outside /workspace stay in this browser session; workspace files are stored on this device.")
+    : setStatus("persistent", "Saved workspace files are stored on this device.");
+  const warnOutsideWorkspace = path => {
+    const absolute = absolutePath(FS, path);
+    if (!absolute || workspacePath(FS, path)) return;
+    let stat;
+    try { stat = exists(FS, absolute); } catch { return; }
+    if (stat && modeKind(FS, stat) === "file") {
+      outsideWorkspaceSaved = true;
+      setStatus("session", "Files saved outside /workspace stay in this browser session; workspace files are stored on this device.");
+    }
+  };
+  async function acquireLock(generation = lifecycleGeneration) {
     if (!locksAvailable) return false;
+    lockFailure = null;
     let resolveEntered;
     let entered = false;
     const enteredPromise = new Promise(resolve => { resolveEntered = resolve; });
@@ -269,12 +302,13 @@ export async function openWorkspaceStorage({
     try {
       task = Promise.resolve(lockManager.request(LOCK_NAME, { mode: "exclusive", ifAvailable: true }, async lock => {
         if (!lock) { signalEntered(false); return; }
+        if (!alive || generation !== lifecycleGeneration) { signalEntered(false); return; }
         lockHeld = true;
         await new Promise(resolve => { releaseHeldLock = resolve; signalEntered(true); });
       }));
     } catch (error) {
       signalEntered(false);
-      setStatus("session", `Local saving is unavailable: ${error?.message || "Web Locks failed"}.`);
+      lockFailure = error;
       writesEnabled = false;
       return false;
     }
@@ -282,11 +316,19 @@ export async function openWorkspaceStorage({
     task.then(() => { if (activeLockTask === task) activeLockTask = null; }, () => { if (activeLockTask === task) activeLockTask = null; });
     task.catch(error => {
       signalEntered(false);
-      writesEnabled = false;
-      setStatus("session", `Local saving is unavailable: ${error?.message || "Web Locks failed"}.`);
+      lockFailure = error;
+      if (alive && generation === lifecycleGeneration) {
+        writesEnabled = false;
+        setStatus("session", `Local saving is unavailable: ${error?.message || "Web Locks failed"}.`);
+      }
     });
     const acquired = await enteredPromise;
     if (!acquired) await task.catch(() => {});
+    if (acquired && (!alive || generation !== lifecycleGeneration)) {
+      releaseLock();
+      await task.catch(() => {});
+      return false;
+    }
     return acquired;
   }
 
@@ -309,7 +351,8 @@ export async function openWorkspaceStorage({
     owner = await acquireLock();
     if (!owner) {
       writesEnabled = false;
-      setStatus("session", "Another tab owns local saving; this tab can restore files but changes stay in this session.");
+      if (lockFailure) setStatus("session", `Local saving is unavailable: ${lockFailure?.message || "Web Locks failed"}; changes stay in this session.`);
+      else if (state.kind !== "error") setStatus("session", "Another tab owns local saving; this tab can restore files but changes stay in this session.");
     } else {
       try {
         decoded = null;
@@ -321,10 +364,9 @@ export async function openWorkspaceStorage({
         setStatus("error", `${error.message} Existing local data was left untouched.`);
       }
     }
-  } else if (!locksAvailable && storageReadable) {
-    setStatus("session", "This browser does not support cross-tab locks; files remain in this session.");
-  } else if (!storageWritable && storageReadable) {
-    setStatus("session", "Local storage is read-only; saved files can be restored but changes stay in this session.");
+  } else if (state.kind !== "error") {
+    if (!locksAvailable && storageReadable) setStatus("session", "This browser does not support cross-tab locks; files remain in this session.");
+    else if (!storageWritable && storageReadable) setStatus("session", "Local storage is read-only; saved files can be restored but changes stay in this session.");
   }
 
   try {
@@ -372,13 +414,13 @@ export async function openWorkspaceStorage({
     }
     if (current !== lastAcceptedRaw) { disableForChange(); return false; }
     if (current === next) {
-      setStatus("persistent", "Saved workspace files are stored on this device.");
+      savedStatus();
       return true;
     }
     try {
       storage.setItem(WORKSPACE_STORAGE_KEY, next);
       lastAcceptedRaw = next;
-      setStatus("persistent", "Saved workspace files are stored on this device.");
+      savedStatus();
       return true;
     } catch (error) {
       writesEnabled = false;
@@ -399,6 +441,8 @@ export async function openWorkspaceStorage({
       ? [args[0]?.path || (args[0]?.node?.name ? FS.getPath?.(args[0].node) : "")]
       : args.filter(value => typeof value === "string");
     if (paths.some(path => workspacePath(FS, path))) queueFlush();
+    if (operation === "close" && writableStream(args[0])) warnOutsideWorkspace(paths[0]);
+    else if (operation === "rename" && paths.length > 1) warnOutsideWorkspace(paths[1]);
   }
 
   for (const name of ["close", "rename", "unlink", "mkdir", "rmdir", "writeFile", "truncate", "symlink"]) {
@@ -429,33 +473,52 @@ export async function openWorkspaceStorage({
     flush,
     suspend() {
       const saved = flush();
+      lifecycleGeneration++;
+      resumePromise = null;
       releaseLock();
-      if (saved) setStatus("session", "Local saving is paused until this workspace resumes.");
+      if (saved) setStatus("session", outsideWorkspaceSaved
+        ? "Files saved outside /workspace stay in this browser session; local saving is paused."
+        : "Local saving is paused until this workspace resumes.");
       return saved;
     },
     async resume() {
-      if (!alive || lockHeld || !writesEnabled || !storageReadable || !storageWritable || !locksAvailable) return false;
-      if (activeLockTask) await activeLockTask.catch(() => {});
-      const acquired = await acquireLock();
-      if (!acquired) {
-        writesEnabled = false;
-        setStatus("session", "Another tab owns local saving; changes stay in this session.");
-        return false;
-      }
-      let current;
-      try { current = getRaw(); } catch (error) {
-        writesEnabled = false;
-        setStatus("error", error.message);
-        releaseLock();
-        return false;
-      }
-      if (current !== lastAcceptedRaw) { disableForChange(); return false; }
-      setStatus("persistent", "Saved workspace files are stored on this device.");
-      return true;
+      if (resumePromise) return resumePromise;
+      const generation = lifecycleGeneration;
+      const attempt = (async () => {
+        if (!alive || lockHeld || !writesEnabled || !storageReadable || !storageWritable || !locksAvailable) return false;
+        if (activeLockTask) await activeLockTask.catch(() => {});
+        if (!alive || generation !== lifecycleGeneration) return false;
+        const acquired = await acquireLock(generation);
+        if (!alive || generation !== lifecycleGeneration) {
+          if (lockHeld) releaseLock();
+          return false;
+        }
+        if (!acquired) {
+          writesEnabled = false;
+          if (lockFailure) setStatus("session", `Local saving is unavailable: ${lockFailure?.message || "Web Locks failed"}; changes stay in this session.`);
+          else setStatus("session", "Another tab owns local saving; changes stay in this session.");
+          return false;
+        }
+        let current;
+        try { current = getRaw(); } catch (error) {
+          writesEnabled = false;
+          setStatus("error", error.message);
+          releaseLock();
+          return false;
+        }
+        if (current !== lastAcceptedRaw) { disableForChange(); return false; }
+        savedStatus();
+        return true;
+      })();
+      resumePromise = attempt;
+      try { return await attempt; }
+      finally { if (resumePromise === attempt) resumePromise = null; }
     },
     dispose() {
       if (!alive) return false;
       const saved = flush();
+      lifecycleGeneration++;
+      resumePromise = null;
       alive = false;
       eventTarget?.removeEventListener?.("storage", onStorage);
       for (const [name, { method, wrapper }] of original) if (FS[name] === wrapper) FS[name] = method;

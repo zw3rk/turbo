@@ -48,8 +48,9 @@ class Target {
   releasePointerCapture(id) { this.releases.push(id); }
 }
 
-function fixture({ blocked = false, ready = true, maxChunk = Infinity } = {}) {
+function fixture({ blocked = false, ready = true, maxChunk = Infinity, platform = "Linux x86_64" } = {}) {
   const view = new Target();
+  view.navigator = { platform };
   const canvas = new Target();
   canvas.ownerDocument = { defaultView: view };
   const textarea = new Target();
@@ -248,6 +249,36 @@ test("native shortcuts and IME Escape stay browser-owned; ordinary Escape reache
   const escape = normal.textarea.dispatch("keydown", { key: "Escape" });
   assert.equal(escape.defaultPrevented, true);
   assert.equal(textOf(normal.accepted), "\x1b");
+});
+
+test("Mac Option shortcuts can report AltGraph while non-Mac AltGraph stays text-owned", () => {
+  const mac = fixture({ platform: "MacIntel" });
+  const optionF = mac.textarea.dispatch("keydown", {
+    key: "ƒ", code: "KeyF", altKey: true,
+    getModifierState: (name) => name === "AltGraph",
+  });
+  assert.equal(optionF.defaultPrevented, true, "Mac Option+F maps to the physical editor shortcut");
+  assert.equal(textOf(mac.accepted), "\x1bf");
+
+  const linux = fixture({ platform: "Linux x86_64" });
+  const altGrF = linux.textarea.dispatch("keydown", {
+    key: "ƒ", code: "KeyF", altKey: true,
+    getModifierState: (name) => name === "AltGraph",
+  });
+  assert.equal(altGrF.defaultPrevented, false, "Linux AltGr remains browser-owned even with altKey and no ctrlKey");
+  assert.equal(linux.accepted.length, 0, "AltGr keydown does not become an editor shortcut");
+  linux.textarea.dispatch("beforeinput", { inputType: "insertText", data: "ƒ", cancelable: true });
+  linux.textarea.dispatch("input", { inputType: "insertText", data: "ƒ" });
+  assert.equal(textOf(linux.accepted), "ƒ", "the browser's committed AltGr text reaches the editor literally");
+
+  const macDead = fixture({ platform: "MacIntel" });
+  macDead.textarea.dispatch("compositionstart");
+  const deadKey = macDead.textarea.dispatch("keydown", {
+    key: "Dead", code: "KeyE", altKey: true, isComposing: true,
+    getModifierState: (name) => name === "AltGraph",
+  });
+  assert.equal(deadKey.defaultPrevented, false, "a Mac dead key remains owned by composition");
+  assert.equal(macDead.accepted.length, 0);
 });
 
 test("paste stays out of the textarea while a fresh grid mapping is unavailable", () => {

@@ -157,6 +157,8 @@ export function createTerminalInput({
   const pending = [];
   const removers = [];
   const windowTarget = canvas.ownerDocument?.defaultView;
+  const platform = windowTarget?.navigator?.platform || "";
+  const isMacPlatform = /^Mac/i.test(platform);
   let pendingBytes = 0;
   let composing = false;
   let disposed = false;
@@ -219,7 +221,11 @@ export function createTerminalInput({
 
   function commandAllowed(event) {
     if (event.isComposing || event.keyCode === 229 || composing || !ready() || event.metaKey) return false;
-    if (typeof event.getModifierState === "function" && event.getModifierState("AltGraph")) return false;
+    if (typeof event.getModifierState === "function" && event.getModifierState("AltGraph")) {
+      const macOptionCommand = isMacPlatform && event.altKey && !event.ctrlKey && !event.metaKey &&
+        physicalAltKey(event) !== null;
+      if (!macOptionCommand) return false;
+    }
     return true;
   }
 

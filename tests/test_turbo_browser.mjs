@@ -16,6 +16,7 @@ import { checkTurboWindowInteractions } from "./turbo_window_interactions.mjs";
 import { checkTurboResize } from "./turbo_resize_browser_case.mjs";
 import { checkTurboLinks } from "./turbo_links_browser_case.mjs";
 import { checkTurboLargeGrid } from "./turbo_large_grid_browser_case.mjs";
+import { checkTurboHelpDocks } from "./turbo_help_docks_browser_case.mjs";
 
 const root = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const webRoot = resolve(root, "www");
@@ -329,6 +330,8 @@ async function normalSmoke(browser) {
     await checkTurboResize(browser, server.base);
     console.log("Turbo browser: large viewport and backing-store bounds");
     await checkTurboLargeGrid(browser, server.base);
+    console.log("Turbo browser: floating Help and horizontal scrolling");
+    await checkTurboHelpDocks(browser, server.base);
     console.log("Turbo browser: About links and cleanup");
     await checkTurboLinks(browser, server.base);
     console.log("Turbo browser: integrated editing and lifecycle");

@@ -386,6 +386,54 @@ static void sample_editor_reveal_offset_(SampleApp *app,
     ++view->epoch;
 }
 
+/* Commit one span replacement in `file` through `view` and publish the changed
+ * model through the workbench replacement API. Before publishing, every view
+ * bound to the edited document is refreshed from the post-edit snapshot: the
+ * originating view reveals the replacement end, other shared views rebase, and
+ * all of them adopt the post-edit revision, so the replacement validates
+ * against the document instead of stranding stale views. The workbench result
+ * decides the return value; a refused replacement is reported as failure. */
+static bool sample_editor_replace_view_span_and_reveal_(
+    SampleApp *app, SampleModel *model, TimuiBorlandWorkbenchEditorView *view,
+    SampleFile *file, size_t sb, size_t eb, const char *nt, size_t nt_len) {
+  TimuiBorlandTextSnapshot snap, after;
+  TimuiBorlandTextEdit edit;
+  TimuiBorlandResult replace;
+  size_t i;
+  if (!view || !file || !file->text || view->options.read_only ||
+      timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK)
+    return false;
+  if (eb == SIZE_MAX)
+    eb = view->state.cursor;
+  if (sb > eb || eb > snap.length)
+    return false;
+  edit = (TimuiBorlandTextEdit){sb, eb, {nt, nt_len}, 0};
+  if (borland_sample_text_replace_span(file->text, snap.revision, sb, eb, nt,
+                                       nt_len) != TIMUI_BORLAND_OK ||
+      timui_borland_text_snapshot(file->text, &after) != TIMUI_BORLAND_OK)
+    return false;
+  for (i = 0; i < model->value.view_count; ++i) {
+    TimuiBorlandWorkbenchEditorView *bound = &model->views[i];
+    if (bound->state.document_id != file->id)
+      continue;
+    if (bound->state.view_id == view->state.view_id) {
+      sample_editor_reveal_offset_(app, bound, &after, sb + nt_len);
+    } else {
+      TimuiBorlandEditorState rebased;
+      if (timui_borland_editor_rebase(&app->context, &snap, &after, &edit, 1u,
+                                      &bound->state,
+                                      &rebased) == TIMUI_BORLAND_OK)
+        bound->state = rebased;
+    }
+    bound->state.revision = after.revision;
+  }
+  if (model->value.workspace.epoch < UINT64_MAX)
+    ++model->value.workspace.epoch;
+  replace =
+      timui_borland_workbench_editor_replace(app->workbench, &model->value);
+  return replace == TIMUI_BORLAND_OK;
+}
+/* Active-document convenience form used by editor-driven completions. */
 static bool sample_editor_replace_span_and_reveal_(SampleApp *app,
                                                    SampleModel *model,
                                                    size_t sb, size_t eb,
@@ -394,24 +442,10 @@ static bool sample_editor_replace_span_and_reveal_(SampleApp *app,
   SampleFile *file = NULL;
   TimuiBorlandWorkbenchEditorView *view =
       sample_active_editor_view_(app, model, &file, NULL);
-  TimuiBorlandTextSnapshot snap, after;
-  if (!view || !file || !file->text || view->options.read_only ||
-      timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK)
+  if (!view || !file)
     return false;
-  if (eb == SIZE_MAX)
-    eb = view->state.cursor;
-  if (sb > eb || eb > snap.length ||
-      borland_sample_text_replace_span(file->text, snap.revision, sb, eb, nt,
-                                       nt_len) != TIMUI_BORLAND_OK ||
-      timui_borland_text_snapshot(file->text, &after) != TIMUI_BORLAND_OK)
-    return false;
-  uint64_t old_epoch = view->epoch;
-  sample_editor_reveal_offset_(app, view, &after, sb + nt_len);
-  if (view->epoch != old_epoch && model->value.workspace.epoch < UINT64_MAX) {
-    ++model->value.workspace.epoch;
-    (void)timui_borland_workbench_editor_replace(app->workbench, &model->value);
-  }
-  return true;
+  return sample_editor_replace_view_span_and_reveal_(app, model, view, file, sb,
+                                                     eb, nt, nt_len);
 }
 
 static bool sample_lsp_start_snap_(SampleApp *app,
@@ -426,9 +460,24 @@ static bool sample_lsp_start_snap_(SampleApp *app,
     return false;
   (void)sample_copy_span_(buf_copy, sizeof(buf_copy), snap->bytes.ptr,
                           snap->length);
-  return turbo_c_lsp_query_start_lang_buf_(
-             &app->lsp_job, lang->lsp_server_bin, lang->lsp_language_id, mode,
-             path, line0, utf16_col0, buf_copy, opt, now_ms) == TURBO_C_OK;
+  if (turbo_c_lsp_query_start_lang_buf_(
+          &app->lsp_job, lang->lsp_server_bin, lang->lsp_language_id, mode,
+          path, line0, utf16_col0, buf_copy, opt, now_ms) != TURBO_C_OK) {
+    if (!strcmp(mode, "fix"))
+      app->lsp_fix.valid = false;
+    return false;
+  }
+  /* A FIX: completion applies offsets to the exact document and revision this
+   * request was taken against, never to whatever is active when it lands. */
+  if (!strcmp(mode, "fix"))
+    app->lsp_fix = (SampleCompileTag){snap->document_id,
+                                      snap->generation,
+                                      snap->revision,
+                                      snap->state_id,
+                                      0,
+                                      0,
+                                      true};
+  return true;
 }
 
 static void sample_lsp_poll_(SampleApp *app) {
@@ -463,9 +512,26 @@ static void sample_lsp_poll_(SampleApp *app) {
               if (p < rlen && raw[p] == '\n')
                 ++p;
               SampleModel model;
-              if (sample_model_(app, &model) &&
-                  sample_editor_replace_span_and_reveal_(app, &model, sb, eb,
-                                                         raw + p, rlen - p)) {
+              SampleFile *fix_file = NULL;
+              TimuiBorlandWorkbenchEditorView *fix_view = NULL;
+              TimuiBorlandTextSnapshot fix_snap;
+              bool fix_ok = false;
+              /* Apply the response to the exact document and revision the
+              request was taken against; never to whatever is active now. */
+              if (app->lsp_fix.valid && sample_model_(app, &model)) {
+                fix_file =
+                    sample_file_(app, app->lsp_fix.id, app->lsp_fix.generation);
+                if (fix_file && fix_file->text &&
+                    timui_borland_text_snapshot(fix_file->text, &fix_snap) ==
+                        TIMUI_BORLAND_OK &&
+                    fix_snap.revision <= app->lsp_fix.revision)
+                  fix_view = sample_view_by_document_(&model, fix_file->id);
+              }
+              if (fix_view)
+                fix_ok = sample_editor_replace_view_span_and_reveal_(
+                    app, &model, fix_view, fix_file, sb, eb, raw + p, rlen - p);
+              app->lsp_fix.valid = false;
+              if (fix_ok) {
                 app->lsp_diag_len = 0;
                 app->lsp_diag_text[0] = '\0';
                 app->lsp_diag_rev = app->lsp_diag_due_ms = 0;
@@ -473,6 +539,10 @@ static void sample_lsp_poll_(SampleApp *app) {
                 (void)snprintf(msg, sizeof msg, "LSP: %.*s", (int)tlen,
                                raw + tstart);
                 sample_msg_and_log_(app, msg, false);
+              } else if (!fix_view) {
+                /* The request's document no longer exists or its revision has
+                 * moved past the request: report and apply nothing. */
+                sample_msg_and_log_(app, "LSP: quick fix target changed", true);
               }
             }
           }

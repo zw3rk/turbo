@@ -281,6 +281,7 @@ typedef struct SampleApp {
   SampleOutlineState outline;
   SampleDebugState dbg;
   TurboCJob lsp_job;
+  SampleCompileTag lsp_fix; /* Quick Fix request target document. */
   char lsp_diag_text[4096];
   size_t lsp_diag_len;
   uint64_t lsp_diag_rev, lsp_diag_pending_rev, lsp_diag_due_ms;
@@ -1066,6 +1067,7 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
   sample_ed_init_(app);
   SampleFile *file = &app->files[0];
   app->ed.job = app->lsp_job = app->dbg.job = TURBO_C_JOB_INIT;
+  app->lsp_fix.valid = false;
   app->dock_left = true;
   memset(&model, 0, sizeof model);
   model.value.views = model.views;

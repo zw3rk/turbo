@@ -330,6 +330,14 @@ static int files_(void) {
 static int aux_spawners_(void) {
   TurboCJob job = TURBO_C_JOB_INIT;
   TurboCJobOptions options = {2000, 25, TURBO_C_OUTPUT_BYTES};
+  /* The helper spawners launch real interpreters (python3) and, for the debug
+   * step, a real compiler run; under heavy parallel make load those chains
+   * exceed the 2 s run budget and the job is killed before it can exit.
+   * Success-path jobs that assert EXITED with exit code 0 use a
+   * load-tolerant timeout; rejections, failure-path and bounded jobs keep
+   * `options`. */
+  TurboCJobOptions slow_ok = options;
+  slow_ok.timeout_ms = 15000;
   struct stat st;
   char aux_dir[] = "/tmp/timui-turbo-aux-XXXXXX";
   char source_path[512], lldb_path[512], fake_lsp_path[512];
@@ -350,7 +358,7 @@ static int aux_spawners_(void) {
                              UINT64_MAX - options.timeout_ms) ==
         TURBO_C_INVALID_ARGUMENT);
   CHECK(turbo_c_ed_job_start(&job, self, "model;$(touch marker)",
-                             "prompt;$(touch marker)", options,
+                             "prompt;$(touch marker)", slow_ok,
                              clock_()) == TURBO_C_OK);
   CHECK(getenv("OPENCODE_CONFIG_CONTENT") == NULL);
   CHECK(getenv("XDG_DATA_HOME") == NULL);
@@ -380,7 +388,7 @@ static int aux_spawners_(void) {
                                 "OPENAI_API_KEY", "", options,
                                 clock_()) == TURBO_C_INVALID_ARGUMENT);
     CHECK(turbo_c_ed_http_start(&job, "openai", cli_ep, "gpt-test",
-                                "OPENAI_API_KEY", "hello world", options,
+                                "OPENAI_API_KEY", "hello world", slow_ok,
                                 clock_()) == TURBO_C_OK);
     CHECK(wait_(&job) == 0 && job.exit_code == 0);
     CHECK(strstr(job.output, "ARG:gpt-test\n") &&
@@ -446,7 +454,7 @@ static int aux_spawners_(void) {
     CHECK(turbo_c_ed_http_start(
               &job, "openai", "http://127.0.0.1:1/v1/chat/completions",
               "gpt-test", "TIMUI_TURBO_TEST_KEY", "hello env name test",
-              options, clock_()) == TURBO_C_OK);
+              slow_ok, clock_()) == TURBO_C_OK);
     CHECK(wait_(&job) == 0 && job.outcome == TURBO_C_JOB_EXITED &&
           job.exit_code == 0);
     CHECK(strstr(job.output, "ARG:TIMUI_TURBO_TEST_KEY\n"));
@@ -505,10 +513,14 @@ static int aux_spawners_(void) {
   }
   CHECK(setenv("PATH", new_path, 1) == 0);
 
-  CHECK(turbo_c_debug_step_start(&job, source_path, 2, 1, 1, options,
+  CHECK(turbo_c_debug_step_start(&job, source_path, 2, 1, 1, slow_ok,
                                  clock_()) == TURBO_C_OK);
-  CHECK(wait_(&job) == 0 && job.outcome == TURBO_C_JOB_EXITED &&
-        job.exit_code == 0);
+  CHECK(wait_(&job) == 0);
+  if (job.outcome != TURBO_C_JOB_EXITED || job.exit_code != 0)
+    fprintf(stderr, "turbo adapter:%d: debug step outcome=%d exit_code=%d\n",
+            __LINE__, (int)job.outcome, job.exit_code);
+  CHECK(job.outcome == TURBO_C_JOB_EXITED);
+  CHECK(job.exit_code == 0);
   CHECK(strstr(job.output, "frame #0") && strstr(job.output, "(int) x = 42"));
   CHECK(turbo_c_job_release(&job) == TURBO_C_OK);
 
@@ -571,7 +583,7 @@ static int aux_spawners_(void) {
             UINT64_MAX - options.timeout_ms) == TURBO_C_INVALID_ARGUMENT);
 
   CHECK(turbo_c_lsp_query_start_lang(&job, fake_lsp_path, "scheme", "hover",
-                                     source_path, 7, 14, options,
+                                     source_path, 7, 14, slow_ok,
                                      clock_()) == TURBO_C_OK);
   CHECK(wait_(&job) == 0 && job.outcome == TURBO_C_JOB_EXITED &&
         job.exit_code == 0);

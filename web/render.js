@@ -24,12 +24,19 @@ export function readSnapshot(module, pointer) {
   if (cols < 80 || cols > 160 || rows < 22 || rows > 60 || stride !== CELL_STRIDE || count !== cols * rows) {
     throw new Error("The screen snapshot has invalid grid dimensions.");
   }
-  if (word(14) !== 0 || word(15) !== 0) throw new Error("The screen snapshot uses unsupported descriptor fields.");
+  const linksPointer = word(14), linksCount = word(15);
   const cellsBytes = count * stride;
   const end = (ptr, size) => ptr + size;
   if (!Number.isSafeInteger(cellsBytes) || cellsPointer < 0 || end(cellsPointer, cellsBytes) > heap.byteLength ||
       arenaPointer < 0 || end(arenaPointer, arenaLength) > heap.byteLength) {
     throw new Error("The screen snapshot contains a span outside WebAssembly memory.");
+  }
+  if (linksCount > count || (linksCount === 0 ? linksPointer !== 0 : linksPointer === 0)) {
+    throw new Error("The screen snapshot contains an invalid link table.");
+  }
+  const linksBytes = linksCount * 20;
+  if (!Number.isSafeInteger(linksBytes) || (linksCount && (linksPointer + linksBytes > heap.byteLength || linksPointer + linksBytes < linksPointer))) {
+    throw new Error("The screen snapshot link table is outside WebAssembly memory.");
   }
   const cellView = new DataView(heap.buffer, heap.byteOffset + cellsPointer, cellsBytes);
   const arena = new Uint8Array(heap.buffer, heap.byteOffset + arenaPointer, arenaLength);
@@ -52,10 +59,30 @@ export function readSnapshot(module, pointer) {
     }
     cells[i] = { text, fg, bg, attrs: meta & 0xffff, width: (meta >>> 16) & 0xff, continuation: Boolean(meta & 0x01000000) };
   }
+  const links = [];
+  if (linksCount) {
+    const linkView = new DataView(heap.buffer, heap.byteOffset + linksPointer, linksBytes);
+    let previousEnd = -1;
+    for (let i = 0; i < linksCount; i++) {
+      const at = i * 20;
+      const row = linkView.getUint32(at, true), col = linkView.getUint32(at + 4, true);
+      const length = linkView.getUint32(at + 8, true), uriOffset = linkView.getUint32(at + 12, true);
+      const uriLength = linkView.getUint32(at + 16, true);
+      const start = row * cols + col;
+      if (row >= rows || col >= cols || length === 0 || length > cols - col || start <= previousEnd) {
+        throw new Error("The screen snapshot contains an invalid or overlapping link run.");
+      }
+      if (uriLength === 0 || uriLength > 1024 || uriOffset + uriLength > arenaLength || uriOffset + uriLength < uriOffset) {
+        throw new Error("The screen snapshot contains an invalid link URI span.");
+      }
+      links.push({ row, col, length, uri: decoder.decode(arena.subarray(uriOffset, uriOffset + uriLength)) });
+      previousEnd = start + length - 1;
+    }
+  }
   const visible = word(11);
   if (visible > 1) throw new Error("The screen snapshot contains an invalid cursor state.");
   return {
-    generation: word(1), cols, rows, cells,
+    generation: word(1), cols, rows, cells, links,
     cursor: { x: signed(9), y: signed(10), visible: visible === 1 },
     defaultFg: word(12), defaultBg: word(13)
   };
@@ -195,6 +222,19 @@ export function createTerminalRenderer({ canvas, screen, textarea, report, onRes
     };
     return { x: nearestCell(x, map.cols, cellWidth, deviceScaleX), y: nearestCell(y, map.rows, cellHeight, deviceScaleY), cols: map.cols, rows: map.rows };
   };
+  const cellRect = (col, row, length = 1) => {
+    if (!snapshot || !Number.isInteger(col) || !Number.isInteger(row) || !Number.isInteger(length) ||
+        col < 0 || row < 0 || length < 1 || col + length > snapshot.cols || row >= snapshot.rows) return null;
+    const canvasRect = canvas.getBoundingClientRect(), screenRect = screen.getBoundingClientRect();
+    const left = pixelX(col) / deviceScaleX, right = pixelX(col + length) / deviceScaleX;
+    const top = pixelY(row) / deviceScaleY, bottom = pixelY(row + 1) / deviceScaleY;
+    return {
+      left: canvasRect.left - screenRect.left + screen.scrollLeft + left,
+      top: canvasRect.top - screenRect.top + screen.scrollTop + top,
+      width: right - left,
+      height: bottom - top
+    };
+  };
   const accept = (frame) => draw(frame);
   const onVisibilityChange = () => { if (document.visibilityState === "visible") remeasure(); };
   const watchDpr = (value) => {
@@ -217,7 +257,7 @@ export function createTerminalRenderer({ canvas, screen, textarea, report, onRes
   remeasure();
   const prepareRestart = () => { remeasure(); snapshot = null; return { ...requested }; };
   const setAcceptedSize = (cols, rows) => { accepted = { cols, rows }; };
-  return { accept, dispose, hitTest, get mappingReady() { return Boolean(snapshot); }, get acceptedSize() { return { ...accepted }; }, get requestedSize() { return { ...requested }; }, prepareRestart, setAcceptedSize, remeasure };
+  return { accept, dispose, hitTest, cellRect, get mappingReady() { return Boolean(snapshot); }, get acceptedSize() { return { ...accepted }; }, get requestedSize() { return { ...requested }; }, prepareRestart, setAcceptedSize, remeasure };
 }
 
 function blend(foreground, background, alpha) {

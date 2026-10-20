@@ -23,8 +23,8 @@ async function closeContext(context) {
   await bounded(context.close(), "Turbo live-caret context cleanup");
 }
 
-async function readCaret(page) {
-  return bounded(page.evaluate(() => {
+async function readCaret(page, previousCell = null) {
+  return bounded(page.evaluate(oldCell => {
     const preview = window.__turboPreview;
     const cursor = preview?.cursor;
     const canvas = document.querySelector("#terminal");
@@ -70,13 +70,13 @@ async function readCaret(page) {
       snapshotGeneration: preview.snapshotGeneration,
       cell: { left: cell.left, top: cell.top, width: cell.width, height: cell.height },
       current: caretBand(cell.left, cell.top, cell.width, cell.height),
-      previous: caretBand(cell.left - cell.width, cell.top, cell.width, cell.height),
-      next: caretBand(cell.left + cell.width, cell.top, cell.width, cell.height),
+      previous: oldCell ? caretBand(oldCell.left, oldCell.top, oldCell.width, oldCell.height) : null,
+      next: caretBand(cell.left + cell.width + 2, cell.top, Math.max(1, cell.width - 4), cell.height),
       proxy: { left: proxy.left, top: proxy.top, expectedLeft, expectedTop },
       canvas: { width: canvas.width, height: canvas.height, scaleX, scaleY },
       scroll: { left: screen.scrollLeft, top: screen.scrollTop }
     };
-  }), "read actual C caret pixels and proxy geometry");
+  }, previousCell), "read actual C caret pixels and proxy geometry");
 }
 
 async function waitForLiveCaret(page) {
@@ -153,7 +153,7 @@ export async function checkTurboLiveCaret(browser, base) {
         x: blankLine.cursor.x, y: blankLine.cursor.y }, { timeout: timeoutMs, polling: "raf" }),
       `DPR ${dpr} exact C document and caret after insertion`);
 
-      const afterX = await readCaret(page);
+      const afterX = await readCaret(page, blankLine.cursor.cell);
       assert.ok(afterX, `DPR ${dpr}: inserted text retains a live cursor mapping`);
       assert.equal(afterX.cursor.x, blankLine.cursor.x + 1);
       assert.equal(afterX.cursor.y, blankLine.cursor.y);

@@ -321,19 +321,6 @@ async function normalSmoke(browser) {
   const server = await startServer();
   let context;
   try {
-    await checkTurboRender(browser, server.base);
-    await checkTurboGlyphs(browser, server.base);
-    await checkWorkspacePersistence(browser, server.base);
-    console.log("Turbo browser: expanded menu and window controls");
-    await checkTurboWindowInteractions(browser, server.base);
-    console.log("Turbo browser: source and modal resize");
-    await checkTurboResize(browser, server.base);
-    console.log("Turbo browser: large viewport and backing-store bounds");
-    await checkTurboLargeGrid(browser, server.base);
-    console.log("Turbo browser: floating Help and horizontal scrolling");
-    await checkTurboHelpDocks(browser, server.base);
-    console.log("Turbo browser: About links and cleanup");
-    await checkTurboLinks(browser, server.base);
     console.log("Turbo browser: integrated editing and lifecycle");
     await stat(resolve(debugRoot, "turbo_c.js"));
     await stat(resolve(debugRoot, "turbo_c.wasm"));
@@ -602,6 +589,27 @@ async function normalSmoke(browser) {
   }
 }
 
+async function uiSmoke(browser) {
+  const server = await startServer();
+  try {
+    await checkTurboRender(browser, server.base);
+    await checkTurboGlyphs(browser, server.base);
+    await checkWorkspacePersistence(browser, server.base);
+    console.log("Turbo browser: expanded menu and window controls");
+    await checkTurboWindowInteractions(browser, server.base);
+    console.log("Turbo browser: source and modal resize");
+    await checkTurboResize(browser, server.base);
+    console.log("Turbo browser: large viewport and backing-store bounds");
+    await checkTurboLargeGrid(browser, server.base);
+    console.log("Turbo browser: floating Help and horizontal scrolling");
+    await checkTurboHelpDocks(browser, server.base);
+    console.log("Turbo browser: About links and cleanup");
+    await checkTurboLinks(browser, server.base);
+  } finally {
+    await boundedClose(() => server.close(), "local HTTP server");
+  }
+}
+
 async function failureSmoke(browser, assetFailure) {
   const server = await startServer({ assetFailure });
   let context;
@@ -653,17 +661,25 @@ async function failureSmoke(browser, assetFailure) {
   }
 }
 
+const suite = process.env.TURBO_BROWSER_SUITE ?? "all";
+if (!new Set(["ui", "editing", "all"]).has(suite)) {
+  throw new Error(`TURBO_BROWSER_SUITE must be ui, editing, or all; got ${JSON.stringify(suite)}.`);
+}
+
 const { chromium } = await loadPlaywright();
 const browserServer = await chromium.launchServer({ headless: true, channel: "chromium", timeout: timeoutMs, ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) });
 let browser;
 try {
   browser = await chromium.connect(browserServer.wsEndpoint(), { timeout: timeoutMs });
-  await normalSmoke(browser);
-  await failureSmoke(browser, "js");
-  await failureSmoke(browser, "wasm");
-  await failureSmoke(browser, "corrupt-wasm");
-  await failureSmoke(browser, "no-wasm");
+  if (suite === "ui" || suite === "all") await uiSmoke(browser);
+  if (suite === "editing" || suite === "all") {
+    await normalSmoke(browser);
+    await failureSmoke(browser, "js");
+    await failureSmoke(browser, "wasm");
+    await failureSmoke(browser, "corrupt-wasm");
+    await failureSmoke(browser, "no-wasm");
+  }
 } finally {
   await closeBrowser(browser, browserServer);
 }
-console.log("Turbo C real-module browser checks passed");
+console.log(`Turbo C ${suite} browser checks passed`);

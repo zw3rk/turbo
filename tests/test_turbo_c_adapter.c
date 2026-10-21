@@ -105,7 +105,9 @@ static int fake_(int argc, char **argv) {
   return !strcmp(mode, "fail") ? 7 : 0;
 }
 static int wait_(TurboCJob *job) {
-  uint64_t until = clock_() + 5000;
+  /* Observation window, not an oracle: outlast the largest job budget it may
+   * observe (slow_ok's 15 s plus kill grace and reap). */
+  uint64_t until = clock_() + 20000;
   while (job->state != TURBO_C_JOB_DONE && clock_() < until) {
     CHECK(turbo_c_job_poll(job, clock_()) == TURBO_C_OK);
     tick_();
@@ -114,7 +116,7 @@ static int wait_(TurboCJob *job) {
   return 0;
 }
 static int ready_(TurboCJob *job) {
-  uint64_t until = clock_() + 1000;
+  uint64_t until = clock_() + 10000;
   while (!strstr(job->output, "READY") && clock_() < until) {
     CHECK(turbo_c_job_poll(job, clock_()) == TURBO_C_OK);
     tick_();

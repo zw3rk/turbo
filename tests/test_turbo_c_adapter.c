@@ -170,6 +170,11 @@ static int parser_(void) {
 static int processes_(void) {
   TurboCJob job = TURBO_C_JOB_INIT;
   TurboCJobOptions options = {2000, 25, TURBO_C_OUTPUT_BYTES};
+  /* Same rule as aux_spawners_: real external processes whose oracle is not
+   * the run budget spawn with slow_ok; the hang, timeout and cancel lanes
+   * keep `options`. */
+  TurboCJobOptions slow_ok = options;
+  slow_ok.timeout_ms = 15000;
   char cc[4096];
   int n;
   pid_t pid;
@@ -177,7 +182,7 @@ static int processes_(void) {
   CHECK(n > 0 && (size_t)n < sizeof cc);
   CHECK(turbo_c_job_start(&job, cc, "-DNAME='two words'",
                           "source file;$(touch marker).c", "output file;$.bin",
-                          options, clock_()) == TURBO_C_OK);
+                          slow_ok, clock_()) == TURBO_C_OK);
   CHECK(job.pid > 0 && job.state == TURBO_C_JOB_RUNNING);
   CHECK(turbo_c_job_deadline(&job) > job.last_now_ms &&
         turbo_c_job_deadline(&job) <= job.last_now_ms + 16);
@@ -195,7 +200,7 @@ static int processes_(void) {
   CHECK(waitpid(pid, NULL, WNOHANG) == -1 && errno == ECHILD);
   CHECK(turbo_c_job_release(&job) == TURBO_C_OK);
   CHECK(turbo_c_job_deadline(&job) == UINT64_MAX);
-  CHECK(turbo_c_job_start(&job, cc, NULL, "-input.c", "@output.bin", options,
+  CHECK(turbo_c_job_start(&job, cc, NULL, "-input.c", "@output.bin", slow_ok,
                           clock_()) == TURBO_C_OK);
   CHECK(wait_(&job) == 0 && job.exit_code == 0);
   CHECK(strstr(job.output, "ARG:./-input.c\n") &&
@@ -203,7 +208,7 @@ static int processes_(void) {
   CHECK(turbo_c_job_release(&job) == TURBO_C_OK);
   n = snprintf(cc, sizeof cc, "'%s' --fake fail", self);
   CHECK(n > 0 && (size_t)n < sizeof cc);
-  CHECK(turbo_c_job_start(&job, cc, NULL, "input.c", "output", options,
+  CHECK(turbo_c_job_start(&job, cc, NULL, "input.c", "output", slow_ok,
                           clock_()) == TURBO_C_OK);
   CHECK(wait_(&job) == 0 && job.exit_code == 7);
   CHECK(turbo_c_job_release(&job) == TURBO_C_OK);
@@ -212,15 +217,15 @@ static int processes_(void) {
                           clock_()) == TURBO_C_SPAWN_FAILED);
   CHECK(job.state == TURBO_C_JOB_DONE && job.error_number != 0 && job.pid == 0);
   CHECK(turbo_c_job_release(&job) == TURBO_C_OK);
-  options.output_limit = 64;
+  slow_ok.output_limit = 64;
   n = snprintf(cc, sizeof cc, "'%s' --fake flood", self);
   CHECK(n > 0 && (size_t)n < sizeof cc);
-  CHECK(turbo_c_job_start(&job, cc, NULL, "input.c", "output", options,
+  CHECK(turbo_c_job_start(&job, cc, NULL, "input.c", "output", slow_ok,
                           clock_()) == TURBO_C_OK);
   CHECK(wait_(&job) == 0 && job.output_len == 64 && job.truncated &&
         job.discarded_bytes == 262144u - 64u);
   CHECK(turbo_c_job_release(&job) == TURBO_C_OK);
-  options.output_limit = TURBO_C_OUTPUT_BYTES;
+  slow_ok.output_limit = TURBO_C_OUTPUT_BYTES;
   n = snprintf(cc, sizeof cc, "'%s' --fake hang", self);
   CHECK(n > 0 && (size_t)n < sizeof cc);
   CHECK(turbo_c_job_start(&job, cc, NULL, "input.c", "output", options,
@@ -250,10 +255,10 @@ static int processes_(void) {
   CHECK(turbo_c_job_release(&job) == TURBO_C_OK);
   /* ASan helper teardown can exceed the earlier 50 ms drain window. Keep
    * the happy orphan's exact output/EOF checks within a larger local grace. */
-  options.kill_grace_ms = 250;
+  slow_ok.kill_grace_ms = 250;
   n = snprintf(cc, sizeof cc, "'%s' --fake orphan", self);
   CHECK(n > 0 && (size_t)n < sizeof cc);
-  CHECK(turbo_c_job_start(&job, cc, NULL, "input.c", "output", options,
+  CHECK(turbo_c_job_start(&job, cc, NULL, "input.c", "output", slow_ok,
                           clock_()) == TURBO_C_OK);
   CHECK(wait_(&job) == 0 && job.outcome == TURBO_C_JOB_EXITED &&
         job.exit_code == 0);
@@ -330,12 +335,13 @@ static int files_(void) {
 static int aux_spawners_(void) {
   TurboCJob job = TURBO_C_JOB_INIT;
   TurboCJobOptions options = {2000, 25, TURBO_C_OUTPUT_BYTES};
-  /* The helper spawners launch real interpreters (python3) and, for the debug
-   * step, a real compiler run; under heavy parallel make load those chains
-   * exceed the 2 s run budget and the job is killed before it can exit.
-   * Success-path jobs that assert EXITED with exit code 0 use a
-   * load-tolerant timeout; rejections, failure-path and bounded jobs keep
-   * `options`. */
+  /* Rule for every spawn in this file: a real external process (python3, cc,
+   * sh, this test binary's fake helpers) whose oracle is not the run budget
+   * uses slow_ok, because under heavy parallel make load those chains exceed
+   * the 2 s run budget and the job is killed before it can exit. Spawns whose
+   * assertions are about the timeout, kill or hang behavior itself, and
+   * rejections (TURBO_C_BUSY, TURBO_C_INVALID_ARGUMENT, TURBO_C_SPAWN_FAILED)
+   * that never start a child, keep `options`. */
   TurboCJobOptions slow_ok = options;
   slow_ok.timeout_ms = 15000;
   struct stat st;
@@ -401,7 +407,7 @@ static int aux_spawners_(void) {
   CHECK(turbo_c_ed_http_start(
             &job, "openai", "http://127.0.0.1:1/v1/chat/completions",
             "gpt;$(touch /tmp/timui-injected)", "TIMUI_TURBO_TEST_KEY",
-            "hello injection test", options, clock_()) == TURBO_C_OK);
+            "hello injection test", slow_ok, clock_()) == TURBO_C_OK);
   CHECK(wait_(&job) == 0 && job.outcome == TURBO_C_JOB_EXITED &&
         job.exit_code != 0);
   CHECK(lstat("/tmp/timui-injected", &st) < 0 && errno == ENOENT);

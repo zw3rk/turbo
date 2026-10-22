@@ -357,17 +357,33 @@ static void sample_draw_scrolled_input_(TimuiCellBuffer *cells, int x, int y,
                                         int w, const char *text, size_t len,
                                         size_t cur, TimuiStyle text_st,
                                         bool draw_caret, TimuiStyle caret_st) {
+  size_t cur_col, skip_cols, skip, win_col;
   if (w <= 0)
     return;
   if (cur > len)
     cur = len;
-  size_t cur_col = sample_utf8_cols_(text, cur);
-  size_t skip = cur_col >= (size_t)w ? cur_col - (size_t)w + 1u : 0u;
+  cur_col = sample_utf8_cols_(text, cur);
+  skip_cols = cur_col >= (size_t)w ? cur_col - (size_t)w + 1u : 0u;
+  /* skip_cols counts display columns; the window offset must be bytes. Walk
+   * graphemes to the first one starting at or past that column so the slice
+   * never begins mid-codepoint (which would render U+FFFD), and keep the
+   * boundary column for the caret so text and caret stay aligned. */
+  skip = 0;
+  win_col = 0;
+  while (skip < len && win_col < skip_cols) {
+    size_t n = timui_grapheme_next(text, len, skip);
+    int gw;
+    if (n <= skip)
+      break;
+    gw = timui_grapheme_width(text + skip, n - skip);
+    win_col += gw > 0 ? (size_t)gw : 0u;
+    skip = n;
+  }
   if (len > skip)
     sample_draw_text_clipped_(cells, x, y, text + skip, len - skip, (size_t)w,
                               text_st);
   if (draw_caret) {
-    int cx = x + (int)(cur_col - skip);
+    int cx = x + (int)(cur_col - win_col);
     if (cx >= x + w)
       cx = x + w - 1;
     sample_draw_caret_(cells, cx, y, text, len, cur, caret_st);
@@ -958,7 +974,7 @@ static void sample_ed_poll_(SampleApp *app) {
   }
 }
 
-static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
+static bool sample_ed_start_query_(SampleApp *app, const SampleModel *model,
                                    const char *raw_query, size_t raw_len) {
   char prompt[8192];
   char query[1024];
@@ -975,7 +991,17 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
   memset(&doc_snap, 0, sizeof doc_snap);
 
   if (!raw_query || !raw_len)
-    return;
+    return false;
+  /* A query already in flight owns the job: refuse the submit visibly
+   * instead of pushing a turn and resetting (the reset would cancel the
+   * running query, the spawn would be skipped while the job drains, and the
+   * cancelled placeholder would be attributed to the new question). The
+   * caller keeps the typed text; submitting works again once the job is
+   * idle. */
+  if (app->ed.job.state != TURBO_C_JOB_IDLE) {
+    sample_message_(app, "Ed is still thinking", false);
+    return false;
+  }
 
   (void)borland_sample_printable(raw_query, raw_len, query, sizeof query);
 
@@ -1147,6 +1173,7 @@ static void sample_ed_start_query_(SampleApp *app, const SampleModel *model,
         app->dock_bottom = true;
     }
   }
+  return true;
 }
 
 static bool sample_buf_insert_bytes_(char *buf, size_t *len, size_t *cursor,
@@ -1622,11 +1649,14 @@ static void sample_ed_input_handle_(SampleApp *app, TimuiFrame *frame) {
           (void)timui_frame_event_claim(frame, events[i].token);
           if (app->ed.input_len > 0) {
             SampleModel model;
+            bool started = false;
             if (sample_model_(app, &model))
-              sample_ed_start_query_(app, &model, app->ed.input,
-                                     app->ed.input_len);
-            app->ed.input_len = app->ed.input_cursor = 0;
-            app->ed.input[0] = '\0';
+              started = sample_ed_start_query_(app, &model, app->ed.input,
+                                               app->ed.input_len);
+            if (started) {
+              app->ed.input_len = app->ed.input_cursor = 0;
+              app->ed.input[0] = '\0';
+            }
             timui_request_redraw(app->ui);
           }
           continue;
@@ -1730,6 +1760,7 @@ static void sample_console_handle_(SampleApp *app, TimuiFrame *frame) {
         (void)timui_frame_event_claim(frame, events[i].token);
         if (app->console.input_len > 0) {
           const char *cmd = app->console.input;
+          bool refused = false;
           while (*cmd == ' ')
             cmd++;
           if (strcmp(cmd, "/clear") == 0)
@@ -1752,15 +1783,19 @@ static void sample_console_handle_(SampleApp *app, TimuiFrame *frame) {
               sample_console_push_(app, "*", msg);
             }
           } else {
-            sample_console_push_(app, app->console.nick, app->console.input);
-            app->console.query_active = true;
             SampleModel model;
             const SampleModel *mp = sample_model_(app, &model) ? &model : NULL;
-            sample_ed_start_query_(app, mp, app->console.input,
-                                   app->console.input_len);
+            if (sample_ed_start_query_(app, mp, app->console.input,
+                                       app->console.input_len)) {
+              sample_console_push_(app, app->console.nick, app->console.input);
+              app->console.query_active = true;
+            } else
+              refused = true; /* Query in flight: keep the typed question. */
           }
-          app->console.input[0] = '\0';
-          app->console.input_len = app->console.input_cursor = 0;
+          if (!refused) {
+            app->console.input[0] = '\0';
+            app->console.input_len = app->console.input_cursor = 0;
+          }
           timui_request_redraw(app->ui);
         }
         continue;

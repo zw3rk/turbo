@@ -389,15 +389,15 @@ static void sample_editor_reveal_offset_(SampleApp *app,
 /* Commit one span replacement in `file` through `view` and publish the changed
  * model through the workbench replacement API. Before publishing, every view
  * bound to the edited document is refreshed from the post-edit snapshot: the
- * originating view reveals the replacement end, other shared views rebase, and
- * all of them adopt the post-edit revision, so the replacement validates
- * against the document instead of stranding stale views. The workbench result
- * decides the return value; a refused replacement is reported as failure. */
+ * originating view reveals the replacement end, other shared views revalidate
+ * against it through the public empty-edit rebase, and all of them adopt the
+ * post-edit revision, so the replacement validates against the document
+ * instead of stranding stale views. The workbench result decides the return
+ * value; a refused replacement is reported as failure. */
 static bool sample_editor_replace_view_span_and_reveal_(
     SampleApp *app, SampleModel *model, TimuiBorlandWorkbenchEditorView *view,
     SampleFile *file, size_t sb, size_t eb, const char *nt, size_t nt_len) {
   TimuiBorlandTextSnapshot snap, after;
-  TimuiBorlandTextEdit edit;
   TimuiBorlandResult replace;
   size_t i;
   if (!view || !file || !file->text || view->options.read_only ||
@@ -407,7 +407,6 @@ static bool sample_editor_replace_view_span_and_reveal_(
     eb = view->state.cursor;
   if (sb > eb || eb > snap.length)
     return false;
-  edit = (TimuiBorlandTextEdit){sb, eb, {nt, nt_len}, 0};
   if (borland_sample_text_replace_span(file->text, snap.revision, sb, eb, nt,
                                        nt_len) != TIMUI_BORLAND_OK ||
       timui_borland_text_snapshot(file->text, &after) != TIMUI_BORLAND_OK)
@@ -420,7 +419,7 @@ static bool sample_editor_replace_view_span_and_reveal_(
       sample_editor_reveal_offset_(app, bound, &after, sb + nt_len);
     } else {
       TimuiBorlandEditorState rebased;
-      if (timui_borland_editor_rebase(&app->context, &snap, &after, &edit, 1u,
+      if (timui_borland_editor_rebase(&app->context, &snap, &after, NULL, 0u,
                                       &bound->state,
                                       &rebased) == TIMUI_BORLAND_OK)
         bound->state = rebased;

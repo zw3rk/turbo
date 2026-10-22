@@ -18,6 +18,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdbool.h>
@@ -27,6 +28,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define TURBO_C_COMMAND_BYTES 4096u
@@ -1079,6 +1081,24 @@ static inline void turbo_c_remove_tree_(const char *path, unsigned depth) {
 }
 
 #ifndef TURBO_C_NO_HOST
+/* Clipboard helpers run synchronously inside the frame loop, so every read,
+ * write and wait shares one monotonic deadline. An overrun applies the job
+ * kill discipline (SIGTERM, bounded grace, SIGKILL, reap) and yields the
+ * distinct TIMED_OUT outcome; the public wrappers surface it like any other
+ * clipboard failure, and no child is left unreaped. */
+#define TURBO_C_CLIPBOARD_TIMEOUT_MS 2000u
+#define TURBO_C_CLIPBOARD_KILL_GRACE_MS 250u
+typedef enum {
+  TURBO_C_CLIPBOARD_OK,
+  TURBO_C_CLIPBOARD_FAILED,
+  TURBO_C_CLIPBOARD_TIMED_OUT
+} TurboCClipboardResult;
+static inline uint64_t turbo_c_clipboard_now_ms_(void) {
+  struct timespec ts;
+  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+    return UINT64_MAX; /* every deadline is already due: fail bounded */
+  return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
 static inline pid_t turbo_c_clipboard_spawn_(int pfd[2], bool write_mode) {
   pid_t pid;
   if (pipe(pfd) < 0)
@@ -1089,7 +1109,9 @@ static inline pid_t turbo_c_clipboard_spawn_(int pfd[2], bool write_mode) {
     return -1;
   }
   if (pid == 0) {
-    int null_fd = open("/dev/null", write_mode ? O_WRONLY : O_RDWR);
+    int null_fd;
+    (void)setpgid(0, 0);
+    null_fd = open("/dev/null", write_mode ? O_WRONLY : O_RDWR);
     (void)close(pfd[write_mode ? 1 : 0]);
     (void)dup2(pfd[write_mode ? 0 : 1],
                write_mode ? STDIN_FILENO : STDOUT_FILENO);
@@ -1112,42 +1134,130 @@ static inline pid_t turbo_c_clipboard_spawn_(int pfd[2], bool write_mode) {
       (void)execvp(cmds[i][0], cmds[i]);
     _exit(127);
   }
+  /* Both sides race for the group handoff; EACCES here means the child's own
+   * call already won before its exec. The group signal is what lets the kill
+   * discipline reach exec'ed helpers and their children. */
+  (void)setpgid(pid, pid);
   (void)close(pfd[write_mode ? 0 : 1]);
   return pid;
 }
 
-static inline bool turbo_c_clipboard_wait_(pid_t pid) {
-  int st = 0;
-  while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
+/* Stop a helper with the adapter's kill discipline: SIGTERM to the process
+ * group and the pid, one bounded grace, then SIGKILL and a blocking reap.
+ * The direct pid signal covers a helper whose group handoff lost the fork
+ * race. After SIGKILL the blocking wait returns promptly, so this never
+ * leaves the child unreaped. */
+static inline void turbo_c_clipboard_reap_(pid_t pid) {
+  uint64_t now = turbo_c_clipboard_now_ms_();
+  uint64_t kill_deadline =
+      turbo_c_add_ms_(now, TURBO_C_CLIPBOARD_KILL_GRACE_MS);
+  int status = 0;
+  (void)kill(-pid, SIGTERM);
+  (void)kill(pid, SIGTERM);
+  while (now < kill_deadline) {
+    pid_t waited = waitpid(pid, &status, WNOHANG);
+    uint64_t remaining;
+    if (waited == pid)
+      return;
+    if (waited < 0 && errno != EINTR)
+      return;
+    remaining = kill_deadline - now;
+    (void)poll(NULL, 0, remaining > 16u ? 16 : (int)remaining);
+    now = turbo_c_clipboard_now_ms_();
   }
-  return WIFEXITED(st) && WEXITSTATUS(st) == 0;
+  (void)kill(-pid, SIGKILL);
+  (void)kill(pid, SIGKILL);
+  while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+  }
+}
+
+/* Observe the helper without ever blocking past deadline_ms; a helper still
+ * alive at the deadline goes through the kill discipline and reports the
+ * distinct TIMED_OUT outcome. */
+static inline TurboCClipboardResult
+turbo_c_clipboard_wait_(pid_t pid, uint64_t deadline_ms) {
+  for (;;) {
+    int status = 0;
+    pid_t waited = waitpid(pid, &status, WNOHANG);
+    uint64_t now, remaining;
+    if (waited == pid)
+      return WIFEXITED(status) && WEXITSTATUS(status) == 0
+                 ? TURBO_C_CLIPBOARD_OK
+                 : TURBO_C_CLIPBOARD_FAILED;
+    if (waited < 0 && errno != EINTR)
+      return TURBO_C_CLIPBOARD_FAILED; /* nothing left to own */
+    now = turbo_c_clipboard_now_ms_();
+    if (now >= deadline_ms) {
+      turbo_c_clipboard_reap_(pid);
+      return TURBO_C_CLIPBOARD_TIMED_OUT;
+    }
+    remaining = deadline_ms - now;
+    (void)poll(NULL, 0, remaining > 16u ? 16 : (int)remaining);
+  }
 }
 
 static inline bool turbo_c_clipboard_copy(const char *src, size_t len) {
-  int pfd[2];
+  TurboCClipboardResult result = TURBO_C_CLIPBOARD_OK;
+  uint64_t start = turbo_c_clipboard_now_ms_(), deadline_ms;
+  int pfd[2] = {-1, -1};
   pid_t pid;
   size_t off = 0;
   if (!src || len == 0)
     return false;
+  if (start == UINT64_MAX)
+    return false; /* a dead monotonic clock fails closed, never unbounded */
+  deadline_ms = turbo_c_add_ms_(start, TURBO_C_CLIPBOARD_TIMEOUT_MS);
   pid = turbo_c_clipboard_spawn_(pfd, true);
   if (pid < 0)
     return false;
-  while (off < len) {
-    ssize_t w = write(pfd[1], src + off, len - off);
-    if (w <= 0) {
-      if (w < 0 && errno == EINTR)
-        continue;
+  if (turbo_c_pipe_fd_(&pfd[1], 1) < 0)
+    result = TURBO_C_CLIPBOARD_FAILED;
+  while (result == TURBO_C_CLIPBOARD_OK && off < len) {
+    struct pollfd out = {pfd[1], POLLOUT, 0};
+    uint64_t now = turbo_c_clipboard_now_ms_(), remaining;
+    int timeout_ms;
+    ssize_t written;
+    if (now >= deadline_ms) {
+      result = TURBO_C_CLIPBOARD_TIMED_OUT;
       break;
     }
-    off += (size_t)w;
+    remaining = deadline_ms - now;
+    timeout_ms = remaining > 1000u ? 1000 : (int)remaining;
+    if (poll(&out, 1, timeout_ms) < 0) {
+      if (errno != EINTR) {
+        result = TURBO_C_CLIPBOARD_FAILED;
+        break;
+      }
+      continue;
+    }
+    if (!out.revents)
+      continue; /* poll slice elapsed; the loop head re-checks the deadline */
+    written = write(pfd[1], src + off, len - off);
+    if (written < 0) {
+      if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+        continue;
+      result = TURBO_C_CLIPBOARD_FAILED;
+      break;
+    }
+    if (!written) {
+      result = TURBO_C_CLIPBOARD_FAILED;
+      break;
+    }
+    off += (size_t)written;
   }
-  (void)close(pfd[1]);
-  return turbo_c_clipboard_wait_(pid);
+  turbo_c_close_fd_(&pfd[1]);
+  if (result == TURBO_C_CLIPBOARD_OK)
+    result = turbo_c_clipboard_wait_(pid, deadline_ms);
+  else
+    turbo_c_clipboard_reap_(pid);
+  return result == TURBO_C_CLIPBOARD_OK;
 }
 
 static inline size_t turbo_c_clipboard_paste(char *dst, size_t cap) {
   const char *env_clip = getenv("TIMUI_CLIPBOARD_TEXT");
-  int pfd[2];
+  TurboCClipboardResult result = TURBO_C_CLIPBOARD_OK;
+  uint64_t start = turbo_c_clipboard_now_ms_(), deadline_ms;
+  int pfd[2] = {-1, -1};
   pid_t pid;
   size_t total = 0;
   if (!dst || cap < 2)
@@ -1161,20 +1271,51 @@ static inline size_t turbo_c_clipboard_paste(char *dst, size_t cap) {
     dst[elen] = '\0';
     return elen;
   }
+  if (start == UINT64_MAX)
+    return 0; /* a dead monotonic clock fails closed, never unbounded */
+  deadline_ms = turbo_c_add_ms_(start, TURBO_C_CLIPBOARD_TIMEOUT_MS);
   pid = turbo_c_clipboard_spawn_(pfd, false);
   if (pid < 0)
     return 0;
-  while (total + 1u < cap) {
-    ssize_t r = read(pfd[0], dst + total, (cap - 1u) - total);
-    if (r <= 0) {
-      if (r < 0 && errno == EINTR)
-        continue;
+  if (turbo_c_pipe_fd_(&pfd[0], 1) < 0)
+    result = TURBO_C_CLIPBOARD_FAILED;
+  while (result == TURBO_C_CLIPBOARD_OK && total + 1u < cap) {
+    struct pollfd in = {pfd[0], POLLIN, 0};
+    uint64_t now = turbo_c_clipboard_now_ms_(), remaining;
+    int timeout_ms;
+    ssize_t received;
+    if (now >= deadline_ms) {
+      result = TURBO_C_CLIPBOARD_TIMED_OUT;
       break;
     }
-    total += (size_t)r;
+    remaining = deadline_ms - now;
+    timeout_ms = remaining > 1000u ? 1000 : (int)remaining;
+    if (poll(&in, 1, timeout_ms) < 0) {
+      if (errno != EINTR) {
+        result = TURBO_C_CLIPBOARD_FAILED;
+        break;
+      }
+      continue;
+    }
+    if (!in.revents)
+      continue; /* poll slice elapsed; the loop head re-checks the deadline */
+    received = read(pfd[0], dst + total, (cap - 1u) - total);
+    if (received < 0) {
+      if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+        continue;
+      result = TURBO_C_CLIPBOARD_FAILED;
+      break;
+    }
+    if (!received)
+      break; /* EOF: the bounded wait decides the outcome */
+    total += (size_t)received;
   }
-  (void)close(pfd[0]);
-  if (!turbo_c_clipboard_wait_(pid)) {
+  turbo_c_close_fd_(&pfd[0]);
+  if (result == TURBO_C_CLIPBOARD_OK)
+    result = turbo_c_clipboard_wait_(pid, deadline_ms);
+  else
+    turbo_c_clipboard_reap_(pid);
+  if (result != TURBO_C_CLIPBOARD_OK) {
     dst[0] = '\0';
     return 0;
   }

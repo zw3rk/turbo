@@ -124,6 +124,20 @@ static int ready_(TurboCJob *job) {
   CHECK(strstr(job->output, "READY"));
   return 0;
 }
+/* The clipboard fixtures resolve fake pbcopy/pbpaste through a PATH-prepended
+ * directory, the same convention as the fake debugger/LSP launchers. */
+static int write_helper_(const char *dir, const char *name,
+                         const char *script) {
+  char path[512];
+  int n, fd;
+  n = snprintf(path, sizeof path, "%s/%s", dir, name);
+  CHECK(n > 0 && (size_t)n < sizeof path);
+  fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0700);
+  CHECK(fd >= 0);
+  CHECK(write(fd, script, strlen(script)) == (ssize_t)strlen(script));
+  CHECK(close(fd) == 0);
+  return 0;
+}
 static int parser_(void) {
   TurboCCommand command, saved, copy;
   const char *bad[] = {
@@ -607,12 +621,125 @@ static int aux_spawners_(void) {
   CHECK(lstat(aux_dir, &st) < 0 && errno == ENOENT);
   return 0;
 }
+/* Clipboard regression: native helper reads, writes and waits must never
+ * block past the operation deadline. The fake helpers mirror the defect
+ * triggers: one that never reads/writes (and ignores SIGTERM, so the SIGKILL
+ * step of the kill discipline is exercised) and one that finishes the
+ * transfer but stays alive. Both copy and paste must return within the bound
+ * with the clipboard-failure result and no leaked process; the sibling
+ * asserts a normal helper still round-trips the bytes. */
+static int clipboard_(void) {
+  char aux_dir[] = "/tmp/timui-turbo-clip-XXXXXX";
+  char clip_file[512], saved_path[8192], new_path[8192];
+  const char *old_path;
+  const char *message = "clipboard round trip";
+  char *payload;
+  char readback[64];
+  uint64_t started, elapsed, bound;
+  int n;
+  CHECK(unsetenv("TIMUI_CLIPBOARD_TEXT") == 0);
+  CHECK(mkdtemp(aux_dir));
+  n = snprintf(clip_file, sizeof clip_file, "%s/clipboard", aux_dir);
+  CHECK(n > 0 && (size_t)n < sizeof clip_file);
+  CHECK(setenv("TURBO_C_TEST_CLIP_FILE", clip_file, 1) == 0);
+  old_path = getenv("PATH");
+  if (old_path) {
+    n = snprintf(saved_path, sizeof saved_path, "%s", old_path);
+    CHECK(n > 0 && (size_t)n < sizeof saved_path);
+    n = snprintf(new_path, sizeof new_path, "%s:%s", aux_dir, old_path);
+    CHECK(n > 0 && (size_t)n < sizeof new_path);
+  } else {
+    saved_path[0] = '\0';
+    n = snprintf(new_path, sizeof new_path, "%s", aux_dir);
+    CHECK(n > 0 && (size_t)n < sizeof new_path);
+  }
+  CHECK(setenv("PATH", new_path, 1) == 0);
+  /* Ceiling slack absorbs scheduler load on busy lanes; the teeth are the
+   * lower bound, the failure result and the leak check, not the ceiling. */
+  bound =
+      TURBO_C_CLIPBOARD_TIMEOUT_MS + TURBO_C_CLIPBOARD_KILL_GRACE_MS + 3000u;
+
+  /* Sibling: a normal helper round-trips the bytes through copy and paste. */
+  CHECK(write_helper_(aux_dir, "pbcopy",
+                      "#!/bin/sh\ncat > \"$TURBO_C_TEST_CLIP_FILE\"\n") == 0);
+  CHECK(write_helper_(aux_dir, "pbpaste",
+                      "#!/bin/sh\ncat \"$TURBO_C_TEST_CLIP_FILE\"\n") == 0);
+  CHECK(turbo_c_clipboard_copy(message, strlen(message)));
+  CHECK(file_bytes_(clip_file, message, strlen(message)) == 0);
+  memset(readback, 0, sizeof readback);
+  CHECK(turbo_c_clipboard_paste(readback, sizeof readback) == strlen(message));
+  CHECK(!memcmp(readback, message, strlen(message) + 1u));
+
+  /* Trigger: a helper that never reads (copy) or never writes (paste) and
+   * ignores SIGTERM. The old unbounded write/read/wait hung forever here. */
+  CHECK(write_helper_(aux_dir, "pbcopy",
+                      "#!/bin/sh\ntrap '' TERM\nexec sleep 30\n") == 0);
+  CHECK(write_helper_(aux_dir, "pbpaste",
+                      "#!/bin/sh\ntrap '' TERM\nexec sleep 30\n") == 0);
+  payload = malloc(200000u);
+  CHECK(payload != NULL);
+  memset(payload, 'x', 200000u);
+  started = clock_();
+  CHECK(!turbo_c_clipboard_copy(payload, 200000u));
+  elapsed = clock_() - started;
+  CHECK(elapsed >= TURBO_C_CLIPBOARD_TIMEOUT_MS && elapsed <= bound);
+  free(payload);
+  errno = 0;
+  /* The fixture owns no other children, so ECHILD proves the helper died
+   * through the kill discipline and was reaped, never leaked. */
+  CHECK(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
+  started = clock_();
+  memset(readback, 'y', sizeof readback);
+  CHECK(turbo_c_clipboard_paste(readback, sizeof readback) == 0u);
+  CHECK(readback[0] == '\0');
+  elapsed = clock_() - started;
+  CHECK(elapsed >= TURBO_C_CLIPBOARD_TIMEOUT_MS && elapsed <= bound);
+  errno = 0;
+  CHECK(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
+
+  /* Trigger: a helper that finishes the transfer but stays alive; the overrun
+   * still fails the operation instead of freezing the frame loop, and
+   * partial bytes from an overrun paste are not surfaced. */
+  CHECK(write_helper_(aux_dir, "pbcopy",
+                      "#!/bin/sh\ncat > /dev/null\nexec sleep 30\n") == 0);
+  CHECK(write_helper_(aux_dir, "pbpaste",
+                      "#!/bin/sh\ncat \"$TURBO_C_TEST_CLIP_FILE\"\nexec sleep "
+                      "30\n") == 0);
+  started = clock_();
+  CHECK(!turbo_c_clipboard_copy(message, strlen(message)));
+  elapsed = clock_() - started;
+  CHECK(elapsed >= TURBO_C_CLIPBOARD_TIMEOUT_MS && elapsed <= bound);
+  errno = 0;
+  CHECK(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
+  {
+    int fd = open(clip_file, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    CHECK(fd >= 0);
+    CHECK(write(fd, message, strlen(message)) == (ssize_t)strlen(message));
+    CHECK(close(fd) == 0);
+  }
+  started = clock_();
+  memset(readback, 'y', sizeof readback);
+  CHECK(turbo_c_clipboard_paste(readback, sizeof readback) == 0u);
+  CHECK(readback[0] == '\0');
+  elapsed = clock_() - started;
+  CHECK(elapsed >= TURBO_C_CLIPBOARD_TIMEOUT_MS && elapsed <= bound);
+  errno = 0;
+  CHECK(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
+
+  if (saved_path[0])
+    CHECK(setenv("PATH", saved_path, 1) == 0);
+  else
+    CHECK(unsetenv("PATH") == 0);
+  CHECK(unsetenv("TURBO_C_TEST_CLIP_FILE") == 0);
+  turbo_c_remove_tree_(aux_dir, 0u);
+  return 0;
+}
 int main(int argc, char **argv) {
   if (argc > 1 && (!strcmp(argv[1], "--fake") || !strcmp(argv[1], "run")))
     return fake_(argc, argv);
   self = argv[0];
   CHECK(parser_() == 0 && processes_() == 0 && files_() == 0 &&
-        aux_spawners_() == 0);
+        aux_spawners_() == 0 && clipboard_() == 0);
   puts("turbo compiler/file adapter: argv/process/output/save PASS");
   return 0;
 }

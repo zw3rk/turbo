@@ -1,8 +1,11 @@
-/* Native terminal Option compatibility remains the default facade policy.
+/* The native Turbo C sample opts in to macOS Option glyph hotkeys: the
+ * facade defaults to literal Unicode text, while this native terminal keeps
+ * routing Option glyphs as the menu and Ask Ed accelerators.
  * SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 #define TIMUI_IMPLEMENTATION
 #include "timui.h"
+#define TIMUI_BORLAND_LEGACY_OPTION_TEXT
 #define TIMUI_BORLAND_IMPLEMENTATION
 #include "timui_borland.h"
 #define TURBO_C_NO_HOST
@@ -23,7 +26,8 @@ int main(void) {
   assert(sample_native_step_(app));
   assert(!app->dock_right);
   /* A terminal may send the macOS Option+A glyph without a modifier report.
-   * The native default still routes it as Ask Ed, rather than literal text. */
+   * The opted-in native sample still routes it as Ask Ed, rather than
+   * literal text. */
   assert(sample_native_keys_(app, "\xc3\xa5"));
   assert(sample_native_step_(app));
   assert(app->dock_right && app->ed.used && app->ed.input_focused);

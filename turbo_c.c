@@ -6,6 +6,9 @@
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 #define TIMUI_IMPLEMENTATION
 #include "timui.h"
+/* Native sample: keep the macOS Option glyph hotkeys (Option+F File,
+ * Option+W Window, Option+X quit, ...) that the legacy remap provides. */
+#define TIMUI_BORLAND_LEGACY_OPTION_TEXT
 #define TIMUI_BORLAND_IMPLEMENTATION
 #include "timui_borland.h"
 #if defined(TIMUI_BORLAND_NO_EDITOR) || defined(_WIN32)

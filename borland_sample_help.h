@@ -50,23 +50,22 @@ static int sample_help_(SampleApp *app, SampleModel *model,
         "  Alt-G       Go to Definition     Alt-I       Hover type / docs\n"
         "  Alt-O       Symbol Outline       Ctrl-F8     Toggle Breakpoint\n"
         "  F7          Trace Into           F8 / F4     Step Over / Cursor\n"
-        "  * Ctrl-Space needs a kitty-keyboard terminal. The LSP menu's\n"
-        "    Complete Symbol command works on every terminal.\n"
+        "  * Ctrl-Space needs kitty keyboard; LSP menu works everywhere.\n"
         "\n"
         "  --- Compiler, Run & Docks --------------------------------------\n"
         "  F9 / Alt-F9 Compile / Make       Ctrl-F9     %s\n"
         "  Alt-0       Workspace dock       Alt-M       Messages dock\n"
         "  Alt-1       Ed AI dock           Alt-A       Ask Ed\n"
         "  F12 / Alt-` Drop-Down IRC Console\n"
+        "Use arrows/PgUp/PgDn to scroll this Help.\n"
         "%s",
         prof->has_toolchain ? "Build & Run program"
                             : "Run (toolchain required)",
         app->args.emacs_keys
-            ? "\n"
-              "  --- Emacs Keys (--keys emacs) "
-              "----------------------------------\n"
-              "  Ctrl-A/E    Line start/end       Ctrl-B/F    Left/right\n"
-              "  Ctrl-P/N    Up/down              Ctrl-K/Y    Kill/yank\n"
+            ? "\nEmacs: Ctrl-A/E line start/end; Ctrl-B/F left/right.\n"
+              "Ctrl-P/N up/down; Ctrl-D delete; Ctrl-K kill line.\n"
+              "Ctrl-Y paste; Ctrl-W/Alt-W cut/copy; Alt-B/F words.\n"
+              "One clipboard; no kill ring.\n"
             : "");
     if (n < 0 || (size_t)n >= sizeof text)
       return 0;

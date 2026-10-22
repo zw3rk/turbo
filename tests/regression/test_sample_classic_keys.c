@@ -335,8 +335,8 @@ static void help_interactive_(bool turbo, bool emacs) {
   assert(sample_native_keys_(app, "\033OP") && app->modal);
   (void)help_text_(app, text);
   assert(strstr(text, "Ctrl-Space* Complete symbol") &&
-         strstr(text, "Ctrl-Space needs a kitty-keyboard terminal") &&
-         strstr(text, "Complete Symbol command works on every terminal") &&
+         strstr(text, "Ctrl-Space needs kitty keyboard") &&
+         strstr(text, "LSP menu works everywhere") &&
          /* Correct sibling: untouched rows keep their advertised keys. */
          strstr(text, "Alt-G       Go to Definition"));
   assert(sample_native_keys_(app, "\033[27u") && !app->modal);

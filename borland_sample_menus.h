@@ -165,8 +165,10 @@ static void sample_menu_config_(const SampleApp *app,
                       "Configure Ed AI provider, endpoint, and model",
                       SAMPLE_NO_KEY_, 'C'),
       SAMPLE_APP_CMD_(SAMPLE_COMPLETE, "Complete Symbol",
-                      "Show LSP / symbol auto-completion popup",
-                      SAMPLE_SPAN("Ctrl-Space"), 'L'),
+                      "Show LSP / symbol auto-completion popup (Ctrl-Space "
+                      "needs a kitty-keyboard terminal; this menu command "
+                      "works on every terminal)",
+                      SAMPLE_SPAN("Ctrl-Space (kitty)"), 'L'),
       SAMPLE_APP_CMD_(SAMPLE_GOTO_DEF, "Go to Definition",
                       "Jump to symbol definition via AST / LSP",
                       SAMPLE_SPAN("Alt-G"), 'G'),

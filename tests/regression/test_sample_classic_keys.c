@@ -317,6 +317,32 @@ static void help_registry_(bool turbo) {
   preserved_(app, &before, true);
   close_(&fixture);
 }
+/* The interactive (run_supported) Help is the surface that advertises
+ * Ctrl-Space; it must disclose that the key needs a kitty-keyboard
+ * terminal and offer the everywhere LSP-menu command instead. */
+static void help_interactive_(bool turbo, bool emacs) {
+  ClassicFixture fixture = open_(turbo, false);
+  SampleApp *app = fixture.app;
+  ClassicSource before;
+  char text[TURBO_C_PATH_BYTES + 1u];
+  app->args.path = fixture.path;
+  /* The fixture output is not a foreground TTY, so the sample never sets
+   * run_supported itself; flipping it after startup selects the same
+   * interactive Help text. emacs only stretches the rendered text. */
+  app->args.emacs_keys = emacs;
+  before = source_(app);
+  app->run_supported = true;
+  assert(sample_native_keys_(app, "\033OP") && app->modal);
+  (void)help_text_(app, text);
+  assert(strstr(text, "Ctrl-Space* Complete symbol") &&
+         strstr(text, "Ctrl-Space needs a kitty-keyboard terminal") &&
+         strstr(text, "Complete Symbol command works on every terminal") &&
+         /* Correct sibling: untouched rows keep their advertised keys. */
+         strstr(text, "Alt-G       Go to Definition"));
+  assert(sample_native_keys_(app, "\033[27u") && !app->modal);
+  preserved_(app, &before, true);
+  close_(&fixture);
+}
 static bool rect_equal_(TimuiRect a, TimuiRect b) {
   return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
 }
@@ -594,6 +620,8 @@ int main(int argc, char **argv) {
   help_(true, true);
   help_registry_(false);
   help_registry_(true);
+  help_interactive_(true, false);
+  help_interactive_(false, true);
   defaults_(false);
   defaults_(true);
   compiler_(argv[1]);

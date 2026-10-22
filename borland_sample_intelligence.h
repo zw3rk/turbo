@@ -571,8 +571,12 @@ static void sample_lsp_poll_(SampleApp *app) {
     }
     return;
   }
-  if (app->tty_session && !app->args.demo && app->file_count > 0 &&
-      app->files[0].text) {
+  /* Read-only viewers open on the command bar's "Read-only:" notice; their
+   * passive document never triggers the revision path below, so a spontaneous
+   * startup query would only displace that notice. On-demand LSP queries
+   * (hover, definition, quick fix, explicit diag) stay available. */
+  if (app->tty_session && !app->args.demo && !app->args.read_only &&
+      app->file_count > 0 && app->files[0].text) {
     TimuiBorlandTextSnapshot snap;
     if (timui_borland_text_snapshot(app->files[0].text, &snap) ==
         TIMUI_BORLAND_OK) {

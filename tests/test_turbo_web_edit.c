@@ -4,7 +4,7 @@
 #define _XOPEN_SOURCE 700
 #define _DARWIN_C_SOURCE
 #define TURBO_C_WEB_TESTING
-#include "../../examples/turbo_c_web.c"
+#include "../turbo_c_web.c"
 #include <assert.h>
 #include <unistd.h>
 
@@ -203,8 +203,7 @@ static void allocation_refusals(void) {
     TimuiBorlandEditStatus owner_status;
     TimuiBorlandWorkbenchModel owner_model = {0};
     TurboCWebEditOwner owner;
-    assert(timui_borland_workbench_edit_status(app->workbench,
-                                               &owner_status) ==
+    assert(timui_borland_workbench_edit_status(app->workbench, &owner_status) ==
            TIMUI_BORLAND_OK);
     assert(timui_borland_workbench_snapshot(app->workbench, &owner_model) ==
            TIMUI_BORLAND_OK);

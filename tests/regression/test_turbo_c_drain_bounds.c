@@ -2,7 +2,7 @@
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
  * Regression: EOF may arrive after the adapter's intentional drain cutoff.
  * docs/research/borland-editor-0.4/REVIEW.md */
-#include "../../../examples/turbo_c_adapter.h"
+#include "../../turbo_c_adapter.h"
 #include <time.h>
 
 #define CHECK(c)                                                               \

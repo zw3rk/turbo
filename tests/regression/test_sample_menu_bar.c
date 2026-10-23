@@ -11,7 +11,7 @@ static uint64_t menu_now_(const struct Timui *ui);
 #include "timui.h"
 #define TIMUI_BORLAND_IMPLEMENTATION
 #include "timui_borland.h"
-#include "../../../examples/borland_sample.h"
+#include "../../borland_sample.h"
 #include "../sample_native_fixture.h"
 typedef struct {
   SampleApp *app;

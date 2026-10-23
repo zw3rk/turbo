@@ -32,7 +32,7 @@ static void web_test_free_(void *ptr) {
 #define TURBO_C_WEB_CALLOC web_test_calloc_
 #define TURBO_C_WEB_MALLOC web_test_malloc_
 #define TURBO_C_WEB_FREE web_test_free_
-#include "../../examples/turbo_c_web.c"
+#include "../turbo_c_web.c"
 
 #include <assert.h>
 #include <sys/stat.h>

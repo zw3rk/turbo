@@ -7,7 +7,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include "../../examples/borland_sample_file.h"
+#include "../borland_sample_file.h"
 #define CHECK(x)                                                               \
   do {                                                                         \
     if (!(x)) {                                                                \

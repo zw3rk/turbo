@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 #define TURBO_C_NO_HOST
-#include "turbo_c_run_adapter.h"
+#include "../turbo_c_run_adapter.h"
 
 #include <assert.h>
 #include <fcntl.h>

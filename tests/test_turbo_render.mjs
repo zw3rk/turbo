@@ -2,7 +2,7 @@
 // Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
 
 import assert from "node:assert/strict";
-import { readSnapshot } from "../../www/turbo/render.js";
+import { readSnapshot } from "../../../www/turbo/render.js";
 
 function moduleWithSnapshot({ cols = 80, rows = 22, arena = new Uint8Array(), cellMeta = 1 << 16, links = [] } = {}) {
   const count = cols * rows;

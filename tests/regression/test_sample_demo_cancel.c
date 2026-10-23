@@ -19,7 +19,7 @@ static uint64_t cancel_input_now_(const struct Timui *ui) {
 /* The demo's private elapsed guard and frame input use the same fixed logical
  * clock as the parser. Native transport remains on the real core clock. */
 #define timui_now_ms() cancel_now_()
-#include "../../../examples/borland_sample.h"
+#include "../../borland_sample.h"
 #undef timui_now_ms
 #include "../sample_native_fixture.h"
 

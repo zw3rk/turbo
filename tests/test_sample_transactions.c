@@ -6,7 +6,7 @@
 #include "timui.h"
 #define TIMUI_BORLAND_IMPLEMENTATION
 #include "timui_borland.h"
-#include "../../examples/borland_sample.h"
+#include "../borland_sample.h"
 #include <assert.h>
 
 typedef struct {

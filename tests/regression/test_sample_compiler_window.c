@@ -16,7 +16,7 @@ static uint64_t compiler_input_now_(const struct Timui *ui);
 #undef TIMUI_INPUT_NOW_MS_
 #define TIMUI_BORLAND_IMPLEMENTATION
 #include "timui_borland.h"
-#include "../../../examples/borland_sample.h"
+#include "../../borland_sample.h"
 #include "../sample_shared_view_fixture.h"
 #include <assert.h>
 

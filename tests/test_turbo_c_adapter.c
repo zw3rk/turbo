@@ -36,7 +36,7 @@ static int save_rename_(const char *a, const char *b) {
 #define TURBO_C_SAVE_WRITE save_write_
 #define TURBO_C_SAVE_CLOSE save_close_
 #define TURBO_C_SAVE_RENAME save_rename_
-#include "../../examples/turbo_c_adapter.h"
+#include "../turbo_c_adapter.h"
 #define CHECK(x)                                                               \
   do {                                                                         \
     if (!(x)) {                                                                \

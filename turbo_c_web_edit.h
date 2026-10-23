@@ -132,13 +132,11 @@ static bool web_edit_doc_same_owner_(const TimuiBorlandEditRun *run,
                                      const TimuiBorlandEditStatus *status) {
   const TimuiBorlandEditOwner *a = &run->owner;
   const TimuiBorlandEditOwner *b = &status->owner;
-  return a->workbench_id == b->workbench_id &&
-         a->generation == b->generation &&
+  return a->workbench_id == b->workbench_id && a->generation == b->generation &&
          a->context_epoch == b->context_epoch && a->focus == b->focus &&
          a->focus_generation == b->focus_generation &&
          a->active_window == b->active_window &&
-         a->modal_scope == b->modal_scope &&
-         a->popup_scope == b->popup_scope &&
+         a->modal_scope == b->modal_scope && a->popup_scope == b->popup_scope &&
          a->window_generation == b->window_generation &&
          a->view.view_id == b->view.view_id &&
          a->view.generation == b->view.generation &&
@@ -195,8 +193,7 @@ static int turbo_c_web_edit_(TurboCWebSession *session,
           doc_run->sequence == UINT64_MAX ||
           sequence != doc_run->sequence + 1u || old.len != doc_run->length)
         return -1;
-    } else if (!run->active || id != run->id ||
-               run->sequence == UINT32_MAX ||
+    } else if (!run->active || id != run->id || run->sequence == UINT32_MAX ||
                sequence != run->sequence + 1u || old.len != run->length ||
                memcmp(old.ptr, run->value, old.len))
       return -1;
@@ -217,14 +214,12 @@ static int turbo_c_web_edit_(TurboCWebSession *session,
     return -1;
   if (timui_borland_workbench_snapshot(app->workbench, &model) !=
           TIMUI_BORLAND_OK ||
-      !web_edit_owner_(app, &status, &model, &owner) ||
-      owner.kind != target)
+      !web_edit_owner_(app, &status, &model, &owner) || owner.kind != target)
     return -1;
   if (!fresh &&
       (target == WEB_EDIT_DOCUMENT
            ? !web_edit_doc_same_owner_(doc_run, &status)
-           : run->kind != owner.kind ||
-                 run->buffer_length != *owner.length ||
+           : run->kind != owner.kind || run->buffer_length != *owner.length ||
                  run->buffer_cursor != *owner.cursor ||
                  memcmp(run->buffer, owner.buffer, *owner.length) != 0))
     return -1;
@@ -238,8 +233,9 @@ static int turbo_c_web_edit_(TurboCWebSession *session,
       size_t at = kind == 1u ? *owner.cursor : start;
       size_t removed = kind == 1u ? 0u : old.len;
       TimuiBorlandSpan insert =
-          kind == 1u ? (TimuiBorlandSpan){next.ptr + old.len, next.len - old.len}
-                     : next;
+          kind == 1u
+              ? (TimuiBorlandSpan){next.ptr + old.len, next.len - old.len}
+              : next;
       /* Sample single-line buffers normalize tabs/newlines. Refuse those here
        * rather than acknowledge a postimage different from the native proxy. */
       if (memchr(insert.ptr, '\n', insert.len) ||
@@ -277,16 +273,16 @@ static int turbo_c_web_edit_(TurboCWebSession *session,
       return 0;
     }
     memset(&request, 0, sizeof request);
-    request.kind = kind == 1u ? TIMUI_BORLAND_EDIT_INSERT
-                              : TIMUI_BORLAND_EDIT_REPLACE;
+    request.kind =
+        kind == 1u ? TIMUI_BORLAND_EDIT_INSERT : TIMUI_BORLAND_EDIT_REPLACE;
     request.run_id = id;
     request.sequence = sequence;
     request.view_id = status.owner.focus;
     request.view_generation = status.owner.focus_generation;
     request.expected = old;
     request.postimage = next;
-    result = timui_borland_workbench_edit(app->workbench, frame, &request,
-                                          doc_run);
+    result =
+        timui_borland_workbench_edit(app->workbench, frame, &request, doc_run);
     accepted = result == TIMUI_BORLAND_OK;
     (void)timui_end_result(frame);
     start = 0;

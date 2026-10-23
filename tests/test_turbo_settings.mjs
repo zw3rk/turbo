@@ -7,7 +7,7 @@ import {
   ED_CONFIG_PATH,
   openSettingsStorage,
   SETTINGS_STORAGE_KEY,
-} from "../../www/turbo/settings.js";
+} from "../../../www/turbo/settings.js";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();

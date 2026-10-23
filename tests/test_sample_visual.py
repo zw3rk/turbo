@@ -228,8 +228,8 @@ def main():
     source_paths = [root / "include/timui.h", root / "include/timui_borland.h"]
     source_paths += sorted((root / "src").glob("timui_*.c"))
     source_paths += sorted((root / "src/borland").glob("*.[ch]"))
-    source_paths += sorted((root / "examples").glob("borland_sample*.h"))
-    source_paths += [root / "examples/borland_editor.c", root / "examples/turbo_c.c", root / "examples/turbo_c_adapter.h"]
+    source_paths += sorted((root / "apps/turbo").glob("borland_sample*.h"))
+    source_paths += [root / "examples/borland_editor.c", root / "apps/turbo/turbo_c.c", root / "apps/turbo/turbo_c_adapter.h"]
     provenance = {"scope": "Real native sample/VT cell and bundled-font raster QA",
                   "producer_commit": run(["git", "-C", str(root), "rev-parse", "HEAD"]).stdout.decode().strip(),
                   "source_sha256": hashlib.sha256(source).hexdigest(),

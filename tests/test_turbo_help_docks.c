@@ -5,7 +5,7 @@
 #include "timui.h"
 #define TIMUI_BORLAND_IMPLEMENTATION
 #include "timui_borland.h"
-#include "../../examples/borland_sample.h"
+#include "../borland_sample.h"
 #include "sample_native_fixture.h"
 
 enum { HELP_COLS = 120, HELP_ROWS = 40 };

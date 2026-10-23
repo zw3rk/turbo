@@ -2,7 +2,7 @@
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 #define TIMUI_IMPLEMENTATION
 #include "timui.h"
-#include "../../examples/borland_sample_policy.h"
+#include "../borland_sample_policy.h"
 #include <stdio.h>
 #include <string.h>
 #define CHECK(x)                                                               \

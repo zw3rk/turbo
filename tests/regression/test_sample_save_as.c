@@ -36,7 +36,7 @@ static int save_as_rename_(const char *from, const char *to) {
   return result;
 }
 #define TURBO_C_SAVE_RENAME save_as_rename_
-#include "../../../examples/borland_sample.h"
+#include "../../borland_sample.h"
 #include "../sample_shared_view_fixture.h"
 
 typedef struct {

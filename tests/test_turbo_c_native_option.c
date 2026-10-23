@@ -9,7 +9,7 @@
 #define TIMUI_BORLAND_IMPLEMENTATION
 #include "timui_borland.h"
 #define TURBO_C_NO_HOST
-#include "../../examples/borland_sample.h"
+#include "../borland_sample.h"
 #include "sample_native_fixture.h"
 
 int main(void) {

@@ -1385,6 +1385,49 @@ static bool sample_buf_try_key_or_text_(SampleApp *app, char *buf, size_t *len,
   return edited || claim_all;
 }
 
+/* Write all of buf to fd without ever blocking past a 2 s deadline — the
+ * turbo_c_clipboard_copy discipline (poll-sliced EINTR/EAGAIN retries under
+ * one monotonic budget; a local constant for it, because the adapter's
+ * TURBO_C_CLIPBOARD_TIMEOUT_MS and clipboard clock are host-only and this
+ * header also builds under TURBO_C_NO_HOST). The library keeps the tty
+ * O_NONBLOCK session-long, so a backpressured terminal makes write() fail
+ * with EAGAIN instead of blocking, and a discarded single write() silently
+ * truncated or dropped the OSC 52 copy under backpressure. Returns full
+ * delivery only, so the caller can surface a clipboard failure instead of
+ * pretending the copy succeeded. */
+#define SAMPLE_OSC52_TIMEOUT_MS 2000u
+static bool sample_write_all_bounded_(int fd, const char *buf, size_t len) {
+  uint64_t deadline = turbo_c_add_ms_(timui_now_ms(), SAMPLE_OSC52_TIMEOUT_MS);
+  size_t off = 0;
+  while (off < len) {
+    struct pollfd out = {fd, POLLOUT, 0};
+    uint64_t now = timui_now_ms(), remaining;
+    int timeout_ms;
+    ssize_t written;
+    if (now >= deadline)
+      return false; /* a dead clock yields UINT64_MAX: fail bounded */
+    remaining = deadline - now;
+    timeout_ms = remaining > 1000u ? 1000 : (int)remaining;
+    if (poll(&out, 1, timeout_ms) < 0) {
+      if (errno == EINTR)
+        continue;
+      return false;
+    }
+    if (!out.revents)
+      continue; /* poll slice elapsed; the loop head re-checks the deadline */
+    written = write(fd, buf + off, len - off);
+    if (written < 0) {
+      if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
+        continue;
+      return false;
+    }
+    if (written == 0)
+      return false;
+    off += (size_t)written;
+  }
+  return true;
+}
+
 /* Copies text into app->ed.copied, syncs to the OS clipboard when available,
  * and emits OSC 52 to the terminal clipboard in an interactive TTY session. */
 static void sample_ed_copy_to_clipboard_(SampleApp *app, const char *src,
@@ -1417,7 +1460,15 @@ static void sample_ed_copy_to_clipboard_(SampleApp *app, const char *src,
       i += 3;
     }
     osc[pos++] = '\a';
-    (void)write(STDOUT_FILENO, osc, pos);
+    /* Never silent: a dropped or truncated OSC 52 must say so, not leave
+     * the user copying into a clipboard that never received the bytes. */
+    if (sample_write_all_bounded_(STDOUT_FILENO, osc, pos))
+      sample_message_(app, "Copied from Ed chat to clipboard", false);
+    else
+      sample_message_(
+          app, "Clipboard copy failed: terminal write incomplete or timed out",
+          true);
+    return;
   }
   sample_message_(app, "Copied from Ed chat to clipboard", false);
 }

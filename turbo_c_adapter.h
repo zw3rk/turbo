@@ -1001,12 +1001,20 @@ turbo_c_save_snapshot(const char *path, const TurboCSaveSnapshot *snapshot,
   if (lstat(path, &info) == 0) {
     if (!S_ISREG(info.st_mode))
       return TURBO_C_UNSUPPORTED;
-    old = open(path, O_RDONLY | O_NOFOLLOW);
+    /* NONBLOCK prevents a raced FIFO from blocking before the second type
+     * check (borland_sample_file.h:39-56); regular files ignore the flag. */
+    old = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     if (old < 0)
       return TURBO_C_IO_ERROR;
-    if (fstat(old, &info) < 0 || !S_ISREG(info.st_mode)) {
+    if (fstat(old, &info) < 0) {
       turbo_c_close_fd_(&old);
       return TURBO_C_IO_ERROR;
+    }
+    if (!S_ISREG(info.st_mode)) {
+      /* The lstat→open race swapped in a special file: refuse it as
+       * unsupported rather than parking the frame on a FIFO read. */
+      turbo_c_close_fd_(&old);
+      return TURBO_C_UNSUPPORTED;
     }
     mode = info.st_mode & 0777;
     if (close(old) < 0)

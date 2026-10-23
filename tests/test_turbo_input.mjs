@@ -10,12 +10,12 @@ import {
   keyBytes,
   normalizePaste,
   pasteBytes,
-} from "../../../www/turbo/input.js";
+} from "../www/turbo/input.js";
 import {
   encodeNativeEdit,
   NATIVE_EDIT_INSERT,
   NATIVE_EDIT_REPLACE,
-} from "../../../www/turbo/native_edit.js";
+} from "../www/turbo/native_edit.js";
 import { safariKoreanNative } from "./fixtures/turbo_korean_native.mjs";
 
 class Target {

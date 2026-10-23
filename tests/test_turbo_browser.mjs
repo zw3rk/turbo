@@ -24,7 +24,7 @@ import { checkTurboSettings } from "./turbo_settings_browser_case.mjs";
 import { checkTurboSingle, checkTurboSingleFile } from "./turbo_single_browser_case.mjs";
 import { checkTurboReleaseSingle } from "./turbo_release_single_case.mjs";
 
-const root = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
+const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const webRoot = resolve(root, "www");
 const debugRoot = resolve(process.env.TURBO_DEBUG_DIR || resolve(root, "build/turbo-web/debug"));
 const singleHtml = resolve(process.env.TURBO_SINGLE_HTML || resolve(debugRoot, "standalone.html"));

@@ -733,12 +733,29 @@ class Samples(unittest.TestCase):
                      "borland_sample_effects.h", "borland_sample_search.h",
                      "borland_sample_demo.h", "borland_sample_intelligence.h",
                      "borland_sample_languages.h"):
-            source = (Path(ARGS.root) / "examples" / name).read_text()
+            source = self.app_source(name).read_text()
             for forbidden in ("TimuiBorlandTextEdit", "timui_borland_workbench_pack(",
                               "timui_borland_editor_reduce(", "system(", "popen(",
                               "../src/"):
                 self.assertNotIn(forbidden, source)
             self.assertNotRegex(source, private_member)
+
+    def app_source(self, name):
+        """Find an application source across the export layouts.
+
+        The application sources live at this repository's root; the retained
+        borland_editor.c example comes from the pinned timui.h dependency
+        (TIMUI_SRC), where it stays under examples/.
+        """
+        bases = [Path(ARGS.root)]
+        if ARGS.timui_src:
+            bases.append(Path(ARGS.timui_src))
+        for base in bases:
+            for candidate in (base / "examples" / name, base / name):
+                if candidate.is_file():
+                    return candidate
+        raise AssertionError(f"application source {name} not found under "
+                             f"{ARGS.root} or TIMUI_SRC")
 
     def test_pluggable_languages_scheme_and_prolog(self):
         with tempfile.TemporaryDirectory(prefix="timui-pluggable-") as d:
@@ -864,6 +881,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--build", required=True)
     parser.add_argument("--root", default=".")
+    parser.add_argument("--timui-src", default=os.environ.get("TIMUI_SRC"),
+                        help="Pinned timui.h source providing the retained "
+                             "borland_editor.c harness example")
     parser.add_argument("--sanitizer", action="store_true",
                         help="Allow the approved 8-second sanitized 1MiB status wait")
     ARGS, remaining = parser.parse_known_args()

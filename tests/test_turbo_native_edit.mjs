@@ -6,7 +6,7 @@ import test from "node:test";
 import {
   encodeNativeEdit, validUnicodeScalars, MAX_NATIVE_EDIT_BYTES,
   NATIVE_EDIT_HEADER_BYTES, NATIVE_EDIT_INSERT, NATIVE_EDIT_REPLACE,
-} from "../../../www/turbo/native_edit.js";
+} from "../www/turbo/native_edit.js";
 
 const proposal = (overrides = {}) => ({
   runId: 1, sequence: 2, kind: NATIVE_EDIT_REPLACE,

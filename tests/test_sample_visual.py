@@ -138,6 +138,9 @@ def main():
     parser.add_argument("--build", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--root", default=".")
+    parser.add_argument("--timui-src", default=os.environ.get("TIMUI_SRC"),
+                        help="Pinned timui.h source providing library headers, "
+                             "sections and the retained borland_editor example")
     parser.add_argument("--case", choices=("normal", "readonly", "three", "modal", "tool", "help"))
     args = parser.parse_args()
     build = Path(args.build).resolve()
@@ -225,15 +228,25 @@ def main():
                                 "capture_stderr": capture_error.decode(errors="replace"),
                                 "raster_stderr": raster.stderr.decode(errors="replace")})
     root = Path(args.root).resolve()
-    source_paths = [root / "include/timui.h", root / "include/timui_borland.h"]
-    source_paths += sorted((root / "src").glob("timui_*.c"))
-    source_paths += sorted((root / "src/borland").glob("*.[ch]"))
-    source_paths += sorted((root / "apps/turbo").glob("borland_sample*.h"))
-    source_paths += [root / "examples/borland_editor.c", root / "apps/turbo/turbo_c.c", root / "apps/turbo/turbo_c_adapter.h"]
+    if not args.timui_src:
+        parser.error("--timui-src or TIMUI_SRC is required: the pinned timui.h "
+                     "dependency provides the library sources and the harness example")
+    timui = Path(args.timui_src).resolve()
+    source_paths = [timui / "include/timui.h", timui / "include/timui_borland.h"]
+    source_paths += sorted((timui / "src").glob("timui_*.c"))
+    source_paths += sorted((timui / "src/borland").glob("*.[ch]"))
+    source_paths += [timui / "examples/borland_editor.c"]
+    source_paths += sorted(root.glob("borland_sample*.h"))
+    source_paths += [root / "turbo_c.c", root / "turbo_c_adapter.h"]
+
+    def source_label(path):
+        base = timui if path.is_relative_to(timui) else root
+        return f"timui:{path.relative_to(base)}" if base is timui else str(path.relative_to(base))
+
     provenance = {"scope": "Real native sample/VT cell and bundled-font raster QA",
                   "producer_commit": run(["git", "-C", str(root), "rev-parse", "HEAD"]).stdout.decode().strip(),
                   "source_sha256": hashlib.sha256(source).hexdigest(),
-                  "producer_sources": {str(path.relative_to(root)): digest(path) for path in source_paths},
+                  "producer_sources": {source_label(path): digest(path) for path in source_paths},
                   "tools": {name: digest(build / name) for name in ("vt_render", "vt_gif")},
                   "capture_script_sha256": digest(__file__),
                   "compiler_fixture_sha256": digest(build / "borland/samples/sample_fake_compiler"),

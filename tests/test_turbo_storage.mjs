@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   WORKSPACE_ROOT, WORKSPACE_STORAGE_KEY, decodeWorkspaceRecord, openWorkspaceStorage,
-} from "../../../www/turbo/storage.js";
+} from "../www/turbo/storage.js";
 
 const DIR = 0o040755;
 const FILE = 0o100644;

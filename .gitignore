@@ -1,0 +1,20 @@
+# build/ holds all generated artifacts: test binaries, the pinned dependency's
+# release headers (build/timui-release), the Wasm outputs and browser captures.
+/build/
+# www/ is the generated serving tree: web/ and web/runtime copies (www-turbo-
+# static, www-runtime) plus the built Wasm and the standalone packaging.
+/www/
+/result
+/result-*
+.direnv/
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.exe
+compile_commands.json
+.cache/
+__pycache__/
+*.py[cod]
+.DS_Store

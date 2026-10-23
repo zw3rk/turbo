@@ -1,0 +1,16 @@
+# timui.h — tracked formatter configuration.
+#
+# The committed tree is byte-for-byte plain LLVM style, so BasedOnStyle alone
+# reproduces it exactly; `make fmt-check` proves that and is part of `make check`.
+#
+# SortIncludes is OFF on purpose. Include order is load-bearing here:
+# examples/chat_text.h and examples/sqlite_table.h #error unless timui.h was
+# included first, and they must not include it themselves (the translation unit
+# defines TIMUI_IMPLEMENTATION, so a second include would re-emit the whole
+# library). Several examples also rely on a #define preceding a vendored
+# implementation header. Commit 698581c ran clang-format with no tracked config;
+# its include sorting inverted exactly those pairs and broke check-chat-text,
+# check-chat-text-sheenbidi and check-sqlite-tui. Alphabetical order is not a
+# property this project can afford to have imposed mechanically.
+BasedOnStyle: LLVM
+SortIncludes: Never

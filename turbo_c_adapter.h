@@ -625,6 +625,12 @@ turbo_c_debug_step_start(TurboCJob *job, const char *source_path,
  * UTF-16 character offset (`line0`, `utf16_col0`), matching the LSP 3.17
  * Position specification, or collects `textDocument/publishDiagnostics` when
  * `mode` is `"diag"`. Defaults to clangd and C language ID when null or empty.
+ * Diag output drops diagnostics naming the empty-translation-unit rule: clangd
+ * 21.x emits that warning content-independently for the sample headers. The
+ * filter lives in this presentation layer because the adapter owns the server
+ * invocation; a repo-level .clangd cannot be assumed on user machines and
+ * would also mask genuine empty-TU diagnostics while editing. Both print
+ * loops below apply the same predicate.
  */
 static inline TurboCResult turbo_c_lsp_query_start_lang_buf_(
     TurboCJob *job, const char *lsp_bin, const char *lang_id, const char *mode,
@@ -649,8 +655,10 @@ static inline TurboCResult turbo_c_lsp_query_start_lang_buf_(
       "stderr=subprocess.STDOUT, timeout=3)\n"
       "    for l in r.stdout.decode('utf-8', "
       "errors='replace').replace('<stdin>:', path + ':').splitlines():\n"
-      "      if ': error:' in l or ': warning:' in l or ': fatal error:' in l: "
-      "print(l)\n"
+      "      if (': error:' in l or ': warning:' in l or ': fatal error:' in "
+      "l) "
+      "and 'empty translation unit' not in l and 'empty-translation-unit' not "
+      "in l: print(l)\n"
       "  except Exception: pass\n"
       "try:\n"
       "  cmd = [b_bin, '--log=error', '--background-index=false'] if "
@@ -704,9 +712,12 @@ static inline TurboCResult turbo_c_lsp_query_start_lang_buf_(
       "    got = True; ds = r.get('params', {}).get('diagnostics', [])\n"
       "    if mode == 'diag':\n"
       "      for d in ds:\n"
+      "        raw = d.get('message') or ''\n"
+      "        if 'empty translation unit' in raw or 'empty-translation-unit' "
+      "in raw: continue\n"
       "        st = d.get('range', {}).get('start', {}); sev = 'error' if "
       "d.get('severity', 1) == 1 else 'warning'\n"
-      "        msg = (d.get('message') or 'issue').splitlines()[0].strip()\n"
+      "        msg = raw.splitlines()[0].strip() if raw else 'issue'\n"
       "        print(f\"{path}:{st.get('line',0)+1}:{st.get('character',0)+1}: "
       "{sev}: {msg}\")\n"
       "      break\n"

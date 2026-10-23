@@ -68,7 +68,8 @@ class Samples(unittest.TestCase):
             env=env, timeout=12, check=False,
         )
 
-    def screen_predicate(self, directory, previous, wire, present, absent=()):
+    def screen_predicate(self, directory, previous, wire, present, absent=(),
+                         cols=80, rows=24):
         last_size, cells = -1, b""
 
         def visible():
@@ -78,7 +79,7 @@ class Samples(unittest.TestCase):
                 raw.write_bytes(previous + wire)
                 rendered = subprocess.run(
                     [str(Path(ARGS.build).resolve().parent.parent / "vt_render"),
-                     "--cols", "80", "--rows", "24", str(raw)],
+                     "--cols", str(cols), "--rows", str(rows), str(raw)],
                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     timeout=5, check=False,
                 )
@@ -608,6 +609,18 @@ class Samples(unittest.TestCase):
                 "        resp = {'jsonrpc': '2.0', 'id': msg['id'], 'result': {'contents': {'value': 'clangd-hover: extern int external_api(int)'}}}\n"
                 "    elif method == 'textDocument/definition':\n"
                 "        resp = {'jsonrpc': '2.0', 'id': msg['id'], 'result': [{'uri': 'file:///usr/include/ext.h', 'range': {'start': {'line': 41, 'character': 0}}}]}\n"
+                "    elif method == 'textDocument/didOpen':\n"
+                "        uri = msg['params']['textDocument']['uri']\n"
+                "        diags = [\n"
+                "            {'range': {'start': {'line': 0, 'character': 0}, 'end': {'line': 0, 'character': 0}}, 'severity': 2, 'source': 'clang',\n"
+                "             'message': 'ISO C requires a translation unit to contain at least one declaration [clang: -Wempty-translation-unit]'},\n"
+                "            {'range': {'start': {'line': 1, 'character': 0}, 'end': {'line': 1, 'character': 4}}, 'severity': 2, 'source': 'clang',\n"
+                "             'message': \"unused variable 'r' [-Wunused-variable]\"}]\n"
+                "        note = {'jsonrpc': '2.0', 'method': 'textDocument/publishDiagnostics', 'params': {'uri': uri, 'diagnostics': diags}}\n"
+                "        body = json.dumps(note).encode('utf-8')\n"
+                "        sys.stdout.buffer.write(f'Content-Length: {len(body)}\\r\\n\\r\\n'.encode('ascii') + body)\n"
+                "        sys.stdout.buffer.flush()\n"
+                "        continue\n"
                 "    else:\n"
                 "        continue\n"
                 "    body = json.dumps(resp).encode('utf-8')\n"
@@ -674,6 +687,35 @@ class Samples(unittest.TestCase):
                 wire.clear()
                 os.write(fd, b"\x1bg")
                 self.assertTrue(wait(lambda: b"/usr/include/ext.h:42" in wire, 10))
+                # 9. Auto-diagnostic panel: the fake clangd publishes one genuine
+                # warning on editor line 2 plus the spurious content-independent
+                # clangd -Wempty-translation-unit warning on line 1. The typed
+                # space clears the transient definition status (an accepted edit
+                # drops it), letting the cursor-line diagnostic claim the status
+                # row; the reconstructed screen defeats diff elision.
+                os.write(fd, b" ")
+                previous_screen = bytes(wire)
+                wire.clear()
+                os.write(fd, b"\x1b[A" * 40 + b"\x1b[B")  # Editor line 2.
+                self.assertTrue(wait(self.screen_predicate(
+                    d, previous_screen, wire,
+                    (b"L2: warning: unused variable 'r'",),
+                    cols=100, rows=30), 20))
+                previous_screen = bytes(wire)
+                wire.clear()
+                os.write(fd, b"\x1b[A")  # Editor line 1: the spurious warning's line.
+                # The status row shows command help only when no diagnostic
+                # claims the cursor line; either outcome proves the post-move
+                # frame arrived.
+                seen_help = self.screen_predicate(d, previous_screen, wire,
+                                                  (b"Quit",), cols=100, rows=30)
+                seen_spurious = self.screen_predicate(
+                    d, previous_screen, wire, (b"ISO C requires",),
+                    cols=100, rows=30)
+                self.assertTrue(wait(lambda: seen_help() or seen_spurious(), 8),
+                                bytes(wire[-1024:]))
+                self.assertFalse(seen_spurious(), bytes(wire[-1024:]))
+                self.assertNotIn(b"empty-translation-unit", bytes(wire))
                 # Save with F2 (\x1bOQ), and quit with Alt-X (\x1bx)
                 wire.clear()
                 os.write(fd, b"\x1bOQ\x1bx")

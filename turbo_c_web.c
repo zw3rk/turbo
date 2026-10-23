@@ -64,15 +64,15 @@ static const char turbo_c_web_hello_[] = "#include <stdio.h>\n\n"
                                          "}\n";
 static const char turbo_c_web_seed_marker_[] = ".timui-turbo-c-seeded";
 
-/* One acknowledged native editing run. Fixed storage avoids allocation after
- * a semantic commit, so acceptance always has an owned postimage. */
+/* One acknowledged native editing run against an app-owned raw buffer
+ * (console, Ed input or Ed config field). Fixed storage avoids allocation
+ * after a semantic commit, so acceptance always has an owned postimage.
+ * Document runs keep their identity in the supported edit seam's
+ * TimuiBorlandEditRun instead (TurboCWebSession.doc_edit). */
 typedef struct {
   bool active;
   uint32_t id, sequence;
   int kind;
-  uint64_t workbench, generation, context_epoch, focus, focus_generation;
-  uint64_t window, window_generation, modal, popup, group;
-  TimuiBorlandEditorState view;
   size_t start, length, buffer_length, buffer_cursor;
   char value[65536];
   char buffer[1024];
@@ -86,7 +86,12 @@ typedef struct {
   bool stopped;
   bool snapshot_ready;
   TurboCWebEditRun edit;
+  TimuiBorlandEditRun doc_edit;
   uint32_t generation;
+  /* Library generation last published to JS. A frame publishes only when
+   * timui_frame_snapshot reports an end that advanced it, so an edit-frame
+   * end or a retried same frame cannot double-publish or skip. */
+  uint64_t published_generation;
   TurboCWebSnapshot staging, published;
 #ifdef TURBO_C_WEB_TESTING
   char *probe_text;
@@ -344,10 +349,14 @@ static int turbo_c_web_pack_(TurboCWebSession *session, TimuiCellBuffer *buffer,
 static int turbo_c_web_capture_(SampleApp *app, TimuiFrame *frame,
                                 void *userdata) {
   TurboCWebSession *session = (TurboCWebSession *)userdata;
-  return session && app && app->ui &&
-         turbo_c_web_pack_(session, timui_frame_buffer(frame),
-                           app->ui->cursor_x, app->ui->cursor_y,
-                           app->ui->cursor_visible);
+  int cursor_x, cursor_y;
+  bool cursor_visible;
+  if (!session || !app || !frame ||
+      timui_frame_cursor_get(frame, &cursor_x, &cursor_y, &cursor_visible) !=
+          TIMUI_OK)
+    return 0;
+  return turbo_c_web_pack_(session, timui_frame_buffer(frame), cursor_x,
+                           cursor_y, cursor_visible ? 1 : 0);
 }
 
 static void turbo_c_web_publish_(TurboCWebSession *session) {
@@ -675,14 +684,40 @@ int turbo_c_frame(uintptr_t handle) {
     session->app->failed = true;
     return -1;
   }
-  if (session->app->frame_end_result == TIMUI_ERR_WOULD_BLOCK)
-    return 1;
-  if (session->app->frame_end_result != TIMUI_OK)
-    return -1;
-  if (session->app->frame_paint_ok && session->app->frame_snapshot_ok)
-    turbo_c_web_publish_(session);
-  else
-    return -1;
+  /* Publication follows the supported frame snapshot, not sample-carried
+   * outcome fields: WOULD_BLOCK retries the owed frame, any other refused
+   * end fails, and only an end that advanced the library generation publishes
+   * the staged capture. A same-frame end retry that finally succeeds does
+   * publish — its completion advances the generation exactly once. */
+  {
+    TimuiFrameSnapshot snapshot = TIMUI_FRAME_SNAPSHOT_INIT;
+    if (timui_frame_snapshot(session->app->ui, &snapshot) != TIMUI_OK) {
+      (void)sample_copy_str_(session->app->error, sizeof session->app->error,
+                             "Preview frame transaction failed");
+      session->app->failed = true;
+      return -1;
+    }
+    if (snapshot.end_result == TIMUI_ERR_WOULD_BLOCK)
+      return 1;
+    if (!snapshot.end_seen || snapshot.end_result != TIMUI_OK) {
+      (void)sample_copy_str_(session->app->error, sizeof session->app->error,
+                             "Preview frame transaction failed");
+      session->app->failed = true;
+      return -1;
+    }
+    if (snapshot.generation != session->published_generation) {
+      session->published_generation = snapshot.generation;
+      if (session->app->frame_paint_ok && session->app->frame_snapshot_ok)
+        turbo_c_web_publish_(session);
+      else {
+        (void)sample_copy_str_(session->app->error,
+                               sizeof session->app->error,
+                               "Preview frame transaction failed");
+        session->app->failed = true;
+        return -1;
+      }
+    }
+  }
   if (session->app->done || timui_should_quit(session->app->ui))
     return 2;
   return session->app->retry ? 1 : 0;
@@ -711,6 +746,7 @@ int turbo_c_input(uintptr_t handle, const unsigned char *bytes, size_t len) {
     memcpy(session->ring, bytes + first, len - first);
   session->ring_used += len;
   session->edit.active = false;
+  session->doc_edit.active = false;
   return (int)len;
 }
 

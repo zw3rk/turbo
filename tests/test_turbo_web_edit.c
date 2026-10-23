@@ -107,8 +107,16 @@ static void modes(void) {
   assert(edit(h, 1, 3, 1, "가", "가나") == 1);
   assert(edit(h, 1, 4, 1, "가나", "가나1") == 1);
   exact(h, "가나1", original + 5);
+  /* The focused-view report carries the live editor state the run pins. */
+  TimuiBorlandEditStatus owner_status;
+  TimuiBorlandWorkbenchModel owner_model = {0};
   TurboCWebEditOwner owner;
-  assert(web_edit_owner_(app, &owner) && owner.editor->value.state.overwrite);
+  assert(timui_borland_workbench_edit_status(app->workbench, &owner_status) ==
+         TIMUI_BORLAND_OK);
+  assert(timui_borland_workbench_snapshot(app->workbench, &owner_model) ==
+         TIMUI_BORLAND_OK);
+  assert(web_edit_owner_(app, &owner_status, &owner_model, &owner));
+  assert(owner_status.owner.writable && owner_status.owner.view.overwrite);
   keys(h, "\032");
   exact(h, "", original);
   keys(h, "\031");
@@ -189,11 +197,19 @@ static void allocation_refusals(void) {
       completed = true;
       break;
     }
-    assert(result < 0 && session->edit.active && session->edit.sequence == 1);
+    assert(result < 0 && session->doc_edit.active &&
+           session->doc_edit.sequence == 1);
     exact(h, "ㄱ", original);
+    TimuiBorlandEditStatus owner_status;
+    TimuiBorlandWorkbenchModel owner_model = {0};
     TurboCWebEditOwner owner;
-    assert(web_edit_owner_(app, &owner));
-    assert(owner.editor->value.state.cursor == strlen("ㄱ"));
+    assert(timui_borland_workbench_edit_status(app->workbench,
+                                               &owner_status) ==
+           TIMUI_BORLAND_OK);
+    assert(timui_borland_workbench_snapshot(app->workbench, &owner_model) ==
+           TIMUI_BORLAND_OK);
+    assert(web_edit_owner_(app, &owner_status, &owner_model, &owner));
+    assert(owner_status.owner.view.cursor == strlen("ㄱ"));
   }
   assert(completed);
   exact(h, "가", original);
@@ -228,7 +244,7 @@ static void ineligible_owners(void) {
   /* This packet would stand ahead of the matching release in the JS FIFO. */
   assert(edit(h, 1, 1, 1, "", "ㄱ") < 0);
   exact(h, "", original);
-  assert(!session->edit.active && session->edit.id == 0);
+  assert(!session->doc_edit.active && session->doc_edit.run_id == 0);
   n = snprintf(report, sizeof report, "\033[<0;%d;%dm", x + 1, y + 1);
   assert(n > 0 && (size_t)n < sizeof report);
   keys(h, report);
@@ -246,8 +262,8 @@ static void ineligible_owners(void) {
   assert(session->ring_used > 0);
   assert(edit(h, 2, 1, 1, "", "x") < 0);
   exact(h, "", original);
-  assert(!session->edit.active && session->edit.id == 1 &&
-         session->edit.sequence == 1);
+  assert(!session->doc_edit.active && session->doc_edit.run_id == 1 &&
+         session->doc_edit.sequence == 1);
   assert(sample_model_(app, &model));
   model.value.workspace.barrier = (TimuiBorlandBarrierState){0};
   assert(timui_borland_workbench_editor_replace(app->workbench, &model.value) ==
@@ -281,9 +297,9 @@ static void sequence(void) {
   assert(edit(h, 1, 3, 2, "가", "간") == 1);
   assert(edit(h, 1, 4, 2, "간", "가") == 1);
   assert(edit(h, 1, 5, 1, "가", "가나") == 1);
-  uint64_t before_noop = s->edit.view.revision;
+  uint64_t before_noop = s->doc_edit.owner.view.revision;
   assert(edit(h, 1, 6, 2, "가나", "가나") == 1);
-  assert(s->edit.view.revision == before_noop);
+  assert(s->doc_edit.owner.view.revision == before_noop);
   assert(edit(h, 1, 7, 1, "가나", "가나1") == 1);
   exact(h, "가나1", original);
   assert(turbo_c_frame(h) >= 0);

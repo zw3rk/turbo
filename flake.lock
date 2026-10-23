@@ -1,0 +1,63 @@
+{
+  "nodes": {
+    "nixpkgs": {
+      "locked": {
+        "lastModified": 1782723713,
+        "narHash": "sha256-oPXCU/SSUokcGaJREHibG1CBX3+s/W7orDWQOZDsEeQ=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "b5aa0fbd538984f6e3d201be0005b4463d8b09f8",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs_2": {
+      "locked": {
+        "lastModified": 1782723713,
+        "narHash": "sha256-oPXCU/SSUokcGaJREHibG1CBX3+s/W7orDWQOZDsEeQ=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "b5aa0fbd538984f6e3d201be0005b4463d8b09f8",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "root": {
+      "inputs": {
+        "nixpkgs": "nixpkgs",
+        "timui": "timui"
+      }
+    },
+    "timui": {
+      "inputs": {
+        "nixpkgs": "nixpkgs_2"
+      },
+      "locked": {
+        "lastModified": 1792796587,
+        "narHash": "sha256-My4dDloUn7Hb/PwgqjYFKA2JZW0hvy3AMwsI9eDH3eA=",
+        "ref": "refs/heads/master",
+        "rev": "6745a999378012da9d70cc25724a4b92b7af627b",
+        "revCount": 2497,
+        "type": "git",
+        "url": "file:///Users/angerman/Projects/zw3rk/timui.h"
+      },
+      "original": {
+        "rev": "6745a999378012da9d70cc25724a4b92b7af627b",
+        "type": "git",
+        "url": "file:///Users/angerman/Projects/zw3rk/timui.h"
+      }
+    }
+  },
+  "root": "root",
+  "version": 7
+}

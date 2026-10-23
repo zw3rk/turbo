@@ -586,7 +586,11 @@ async function normalSmoke(browser) {
     await assertIdle(restored, "history restore");
 
     assert.ok(server.requests.some(item => item.pathname === "/turbo/terminal.css" && item.status === 200));
-    for (const path of ["/turbo/terminal.js", "/turbo/render.js", "/turbo/glyphs.js", "/turbo/storage.js", "/turbo/input.js", "/turbo/turbo_c.js", "/turbo/turbo_c.wasm"]) {
+    for (const path of [
+      "/turbo/terminal.js", "/turbo/render.js", "/turbo/links.js", "/turbo/storage.js",
+      "/turbo/settings.js", "/turbo/input.js", "/turbo/turbo_c.js", "/turbo/turbo_c.wasm",
+      "/runtime/render.js", "/runtime/glyphs.js", "/runtime/links.js", "/runtime/input.js", "/runtime/session.js",
+    ]) {
       assert.ok(server.requests.some(item => item.pathname === path && item.status === 200), `nested asset served: ${path}`);
     }
     assert.deepEqual(failures, [], "the real browser page has no uncaught errors");

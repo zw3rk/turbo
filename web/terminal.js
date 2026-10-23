@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
 
-import { createTerminalRenderer, readSnapshot } from "./render.js?v=20261020.10";
+// Turbo C page shell: workspace/settings storage, window expansion, restart
+// and the test probe. Session lifecycle, rendering, links and input are the
+// generic web runtime mechanisms bound through this app's manifests.
+
+import { createTerminalRenderer } from "./render.js?v=20261023.1";
 import { openWorkspaceStorage } from "./storage.js?v=20261020.10";
-import { createTerminalLinks } from "./links.js?v=20261020.10";
+import { createTerminalLinks } from "./links.js?v=20261023.1";
 import { openSettingsStorage, ED_CONFIG_PATH } from "./settings.js?v=20261020.10";
+import { createWebSession } from "../runtime/session.js?v=20261023.1";
 
 const screen = document.querySelector("#screen");
 const canvas = document.querySelector("#terminal");
@@ -16,18 +21,11 @@ const windowElement = document.querySelector(".window");
 const sessionNote = document.querySelector("#session-note");
 const assetRevision = "20261020.10";
 
-let modulePromise;
-let moduleInstance;
 let inputFactoryPromise;
 let renderer;
 let links;
-let handle = 0;
+let session;
 let input;
-let animation = 0;
-let live = false;
-let stopping = false;
-let queuedResize = null;
-let loadGeneration = 0;
 let noticeTimer = 0;
 let snapshotGeneration = null;
 let testFrame = null;
@@ -125,62 +123,39 @@ function report(message) {
   status.classList.add("notice");
   noticeTimer = window.setTimeout(() => {
     noticeTimer = 0;
-    if (status.textContent === message && live) { status.hidden = true; status.classList.remove("notice"); }
+    if (status.textContent === message && session.running) { status.hidden = true; status.classList.remove("notice"); }
   }, 3500);
 }
 
-function loadClassicScript(url) {
-  return new Promise((resolve, reject) => {
-    const existing = document.querySelector(`script[data-preview-module="${url}"]`);
-    if (existing?.dataset.loaded === "true") return resolve();
-    const script = existing || document.createElement("script");
-    if (!existing) {
-      script.src = url;
-      script.async = true;
-      script.dataset.previewModule = url;
-      document.head.append(script);
-    }
-    const loaded = () => { script.dataset.loaded = "true"; cleanup(); resolve(); };
-    const failed = () => { cleanup(); script.remove(); reject(new Error(`Could not load ${url}. Build the local Turbo C preview first.`)); };
-    const cleanup = () => { script.removeEventListener("load", loaded); script.removeEventListener("error", failed); };
-    if (existing?.dataset.loaded === "true") return resolve();
-    script.addEventListener("load", loaded, { once: true });
-    script.addEventListener("error", failed, { once: true });
-  });
-}
-
-async function getModule() {
-  if (!modulePromise) {
-    modulePromise = (async () => {
-      if (typeof WebAssembly !== "object" || typeof WebAssembly.instantiate !== "function" ||
-          typeof WebAssembly.Memory !== "function" || typeof WebAssembly.RuntimeError !== "function") {
-        throw new Error("This browser does not support WebAssembly.");
-      }
-      const embedded = document.querySelector("#turbo-embedded-wasm");
-      let wasmBinary;
-      if (embedded) {
-        const data = atob(embedded.textContent.trim());
-        wasmBinary = Uint8Array.from(data, value => value.charCodeAt(0));
-      } else await loadClassicScript(assetURL("./turbo_c.js"));
-      if (typeof globalThis.TurboC !== "function") throw new Error("The Wasm loader did not provide the TurboC factory.");
-      moduleInstance = await globalThis.TurboC(wasmBinary
-        ? { wasmBinary }
-        : { locateFile: file => assetURL(file) });
-      for (const name of ["_turbo_c_start", "_turbo_c_frame", "_turbo_c_input", "_turbo_c_resize", "_turbo_c_snapshot", "_turbo_c_stop", "_malloc", "_free"]) {
-        if (typeof moduleInstance[name] !== "function") throw new Error(`The preview module is missing ${name}.`);
-      }
-      if (!moduleInstance.FS) throw new Error("The preview module is missing local file support. Rebuild the preview and reload.");
-      return moduleInstance;
-    })().catch(error => { modulePromise = null; throw error; });
+async function loadModule({ loadClassicScript }) {
+  if (typeof WebAssembly !== "object" || typeof WebAssembly.instantiate !== "function" ||
+      typeof WebAssembly.Memory !== "function" || typeof WebAssembly.RuntimeError !== "function") {
+    throw new Error("This browser does not support WebAssembly.");
   }
-  return modulePromise;
+  const embedded = document.querySelector("#turbo-embedded-wasm");
+  let wasmBinary;
+  if (embedded) {
+    const data = atob(embedded.textContent.trim());
+    wasmBinary = Uint8Array.from(data, value => value.charCodeAt(0));
+  } else await loadClassicScript(assetURL("./turbo_c.js"));
+  if (typeof globalThis.TurboC !== "function") throw new Error("The Wasm loader did not provide the TurboC factory.");
+  const moduleInstance = await globalThis.TurboC(wasmBinary
+    ? { wasmBinary }
+    : { locateFile: file => assetURL(file) });
+  for (const name of ["_turbo_c_start", "_turbo_c_frame", "_turbo_c_input", "_turbo_c_resize", "_turbo_c_snapshot", "_turbo_c_stop", "_malloc", "_free"]) {
+    if (typeof moduleInstance[name] !== "function") throw new Error(`The preview module is missing ${name}.`);
+  }
+  if (!moduleInstance.FS) throw new Error("The preview module is missing local file support. Rebuild the preview and reload.");
+  // Workspace and Ed preferences restore before the C session opens.
+  await ensureWorkspace(moduleInstance);
+  return moduleInstance;
 }
 
 async function getInputFactory() {
   if (!inputFactoryPromise) {
     // A literal import lets the standalone bundle inline this module while
     // preserving the modular page's useful missing-input startup failure.
-    inputFactoryPromise = import("./input.js?v=20261020.10").then(mod => {
+    inputFactoryPromise = import("./input.js?v=20261023.1").then(mod => {
       if (typeof mod.createTerminalInput !== "function") throw new Error("The keyboard input module is incomplete.");
       return mod.createTerminalInput;
     }).catch(error => { inputFactoryPromise = null; throw error; });
@@ -188,27 +163,7 @@ async function getInputFactory() {
   return inputFactoryPromise;
 }
 
-function stopSession() {
-  live = false;
-  composingInput = false;
-  stopping = true;
-  if (animation) cancelAnimationFrame(animation);
-  animation = 0;
-  input?.dispose();
-  input = null;
-  links?.clear();
-  testFrame = null;
-  const oldHandle = handle;
-  handle = 0;
-  if (oldHandle && moduleInstance) moduleInstance._turbo_c_stop(oldHandle);
-  settingsStorage?.flush();
-  workspaceStorage?.flush();
-  stopping = false;
-}
-
-function publish(pointer) {
-  if (!pointer) return false;
-  const frame = readSnapshot(moduleInstance, pointer);
+function publish(frame) {
   snapshotGeneration = frame.generation;
   if (testMode) testFrame = frame;
   renderer.accept(frame);
@@ -216,126 +171,50 @@ function publish(pointer) {
   screen.classList.add("is-running");
   restart.hidden = true;
   if (!status.classList.contains("notice")) status.hidden = true;
-  return true;
-}
-
-function sendBytes(bytes) {
-  if (!live || !handle || !bytes?.length) return live ? 0 : -1;
-  const ptr = moduleInstance._malloc(bytes.length);
-  if (!ptr) return -1;
-  try {
-    // malloc can grow Wasm memory. Acquire the current view only after the call.
-    moduleInstance.HEAPU8.set(bytes, ptr);
-    return moduleInstance._turbo_c_input(handle, ptr, bytes.length);
-  } finally {
-    moduleInstance._free(ptr);
-  }
 }
 
 function applyResize(cols, rows, complete) {
-  if (!live || !handle) {
-    if (!queuedResize) queuedResize = { cols, rows, completions: [] };
-    queuedResize.cols = cols; queuedResize.rows = rows; queuedResize.completions.push(complete);
-    return;
-  }
-  try {
-    const result = moduleInstance._turbo_c_resize(handle, cols, rows);
-    if (result < 0) { complete(false); return; }
-    links?.clear();
-    renderer.setAcceptedSize(cols, rows);
-    complete(true);
-  } catch (error) {
-    report(`Resize failed: ${error.message}`);
-    complete(false);
-  }
-}
-
-function tick() {
-  animation = 0;
-  if (!live || !handle || stopping) return;
-  try {
-    input?.flush();
-    const result = moduleInstance._turbo_c_frame(handle);
-    if (result === 2) {
-      stopSession();
-      show("Preview closed", "The Turbo C session ended.", { canRestart: true, closed: true });
-      return;
-    }
-    if (result < 0) throw new Error(`Turbo C frame failed with code ${result}.`);
-    if (result !== 0 && result !== 1) throw new Error(`Turbo C returned an unknown frame state ${result}.`);
-    if (result === 0) publish(moduleInstance._turbo_c_snapshot(handle));
-    input?.flush();
-    animation = requestAnimationFrame(tick);
-  } catch (error) {
-    stopSession();
-    show("Preview unavailable", error.message || "The preview stopped unexpectedly.", { canRestart: true });
-  }
+  session.applyResize(cols, rows, complete);
 }
 
 async function start() {
-  stopSession();
-  snapshotGeneration = null;
-  const generation = ++loadGeneration;
   show("Loading preview…", "Starting the local Turbo C session.");
   try {
     renderer ||= createTerminalRenderer({ canvas, screen, textarea, report, onResize: (cols, rows, done) => applyResize(cols, rows, done) });
     links ||= createTerminalLinks({ screen, canvas, renderer });
-    const size = renderer.prepareRestart();
-    const [mod, createTerminalInput] = await Promise.all([getModule(), getInputFactory()]);
-    if (generation !== loadGeneration) return;
-    await ensureWorkspace(mod);
-    if (generation !== loadGeneration || pageHidden) return;
-    const session = mod._turbo_c_start(size.cols, size.rows);
-    if (!session) throw new Error("Turbo C could not open its initial screen.");
-    handle = session;
-    live = true;
-    input = createTerminalInput({
-      canvas, textarea, sendBytes, report,
-      hitTest: (...args) => renderer.hitTest(...args),
-      isReady: () => live && renderer.mappingReady,
-    });
-    renderer.setAcceptedSize(size.cols, size.rows);
-    if (testMode) exposeTestProbe();
-    const resize = queuedResize;
-    queuedResize = null;
-    if (resize) {
-      const complete = (ok) => { for (const done of resize.completions) done(ok); };
-      if (resize.cols === size.cols && resize.rows === size.rows) complete(true);
-      else applyResize(resize.cols, resize.rows, complete);
-    }
-    animation = requestAnimationFrame(tick);
   } catch (error) {
-    stopSession();
-    if (generation === loadGeneration) show("Preview unavailable", error.message || String(error), { canRestart: true });
+    show("Preview unavailable", error.message || String(error), { canRestart: true });
+    return;
   }
+  await session.start();
 }
 
 function exposeTestProbe() {
   if (!testMode || window.__turboPreview) return;
   const access = {};
   Object.defineProperties(access, {
-    ready: { enumerable: true, get: () => Boolean(live && handle && renderer.mappingReady) },
-    running: { enumerable: true, get: () => Boolean(live && handle) },
-    pendingBytes: { enumerable: true, get: () => input?.pendingBytes ?? 0 },
+    ready: { enumerable: true, get: () => session.ready },
+    running: { enumerable: true, get: () => session.running },
+    pendingBytes: { enumerable: true, get: () => session.pendingBytes },
     geometry: { enumerable: true, get: () => renderer?.acceptedSize ?? null },
-    snapshotGeneration: { enumerable: true, get: () => snapshotGeneration },
+    snapshotGeneration: { enumerable: true, get: () => session.snapshotGeneration },
     cursor: { enumerable: true, get: () => {
-      if (!testFrame || !live || !renderer.mappingReady) return null;
+      if (!testFrame || !session.ready || !renderer.mappingReady) return null;
       const { x, y, visible } = testFrame.cursor;
       // Fresh values from the published C frame; cell uses screen-content CSS coordinates.
       return { x, y, visible, generation: testFrame.generation, cell: renderer.cellRect(x, y) };
     } },
     screen: { enumerable: true, get: () => {
-      if (!testFrame || !live || !renderer.mappingReady) return null;
+      if (!testFrame || !session.ready || !renderer.mappingReady) return null;
       return Array.from({ length: testFrame.rows }, (_, row) =>
         testFrame.cells.slice(row * testFrame.cols, (row + 1) * testFrame.cols)
           .map(cell => cell.continuation ? " " : cell.text).join(""));
     } },
     probe: { enumerable: true, value: () => {
-      if (!live || !handle || typeof moduleInstance._turbo_c_probe !== "function") throw new Error("The debug preview probe is unavailable.");
-      const pointer = moduleInstance._turbo_c_probe(handle);
+      if (!session.running || !session.ready || typeof session.module?._turbo_c_probe !== "function") throw new Error("The debug preview probe is unavailable.");
+      const pointer = session.module._turbo_c_probe(session.handle);
       if (!pointer) throw new Error("Turbo C could not create a debug probe snapshot.");
-      const heap = moduleInstance.HEAPU8;
+      const heap = session.module.HEAPU8;
       if (pointer < 0 || pointer >= heap.byteLength) throw new Error("The debug probe pointer is outside WebAssembly memory.");
       let end = pointer;
       while (end < heap.byteLength && heap[end] !== 0) end++;
@@ -370,8 +249,44 @@ function restoreWindow() {
   return setWindowExpanded(false);
 }
 
+session = createWebSession({
+  app: {
+    exports: {
+      start: "_turbo_c_start", frame: "_turbo_c_frame", input: "_turbo_c_input",
+      resize: "_turbo_c_resize", snapshot: "_turbo_c_snapshot", stop: "_turbo_c_stop",
+      malloc: "_malloc", free: "_free",
+    },
+    load: loadModule,
+    open: (module, cols, rows) => module._turbo_c_start(cols, rows),
+  },
+  renderer: () => renderer,
+  createInput: async ({ sendBytes }) => {
+    const createTerminalInput = await getInputFactory();
+    input = createTerminalInput({
+      canvas, textarea, sendBytes, report,
+      hitTest: (...args) => renderer.hitTest(...args),
+      isReady: () => session.ready,
+    });
+    return input;
+  },
+  report,
+  onFrame: publish,
+  onClosed: () => {
+    show("Preview closed", "The Turbo C session ended.", { canRestart: true, closed: true });
+  },
+  onError: (message) => {
+    show("Preview unavailable", message || "The preview stopped unexpectedly.", { canRestart: true });
+  },
+  onStop: () => {
+    composingInput = false;
+    links?.clear();
+    testFrame = null;
+  },
+  onResizeAccepted: () => links?.clear(),
+});
+
 expandButton.addEventListener("click", () => {
-  if (setWindowExpanded(!windowElement.classList.contains("is-maximized")) && live) textarea.focus();
+  if (setWindowExpanded(!windowElement.classList.contains("is-maximized")) && session.running) textarea.focus();
 });
 textarea.addEventListener("compositionstart", () => { composingInput = true; });
 textarea.addEventListener("compositionend", () => { composingInput = false; });
@@ -382,7 +297,7 @@ window.addEventListener("keydown", event => {
   event.preventDefault();
   event.stopPropagation();
   restoreWindow();
-  if (live) textarea.focus();
+  if (session.running) textarea.focus();
 }, true);
 windowElement.addEventListener("pointermove", event => {
   if (!windowElement.classList.contains("is-maximized")) return;
@@ -394,16 +309,14 @@ windowElement.addEventListener("pointermove", event => {
 windowElement.addEventListener("pointerleave", () => windowElement.classList.remove("titlebar-at-edge"));
 syncWindowState();
 restart.addEventListener("click", () => { void start(); });
-canvas.addEventListener("pointerdown", () => { if (live) input?.focus(); });
+canvas.addEventListener("pointerdown", () => { if (session.running) input?.focus(); });
 window.addEventListener("pagehide", event => {
   pageHidden = true;
-  loadGeneration++;
-  stopSession();
+  session.dispose();
   links?.dispose();
   links = null;
   renderer?.dispose();
   renderer = null;
-  queuedResize = null;
   snapshotGeneration = null;
   clearTimeout(noticeTimer);
   if (event.persisted) {
@@ -422,4 +335,5 @@ window.addEventListener("pagehide", event => {
 window.addEventListener("pageshow", event => { pageHidden = false; if (event.persisted) void start(); });
 window.addEventListener("resize", () => renderer?.remeasure());
 
+exposeTestProbe();
 void start();

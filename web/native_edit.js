@@ -1,6 +1,14 @@
 /* SPDX-License-Identifier: Apache-2.0
  * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 
+// Turbo's private TCEDIT transaction codec (contract 3: the browser producer
+// for the focused Borland target). The scalar-safety check it builds on is the
+// generic runtime mechanism.
+
+import { validUnicodeScalars } from "../runtime/input.js?v=20261023.1";
+
+export { validUnicodeScalars };
+
 export const MAX_NATIVE_EDIT_BYTES = 65536;
 export const NATIVE_EDIT_HEADER_BYTES = 32;
 export const NATIVE_EDIT_INSERT = 1;
@@ -8,18 +16,6 @@ export const NATIVE_EDIT_REPLACE = 2;
 
 const magic = [0, 0x54, 0x43, 0x45, 0x44, 0x49, 0x54, 1];
 const encoder = new TextEncoder();
-
-export function validUnicodeScalars(text) {
-  if (typeof text !== "string") return false;
-  for (const scalar of text) {
-    const cp = scalar.codePointAt(0);
-    if ((cp < 0x20 && cp !== 0x09 && cp !== 0x0a) ||
-        (cp >= 0x7f && cp <= 0x9f) || (cp >= 0xd800 && cp <= 0xdfff) || cp > 0x10ffff) {
-      return false;
-    }
-  }
-  return true;
-}
 
 function positiveU32(value, name) {
   if (!Number.isInteger(value) || value < 1 || value > 0xffffffff) {

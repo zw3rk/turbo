@@ -268,7 +268,7 @@ check-borland-sample-file: borland_sample_file.h turbo_c_adapter.h $(TSTDIR)/tes
 	@timeout 30 $(BLDDIR)/borland/samples/test_sample_file_c11
 
 .PHONY: check-borland-samples
-check-borland-samples: check-borland-sample-barriers check-borland-sample-file check-borland-sample-policy check-borland-sample-transactions check-borland-sample-config $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/sample_fake_compiler.c $(TSTDIR)/test_sample_apps.py ## Drive both sample apps through edit/save/shared-view/compile smoke and refusal controls
+check-borland-samples: check-borland-sample-barriers check-borland-sample-file check-borland-sample-policy check-borland-sample-transactions check-borland-sample-config $(BORLAND_SAMPLE_DEPS) $(BLDDIR)/vt_render $(TSTDIR)/sample_fake_compiler.c $(TSTDIR)/test_sample_apps.py ## Drive both sample apps through edit/save/shared-view/compile smoke and refusal controls
 	@mkdir -p $(BLDDIR)/borland/samples
 	@timeout 120 $(MAKE) --no-print-directory $(BLDDIR)/borland_editor $(BLDDIR)/turbo_c
 	@cp $(BLDDIR)/borland_editor $(BLDDIR)/turbo_c $(BLDDIR)/borland/samples/

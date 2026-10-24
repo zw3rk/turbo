@@ -6,8 +6,9 @@
 # rev and content hash, together with the nixpkgs revision providing the
 # toolchain. Builds never read a sibling checkout: the dev shell exports
 # TIMUI_SRC pointing at the input's read-only store path, and the Makefile
-# derives everything (release headers, VT render tools, the retained
-# borland_editor harness example, the web runtime refresh) from that path.
+# derives everything (release headers, VT render tools, the web runtime
+# refresh) from that path. The editor profile entry point (editor_profile.c)
+# is owned by this repository.
 #
 # Local development against a live timui.h checkout is an explicit override,
 # never the default:

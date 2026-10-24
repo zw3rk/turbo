@@ -23,8 +23,10 @@ source tree directly — no `../timui.h` sibling-path include exists.
 |---|---|
 | `include/timui.h`, `include/timui_borland.h` (+ the `src/` sections they inline) | Amalgamated into `build/timui-release/` release headers by `tools/amalgamate.c` (from the input). All consumer TUs compile against these generated headers only, with `TIMUI_IMPLEMENTATION` / `TIMUI_BORLAND_IMPLEMENTATION` defined; no input source file is compiled directly. |
 | `tools/vt_render*`, `tools/vt_gif*` (+ `tools/vendor/`) | Real-cell VT renderers for the PTY test lanes. |
-| `examples/borland_editor.c` | The retained timui.h example, compiled here as the app-model PTY test harness. |
 | `web/runtime/*.js` | Refresh source for the vendored web runtime (see below). |
+
+The app-model PTY test harness (`build/borland_editor`) is built from this
+repository's own `editor_profile.c` entry point, not from the input.
 
 **Local development override** — explicit, never the default:
 

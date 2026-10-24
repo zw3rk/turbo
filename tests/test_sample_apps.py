@@ -728,7 +728,7 @@ class Samples(unittest.TestCase):
         self.assertRegex("ui->frame", private_member)
         self.assertRegex("ui-> frame", private_member)
         self.assertNotRegex("app->frame_paint_ok", private_member)
-        for name in ("borland_editor.c", "turbo_c.c", "borland_sample.h",
+        for name in ("editor_profile.c", "turbo_c.c", "borland_sample.h",
                      "borland_sample_dock.h", "borland_sample_help.h",
                      "borland_sample_effects.h", "borland_sample_search.h",
                      "borland_sample_demo.h", "borland_sample_intelligence.h",
@@ -743,9 +743,9 @@ class Samples(unittest.TestCase):
     def app_source(self, name):
         """Find an application source across the export layouts.
 
-        The application sources live at this repository's root; the retained
-        borland_editor.c example comes from the pinned timui.h dependency
-        (TIMUI_SRC), where it stays under examples/.
+        The application sources, including the turbo-owned editor profile
+        entry point (editor_profile.c), live at this repository's root; the
+        TIMUI_SRC fallback covers export layouts that kept sources elsewhere.
         """
         bases = [Path(ARGS.root)]
         if ARGS.timui_src:
@@ -882,8 +882,8 @@ if __name__ == "__main__":
     parser.add_argument("--build", required=True)
     parser.add_argument("--root", default=".")
     parser.add_argument("--timui-src", default=os.environ.get("TIMUI_SRC"),
-                        help="Pinned timui.h source providing the retained "
-                             "borland_editor.c harness example")
+                        help="Optional fallback base for application sources "
+                             "(the pinned timui.h dependency)")
     parser.add_argument("--sanitizer", action="store_true",
                         help="Allow the approved 8-second sanitized 1MiB status wait")
     ARGS, remaining = parser.parse_known_args()

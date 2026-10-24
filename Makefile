@@ -49,8 +49,8 @@ WEBDIR := web
 # Declared dependency surface (the only input paths this build may read):
 #   include/timui.h, include/timui_borland.h (+ the src sections they inline),
 #   tools/amalgamate.c, tools/vt_render*, tools/vt_gif* (+ tools/vendor),
-#   examples/borland_editor.c (the retained harness example), web/runtime
-#   (refresh source for the vendored runtime). Anything else is undeclared.
+#   web/runtime (refresh source for the vendored runtime). Anything else is
+#   undeclared.
 TIMUI_REL_DIR := $(BLDDIR)/timui-release
 TIMUI_REQUIRE = test -n "$$TIMUI_SRC" || { printf '%s\n' \
   'TIMUI_SRC is not set: run `nix develop -c make <target>` (pinned dependency)' \
@@ -135,13 +135,13 @@ $(BLDDIR)/vt_gif: $(if $(TIMUI_SRC),$(TIMUI_TOOLDIR)/vt_gif.c $(TIMUI_TOOLDIR)/v
 	@mkdir -p $(@D)
 	@$(CC) -std=c99 -O2 -Wall -Wno-unused-function $(TIMUI_TOOLDIR)/vt_gif.c -o $@ -lm
 
-# The retained timui.h example doubles as the app-model PTY harness; its
-# source comes from the declared input and compiles against this repo's app
-# headers and the pinned release headers.
-$(BLDDIR)/borland_editor: $(TIMUI_HEADERS) $(TIMUI_APP_HEADERS) $(if $(TIMUI_SRC),$(TIMUI_SRC)/examples/borland_editor.c)
+# The turbo-owned editor profile entry point doubles as the app-model PTY
+# harness; it compiles against this repo's app headers and the pinned release
+# headers.
+$(BLDDIR)/borland_editor: editor_profile.c $(TIMUI_HEADERS) $(TIMUI_APP_HEADERS)
 	$(TIMUI_REQUIRE)
 	@mkdir -p $(@D)
-	@$(CC) $(CFLAGS) $(TIMUI_INCLUDE) -I. $(TIMUI_SRC)/examples/borland_editor.c -o $@
+	@$(CC) $(CFLAGS) $(TIMUI_INCLUDE) -I. editor_profile.c -o $@
 
 # The generic web runtime is vendored under web/runtime at export (versioned
 # by the pin at export time). This target re-copies it from the declared
@@ -249,9 +249,9 @@ check-borland-sample-transactions: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/test_sample_
 	@timeout 30 $(BLDDIR)/borland/samples/test_sample_transactions
 check-borland-sample-config: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/test_sample_config.py ## Verify native samples without images/threads and explicit NO_EDITOR refusals
 	@mkdir -p $(BLDDIR)/borland/samples-config
-	@timeout 120 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror -DTIMUI_NO_IMAGES -DTIMUI_NO_THREADS $(TIMUI_INCLUDE) -I. $(TIMUI_SRC)/examples/borland_editor.c -o $(BLDDIR)/borland/samples-config/borland_editor_lean
+	@timeout 120 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror -DTIMUI_NO_IMAGES -DTIMUI_NO_THREADS $(TIMUI_INCLUDE) -I. editor_profile.c -o $(BLDDIR)/borland/samples-config/borland_editor_lean
 	@timeout 120 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror -DTIMUI_NO_IMAGES -DTIMUI_NO_THREADS $(TIMUI_INCLUDE) -I. turbo_c.c -o $(BLDDIR)/borland/samples-config/turbo_c_lean
-	@timeout 120 $(CC) $(TESTCFLAGS) -Werror -DTIMUI_BORLAND_NO_EDITOR $(TIMUI_INCLUDE) -I. $(TIMUI_SRC)/examples/borland_editor.c -o $(BLDDIR)/borland/samples-config/borland_editor_no_editor
+	@timeout 120 $(CC) $(TESTCFLAGS) -Werror -DTIMUI_BORLAND_NO_EDITOR $(TIMUI_INCLUDE) -I. editor_profile.c -o $(BLDDIR)/borland/samples-config/borland_editor_no_editor
 	@timeout 120 $(CC) $(TESTCFLAGS) -Werror -DTIMUI_BORLAND_NO_EDITOR $(TIMUI_INCLUDE) -I. turbo_c.c -o $(BLDDIR)/borland/samples-config/turbo_c_no_editor
 	@timeout 30 python3 $(TSTDIR)/test_sample_config.py --build $(BLDDIR)/borland/samples-config
 check-borland-sample-policy: borland_sample_policy.h turbo_c_adapter.h $(TSTDIR)/test_sample_policy.c $(TIMUI_HEADERS) ## Check strict sample arguments and printable compiler text boundaries
@@ -375,17 +375,17 @@ check-borland-sample-terminal-resize: $(BORLAND_SAMPLE_DEPS) $(SAMPLE_TERMINAL_R
 	@timeout 60 python3 $(SAMPLE_TERMINAL_RESIZE_TEST) --build $(SAMPLE_TERMINAL_RESIZE_DIR) --renderer $(BLDDIR)/vt_render
 check-borland-sample-terminal-resize-c11: $(BORLAND_SAMPLE_DEPS) $(SAMPLE_TERMINAL_RESIZE_TEST) $(BLDDIR)/vt_render ## Verify actual terminal resize with optimized C11 samples
 	@mkdir -p $(SAMPLE_TERMINAL_RESIZE_DIR)-c11
-	@timeout 120 $(CC) $(filter-out -std=c99,$(CFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) -I. $(TIMUI_SRC)/examples/borland_editor.c -o $(SAMPLE_TERMINAL_RESIZE_DIR)-c11/borland_editor
+	@timeout 120 $(CC) $(filter-out -std=c99,$(CFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) -I. editor_profile.c -o $(SAMPLE_TERMINAL_RESIZE_DIR)-c11/borland_editor
 	@timeout 120 $(CC) $(filter-out -std=c99,$(CFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) -I. turbo_c.c -o $(SAMPLE_TERMINAL_RESIZE_DIR)-c11/turbo_c
 	@timeout 60 python3 $(SAMPLE_TERMINAL_RESIZE_TEST) --build $(SAMPLE_TERMINAL_RESIZE_DIR)-c11 --renderer $(BLDDIR)/vt_render
 check-borland-sample-terminal-resize-asan: $(BORLAND_SAMPLE_DEPS) $(SAMPLE_TERMINAL_RESIZE_TEST) $(BLDDIR)/vt_render ## Verify terminal resize buffer lifetime under ASan
 	@mkdir -p $(SAMPLE_TERMINAL_RESIZE_DIR)-asan
-	@timeout 120 $(SANENV) $(SANCC) $(filter-out -O0,$(TESTCFLAGS)) -O2 -Werror -fsanitize=address $(TIMUI_INCLUDE) -I. $(TIMUI_SRC)/examples/borland_editor.c -o $(SAMPLE_TERMINAL_RESIZE_DIR)-asan/borland_editor
+	@timeout 120 $(SANENV) $(SANCC) $(filter-out -O0,$(TESTCFLAGS)) -O2 -Werror -fsanitize=address $(TIMUI_INCLUDE) -I. editor_profile.c -o $(SAMPLE_TERMINAL_RESIZE_DIR)-asan/borland_editor
 	@timeout 120 $(SANENV) $(SANCC) $(filter-out -O0,$(TESTCFLAGS)) -O2 -Werror -fsanitize=address $(TIMUI_INCLUDE) -I. turbo_c.c -o $(SAMPLE_TERMINAL_RESIZE_DIR)-asan/turbo_c
 	@timeout 60 python3 $(SAMPLE_TERMINAL_RESIZE_TEST) --build $(SAMPLE_TERMINAL_RESIZE_DIR)-asan --renderer $(BLDDIR)/vt_render
 check-borland-sample-terminal-resize-ubsan: $(BORLAND_SAMPLE_DEPS) $(SAMPLE_TERMINAL_RESIZE_TEST) $(BLDDIR)/vt_render ## Verify terminal resize with fatal undefined behavior checks
 	@mkdir -p $(SAMPLE_TERMINAL_RESIZE_DIR)-ubsan
-	@timeout 120 $(SANENV) $(SANCC) $(filter-out -O0,$(TESTCFLAGS)) -O2 -Werror -fsanitize=undefined $(UBSAN_FATAL) $(TIMUI_INCLUDE) -I. $(TIMUI_SRC)/examples/borland_editor.c -o $(SAMPLE_TERMINAL_RESIZE_DIR)-ubsan/borland_editor
+	@timeout 120 $(SANENV) $(SANCC) $(filter-out -O0,$(TESTCFLAGS)) -O2 -Werror -fsanitize=undefined $(UBSAN_FATAL) $(TIMUI_INCLUDE) -I. editor_profile.c -o $(SAMPLE_TERMINAL_RESIZE_DIR)-ubsan/borland_editor
 	@timeout 120 $(SANENV) $(SANCC) $(filter-out -O0,$(TESTCFLAGS)) -O2 -Werror -fsanitize=undefined $(UBSAN_FATAL) $(TIMUI_INCLUDE) -I. turbo_c.c -o $(SAMPLE_TERMINAL_RESIZE_DIR)-ubsan/turbo_c
 	@timeout 60 python3 $(SAMPLE_TERMINAL_RESIZE_TEST) --build $(SAMPLE_TERMINAL_RESIZE_DIR)-ubsan --renderer $(BLDDIR)/vt_render
 
@@ -396,7 +396,7 @@ SAMPLE_RUN_FLAGS ?= $(CFLAGS)
 SAMPLE_RUN_ENV ?=
 check-borland-sample-run: $(BORLAND_SAMPLE_DEPS) $(SAMPLE_RUN_TEST) $(TSTDIR)/sample_run_fixture.c $(BLDDIR)/vt_render ## Verify interactive Ctrl-F9 terminal handoff and preserved editor state
 	@mkdir -p $(SAMPLE_RUN_DIR)
-	@timeout 120 $(SAMPLE_RUN_ENV) $(SAMPLE_RUN_CC) $(SAMPLE_RUN_FLAGS) -Werror $(TIMUI_INCLUDE) -I. $(TIMUI_SRC)/examples/borland_editor.c -o $(SAMPLE_RUN_DIR)/borland_editor
+	@timeout 120 $(SAMPLE_RUN_ENV) $(SAMPLE_RUN_CC) $(SAMPLE_RUN_FLAGS) -Werror $(TIMUI_INCLUDE) -I. editor_profile.c -o $(SAMPLE_RUN_DIR)/borland_editor
 	@timeout 120 $(SAMPLE_RUN_ENV) $(SAMPLE_RUN_CC) $(SAMPLE_RUN_FLAGS) -Werror $(TIMUI_INCLUDE) -I. turbo_c.c -o $(SAMPLE_RUN_DIR)/turbo_c
 	@timeout 120 $(CC) $(CFLAGS) -Werror $(TSTDIR)/sample_run_fixture.c -o $(SAMPLE_RUN_DIR)/fixture
 	@timeout 90 python3 $(SAMPLE_RUN_TEST) --build $(SAMPLE_RUN_DIR) --fixture $(SAMPLE_RUN_DIR)/fixture --renderer $(BLDDIR)/vt_render

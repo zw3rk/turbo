@@ -230,14 +230,14 @@ def main():
     root = Path(args.root).resolve()
     if not args.timui_src:
         parser.error("--timui-src or TIMUI_SRC is required: the pinned timui.h "
-                     "dependency provides the library sources and the harness example")
+                     "dependency provides the library sources")
     timui = Path(args.timui_src).resolve()
     source_paths = [timui / "include/timui.h", timui / "include/timui_borland.h"]
     source_paths += sorted((timui / "src").glob("timui_*.c"))
     source_paths += sorted((timui / "src/borland").glob("*.[ch]"))
-    source_paths += [timui / "examples/borland_editor.c"]
     source_paths += sorted(root.glob("borland_sample*.h"))
-    source_paths += [root / "turbo_c.c", root / "turbo_c_adapter.h"]
+    source_paths += [root / "turbo_c.c", root / "turbo_c_adapter.h",
+                     root / "editor_profile.c"]
 
     def source_label(path):
         base = timui if path.is_relative_to(timui) else root

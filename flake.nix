@@ -18,7 +18,7 @@
   description = "turbo — Turbo C IDE (native + browser) on a pinned timui.h dependency";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-  inputs.timui.url = "git+file:///Users/angerman/Projects/zw3rk/timui.h?rev=6745a999378012da9d70cc25724a4b92b7af627b";
+  inputs.timui.url = "git+file:///Users/angerman/Projects/zw3rk/timui.h?rev=5f2afdad8b1d1e8009d7b553270c22ab2f95b10c";
 
   outputs = { self, nixpkgs, timui }:
     let

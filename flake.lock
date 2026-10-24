@@ -43,16 +43,16 @@
         "nixpkgs": "nixpkgs_2"
       },
       "locked": {
-        "lastModified": 1792796587,
-        "narHash": "sha256-My4dDloUn7Hb/PwgqjYFKA2JZW0hvy3AMwsI9eDH3eA=",
+        "lastModified": 1792859190,
+        "narHash": "sha256-aITkU81BP/J5TkIy6lWF2a0a92FZxjTSIcgZFYhA5aY=",
         "ref": "refs/heads/master",
-        "rev": "6745a999378012da9d70cc25724a4b92b7af627b",
-        "revCount": 2497,
+        "rev": "5f2afdad8b1d1e8009d7b553270c22ab2f95b10c",
+        "revCount": 2508,
         "type": "git",
         "url": "file:///Users/angerman/Projects/zw3rk/timui.h"
       },
       "original": {
-        "rev": "6745a999378012da9d70cc25724a4b92b7af627b",
+        "rev": "5f2afdad8b1d1e8009d7b553270c22ab2f95b10c",
         "type": "git",
         "url": "file:///Users/angerman/Projects/zw3rk/timui.h"
       }

@@ -1,18 +1,30 @@
 # turbo — Turbo C IDE
 
-The Turbo C IDE application: a native terminal app and a browser preview,
-built on a pinned timui.h library dependency. This repository was exported
-from the `apps/turbo/` subtree of the `timui.h` repository (split milestone
-S5, base revision `6745a999`); the exported history covers the application
-sources, browser shell, app-owned tests and preview tooling.
+An example application built on [timui.h](https://github.com/zw3rk/timui.h):
+a native terminal IDE and its browser preview, consuming the library as a
+pinned flake dependency through supported public interfaces only. The
+repository is also the Turbo C IDE's development home — it carries the
+application sources, browser shell, app-owned tests and preview tooling
+(exported from timui.h's `apps/turbo/` subtree at base revision `6745a999`,
+split milestone S5).
+
+As a consumer it demonstrates the integration pattern the library
+documents: release headers amalgamated from the pinned input, a
+declarations-only compile against them, the frame/cursor snapshot seam
+(`timui_frame_snapshot` / `timui_frame_cursor_get`) for external hosts, and
+the borland atomic-edit seam (`timui_borland_workbench_edit`) for text
+transactions — no private library symbols anywhere in the app.
 
 Entry point: `nix develop -c make help`.
 
 ## Pinned dependency
 
-The timui.h library is a flake input pinned to one exact revision
-(`6745a999378012da9d70cc25724a4b92b7af627b`); `flake.lock` records its rev and
-content hash together with the nixpkgs revision providing the toolchain. The
+The timui.h library is a flake input pinned to one exact revision;
+`flake.lock` records its rev and content hash together with the nixpkgs
+revision providing the toolchain. The pinned input currently resolves through
+a local `git+file://` URL to the timui.h checkout — until timui.h's master is
+pushed to its GitHub remote, consumers elsewhere should override the input
+(see below) at their own timui revision. The
 dev shell exports `TIMUI_SRC` pointing at the input's read-only store path.
 The build never reads a sibling checkout and never includes the input's
 source tree directly — no `../timui.h` sibling-path include exists.

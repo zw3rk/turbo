@@ -416,10 +416,8 @@ check-borland-sample-window-controls-asan: $(WINDOW_CONTROL_DEPS) ## Check nativ
 	@mkdir -p $(BLDDIR)/borland
 	@timeout 120 $(SANENV) $(SANCC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror -fsanitize=address $(TIMUI_INCLUDE) -I. $(TSTDIR)/regression/test_sample_window_controls.c -o $(BLDDIR)/borland/sample_window_controls_asan
 	@timeout 30 $(BLDDIR)/borland/sample_window_controls_asan
-check-borland-sample-window-controls-pty: build $(BLDDIR)/vt_render $(TSTDIR)/regression/test_sample_window_controls.py $(TSTDIR)/regression/test_sample_terminal_resize.py ## Check painted native title/circle controls through an actual PTY
-	@mkdir -p $(BLDDIR)/borland/window-controls
-	@cp $(BLDDIR)/turbo_c $(BLDDIR)/borland/window-controls/
-	@timeout 60 python3 $(TSTDIR)/regression/test_sample_window_controls.py --build $(BLDDIR)/borland/window-controls --renderer $(BLDDIR)/vt_render
+check-borland-sample-window-controls-pty: $(BLDDIR)/borland_editor $(BLDDIR)/turbo_c $(BLDDIR)/vt_render $(TSTDIR)/regression/test_sample_window_controls.py $(TSTDIR)/regression/test_sample_terminal_resize.py ## Check painted native title/circle controls through an actual PTY
+	@timeout 60 python3 $(TSTDIR)/regression/test_sample_window_controls.py --build $(BLDDIR) --renderer $(BLDDIR)/vt_render
 
 # ============================================================================
 # 5. AGGREGATES — check · sanitizers

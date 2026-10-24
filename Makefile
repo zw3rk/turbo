@@ -65,6 +65,7 @@ FMT_SRCS          := $(wildcard *.h) $(wildcard $(TSTDIR)/*.c) $(wildcard $(TSTD
                      $(wildcard $(TSTDIR)/ui_native/regression/*.c) \
                      $(wildcard $(TSTDIR)/ui_native/regression/*.inc) \
                      $(wildcard $(TSTDIR)/ui_clock_edges/*.c) $(wildcard $(TSTDIR)/ui_clock_edges/*.h) \
+                     $(wildcard $(TSTDIR)/ui_clock/*.c) $(wildcard $(TSTDIR)/ui_clock/*.h) \
                      $(wildcard $(TSTDIR)/ui_vterm/*.c) $(wildcard $(TSTDIR)/ui_vterm/*.h)
 
 ifneq ($(strip $(TIMUI_SRC)),)
@@ -756,10 +757,101 @@ ui-replay-consumer-spaces-quit: $(UI_REPLAY_DIR)/regression/test_consumer_spaces
 ui-replay-completion-strict: $(UI_REPLAY_DIR)/regression/test_consumer_completion_strict.py ## Run strict completion-verdict guards without live apps (lane A, A11 slice 3)
 	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_consumer_completion_strict.py $(UI_REPLAY_COMPLETION_STRICT_CASE)
 
-# Paired owned-fixture deletion faults (the campaign half stayed with the
-# library's synthetic campaign fixtures).
+# Paired owned-fixture deletion faults; the campaign evidence half joined with
+# the generated-campaign family (timui.h deprecation, 2026-10-24).
 ui-fixture-cleanup-native: $(TSTDIR)/ui_native_process/regression/test_fixture_cleanup_primary.py ## Check paired owned fixture deletion faults without native launches
 	@timeout 60 python3 -B $(TSTDIR)/ui_native_process/regression/test_fixture_cleanup_primary.py
+ui-fixture-cleanup-campaign: $(TSTDIR)/ui_app_campaign/regression/test_fixture_cleanup_evidence.py $(TSTDIR)/ui_native_process/regression/test_fixture_cleanup_primary.py ## Retain primary campaign kind and exact raw files with cleanup faults
+	@timeout 60 python3 -B $(TSTDIR)/ui_app_campaign/regression/test_fixture_cleanup_evidence.py
+.PHONY: ui-fixture-cleanup ui-fixture-cleanup-campaign
+ui-fixture-cleanup: ui-fixture-cleanup-native ui-fixture-cleanup-campaign ## Preserve native primary failures and secondary fixture cleanup evidence
+
+# --- lanes received from the timui.h deprecation (2026-10-24) ---------------
+# The library repository retired the Turbo app and its borrowed harnesses.
+# The synthetic/model lanes below drive this application's helper and stay
+# beside it; lane names keep their upstream spelling.
+
+# ui_clock: the clocked-runner seam contract (backward-time refusal, per-runner
+# clocks, frozen drain/paste); ui_clock_edges holds the app timing cases.
+UI_CLOCK_DIR := $(BLDDIR)/ui-clock
+UI_CLOCK_FLAGS := -std=c11 -Werror=vla -pedantic -Wall -Wextra -Werror -pthread $(TIMUI_INCLUDE)
+.PHONY: check-borland-ui-clock check-borland-ui-clock-asan check-borland-ui-clock-ubsan
+check-borland-ui-clock: $(TSTDIR)/ui_clock/test_clock.c $(TSTDIR)/ui_clock/clock_contract.h $(UI_NATIVE_ADAPTER) $(UI_NATIVE_SOURCE)/runner.h $(BORLAND_SAMPLE_DEPS) ## Check additive per-runner clock contract, ESC boundaries, frozen drain and paste
+	@mkdir -p $(UI_CLOCK_DIR)
+	@timeout 180 $(CC) $(UI_CLOCK_FLAGS) $(TSTDIR)/ui_clock/test_clock.c $(UI_NATIVE_ADAPTER) -o $(UI_CLOCK_DIR)/test_clock
+	@timeout 60 env -u TIMUI_TRACE $(UI_CLOCK_DIR)/test_clock
+check-borland-ui-clock-asan: $(TSTDIR)/ui_clock/test_clock.c $(TSTDIR)/ui_clock/clock_contract.h $(UI_NATIVE_ADAPTER) $(UI_NATIVE_SOURCE)/runner.h $(BORLAND_SAMPLE_DEPS) ## Check clocked runner ownership under AddressSanitizer
+	@mkdir -p $(UI_CLOCK_DIR)
+	@timeout 180 $(SANENV) $(SANCC) $(UI_CLOCK_FLAGS) -g -O1 -fno-omit-frame-pointer -fsanitize=address $(TSTDIR)/ui_clock/test_clock.c $(UI_NATIVE_ADAPTER) -o $(UI_CLOCK_DIR)/test_clock_asan
+	@timeout 60 env -u TIMUI_TRACE $(UI_CLOCK_DIR)/test_clock_asan
+check-borland-ui-clock-ubsan: $(TSTDIR)/ui_clock/test_clock.c $(TSTDIR)/ui_clock/clock_contract.h $(UI_NATIVE_ADAPTER) $(UI_NATIVE_SOURCE)/runner.h $(BORLAND_SAMPLE_DEPS) ## Check clock acceptance under fatal UndefinedBehaviorSanitizer
+	@mkdir -p $(UI_CLOCK_DIR)
+	@timeout 180 $(SANENV) $(SANCC) $(UI_CLOCK_FLAGS) -g -O1 -fno-omit-frame-pointer -fsanitize=undefined $(UBSAN_FATAL) $(TSTDIR)/ui_clock/test_clock.c $(UI_NATIVE_ADAPTER) -o $(UI_CLOCK_DIR)/test_clock_ubsan
+	@timeout 60 env -u TIMUI_TRACE $(SANRUNENV) $(UI_CLOCK_DIR)/test_clock_ubsan
+
+UI_APP_GENERATED_DIR := $(TSTDIR)/ui_app_generated
+UI_APP_GENERATED_ENV := env PYTHONPATH=$(UI_APP_GENERATED_DIR):$(TSTDIR)/ui_app_compare:$(TSTDIR)/ui_stateful:$(TSTDIR)/ui_strategy HYPOTHESIS_STORAGE_DIRECTORY=$(BLDDIR)/ui-app-generated/hypothesis
+.PHONY: check-borland-ui-app-generated-contract
+check-borland-ui-app-generated-contract: $(wildcard $(UI_APP_GENERATED_DIR)/*.py) $(TSTDIR)/ui_strategy/actions.py $(TSTDIR)/ui_stateful/model_ascii.py $(TSTDIR)/ui_app_compare/app_compare.py ## Check bounded generated ASCII/LF case validation and concrete roundtrips
+	@$(UI_APP_GENERATED_ENV) timeout 30 python3 -B $(UI_APP_GENERATED_DIR)/test_generated_contract.py -v
+
+UI_APP_CAMPAIGN_DIR := $(TSTDIR)/ui_app_campaign
+UI_APP_CAMPAIGN_ENV := env PYTHONPATH=$(UI_APP_CAMPAIGN_DIR):$(TSTDIR)/ui_app_generated:$(TSTDIR)/ui_app_compare:$(TSTDIR)/ui_native_process:$(TSTDIR)/ui_stateful:$(TSTDIR)/ui_strategy HYPOTHESIS_STORAGE_DIRECTORY=$(BLDDIR)/ui-app-campaign/hypothesis
+.PHONY: check-borland-ui-app-campaign-contract check-borland-ui-app-campaign-replay-budget
+check-borland-ui-app-campaign-contract: $(wildcard $(UI_APP_CAMPAIGN_DIR)/*.py) $(TSTDIR)/ui_app_generated/generated_ascii.py $(TSTDIR)/ui_native_process/bridge.py $(TSTDIR)/ui_app_compare/app_compare.py $(TSTDIR)/ui_strategy/actions.py $(TSTDIR)/ui_stateful/model_ascii.py ## Check retained generated app evidence and concrete replay with synthetic bridge controls
+	@$(UI_APP_CAMPAIGN_ENV) timeout 30 python3 -B $(UI_APP_CAMPAIGN_DIR)/test_campaign_contract.py -v
+check-borland-ui-app-campaign-replay-budget: $(UI_APP_CAMPAIGN_DIR)/regression/test_replay_byte_budget.py $(UI_APP_CAMPAIGN_DIR)/campaign_ascii.py $(TSTDIR)/ui_strategy/actions.py ## Check bounded concrete replay file reads before bridge launch
+	@$(UI_APP_CAMPAIGN_ENV) timeout 30 python3 -B $(UI_APP_CAMPAIGN_DIR)/regression/test_replay_byte_budget.py -v
+
+UI_APP_CAMPAIGN_RUN_DIR := $(TSTDIR)/ui_app_campaign_run
+UI_APP_CAMPAIGN_RUN_ENV := env PYTHONPATH=$(UI_APP_CAMPAIGN_RUN_DIR):$(UI_APP_CAMPAIGN_DIR):$(TSTDIR)/ui_app_generated:$(TSTDIR)/ui_app_compare:$(TSTDIR)/ui_native_process:$(TSTDIR)/ui_stateful:$(TSTDIR)/ui_strategy HYPOTHESIS_STORAGE_DIRECTORY=$(BLDDIR)/ui-app-campaign-run/hypothesis
+.PHONY: check-borland-ui-app-campaign-run-contract
+check-borland-ui-app-campaign-run-contract: $(wildcard $(UI_APP_CAMPAIGN_RUN_DIR)/*.py) $(UI_APP_CAMPAIGN_DIR)/campaign_ascii.py $(TSTDIR)/ui_app_generated/generated_ascii.py ## Check fixed-seed campaign orchestration and authored controls without native processes
+	@$(UI_APP_CAMPAIGN_RUN_ENV) timeout 30 python3 -B $(UI_APP_CAMPAIGN_RUN_DIR)/test_run_contract.py -v
+
+UI_APP_CAMPAIGN_ACTUAL_DIR := $(TSTDIR)/ui_app_campaign_actual
+UI_APP_CAMPAIGN_ACTUAL_ENV := env PYTHONPATH=$(UI_APP_CAMPAIGN_ACTUAL_DIR):$(UI_APP_CAMPAIGN_RUN_DIR):$(UI_APP_CAMPAIGN_DIR):$(TSTDIR)/ui_app_generated:$(TSTDIR)/ui_app_compare:$(TSTDIR)/ui_native_process:$(TSTDIR)/ui_stateful:$(TSTDIR)/ui_strategy HYPOTHESIS_STORAGE_DIRECTORY=$(BLDDIR)/ui-app-campaign-actual/hypothesis
+.PHONY: check-borland-ui-app-campaign-actual
+check-borland-ui-app-campaign-actual: $(UI_PROCESS_DIR)/helper $(wildcard $(UI_APP_CAMPAIGN_ACTUAL_DIR)/*.py) $(UI_APP_CAMPAIGN_RUN_DIR)/run_ascii.py $(UI_APP_CAMPAIGN_DIR)/campaign_ascii.py ## Compare forty fixed-seed ASCII/LF real-app runs and retain bounded evidence
+	@$(UI_APP_CAMPAIGN_ACTUAL_ENV) timeout 360 python3 -B $(UI_APP_CAMPAIGN_ACTUAL_DIR)/test_actual_campaign.py --backend real-app --helper "$(abspath $(UI_PROCESS_DIR)/helper)" --evidence-dir "$(abspath $(BLDDIR)/ui-app-campaign-actual/evidence)"
+
+UI_CAMPAIGN_DEADLINE_DIR := $(TSTDIR)/ui_campaign_deadline
+UI_CAMPAIGN_DEADLINE_ENV := env PYTHONPATH=$(UI_CAMPAIGN_DEADLINE_DIR):$(UI_APP_CAMPAIGN_DIR):$(TSTDIR)/ui_app_generated:$(TSTDIR)/ui_app_compare:$(TSTDIR)/ui_native_process:$(TSTDIR)/ui_stateful:$(TSTDIR)/ui_strategy
+.PHONY: check-borland-ui-campaign-deadline
+check-borland-ui-campaign-deadline: $(UI_CAMPAIGN_DEADLINE_DIR)/regression/test_evidence_deadline.py $(UI_APP_CAMPAIGN_DIR)/campaign_ascii.py $(UI_APP_CAMPAIGN_DIR)/campaign_fixture.py ## Check campaign evidence completion deadlines and retained failure artifacts
+	@$(UI_CAMPAIGN_DEADLINE_ENV) timeout 30 python3 -B $(UI_CAMPAIGN_DEADLINE_DIR)/regression/test_evidence_deadline.py -v
+
+UI_APP_NAVIGATION_SOURCE := $(TSTDIR)/ui_app_navigation
+UI_APP_NAVIGATION_ENV := env -u TIMUI_TRACE PYTHONPATH=$(UI_APP_NAVIGATION_SOURCE)/regression:$(TSTDIR)/ui_native_process UI_NATIVE_PROCESS_BIN="$(abspath $(UI_PROCESS_DIR)/helper)"
+UI_APP_NAVIGATION_TEST := $(UI_APP_NAVIGATION_SOURCE)/regression/test_boundary_delete_column.py
+.PHONY: check-borland-ui-app-navigation check-borland-ui-app-navigation-control check-borland-ui-app-navigation-boundary-delete
+check-borland-ui-app-navigation: $(UI_APP_NAVIGATION_TEST) $(UI_PROCESS_DIR)/helper ## Characterize raw boundary Delete and paired vertical navigation in both profiles
+	@$(UI_APP_NAVIGATION_ENV) timeout 90 python3 -B -m unittest discover -s $(UI_APP_NAVIGATION_SOURCE)/regression -p 'test_boundary_delete_column.py' -v
+check-borland-ui-app-navigation-control: $(UI_APP_NAVIGATION_TEST) $(UI_PROCESS_DIR)/helper ## Check fresh End Down Up controls without a boundary Delete
+	@$(UI_APP_NAVIGATION_ENV) timeout 45 python3 -B -m unittest -v test_boundary_delete_column.RawBoundaryDeleteColumn.test_no_delete_control_returns_to_first_line_byte_four
+check-borland-ui-app-navigation-boundary-delete: $(UI_APP_NAVIGATION_TEST) $(UI_PROCESS_DIR)/helper ## Demand boundary Delete preserve the visible preferred-column return
+	@$(UI_APP_NAVIGATION_ENV) timeout 45 python3 -B -m unittest -v test_boundary_delete_column.RawBoundaryDeleteColumn.test_boundary_delete_preserves_preferred_column_without_edit
+
+.PHONY: check-borland-ui-pty-review check-borland-ui-pty-review-setup check-borland-ui-pty-review-deadline
+check-borland-ui-pty-review: check-borland-ui-pty-review-setup check-borland-ui-pty-review-deadline ## Check owned PTY setup and final-write deadlines
+check-borland-ui-pty-review-setup: $(UI_REPLAY_DIR)/regression/test_pty_review_setup.py $(UI_REPLAY_DIR)/pty_session.py ## Check exact setup-fault child reap and fd closure
+	@timeout 60 env -u TIMUI_TRACE python3 -B $(UI_REPLAY_DIR)/regression/test_pty_review_setup.py -v
+check-borland-ui-pty-review-deadline: $(UI_REPLAY_DIR)/regression/test_pty_review_deadline.py $(UI_REPLAY_DIR)/pty_session.py ## Check timely and late final writes with retained bytes
+	@timeout 30 env -u TIMUI_TRACE python3 -B $(UI_REPLAY_DIR)/regression/test_pty_review_deadline.py -v
+
+UI_PTY_STARTUP_TEST := $(UI_REPLAY_DIR)/regression/test_pty_startup_ownership.py
+UI_PTY_STARTUP_SOURCES := $(UI_PTY_STARTUP_TEST) $(UI_REPLAY_DIR)/regression/test_pty_review_setup.py $(UI_REPLAY_DIR)/pty_session.py $(TSTDIR)/ui_timing.py
+UI_PTY_ENV_TEST := $(UI_REPLAY_DIR)/regression/test_pty_environment_ownership.py
+.PHONY: check-borland-ui-pty-startup check-borland-ui-pty-startup-timer check-borland-ui-pty-startup-resize
+.PHONY: check-borland-ui-pty-startup-env
+check-borland-ui-pty-startup: check-borland-ui-pty-startup-env
+check-borland-ui-pty-startup-env: $(UI_PTY_ENV_TEST) $(UI_PTY_STARTUP_SOURCES) ## Check malformed environment refusal closes prelaunch PTY fds
+	@timeout 30 env -u TIMUI_TRACE python3 -B $(UI_PTY_ENV_TEST) -v
+check-borland-ui-pty-startup: check-borland-ui-pty-startup-timer check-borland-ui-pty-startup-resize ## Check owned startup timer exit and prelaunch resize failures
+check-borland-ui-pty-startup-timer: $(UI_PTY_STARTUP_SOURCES) ## Check final startup clock failures and timely controls
+	@timeout 60 env -u TIMUI_TRACE python3 -B $(UI_PTY_STARTUP_TEST) -v PTYStartupTimerOwnership
+check-borland-ui-pty-startup-resize: $(UI_PTY_STARTUP_SOURCES) ## Check typed ioctl failures close both prelaunch PTY fds
+	@timeout 30 env -u TIMUI_TRACE python3 -B $(UI_PTY_STARTUP_TEST) -v PTYStartupResizeOwnership
 
 # ============================================================================
 # 5. AGGREGATES — check · sanitizers
@@ -803,7 +895,12 @@ check-ui: check-borland-ui-native check-borland-ui-native-process \
   ui-replay-consume-live ui-replay-consume-fresh-live \
   ui-replay-consume-fresh-acceptance ui-replay-consume-fresh-acceptance-spaces \
   ui-replay-consume-quit-early \
-  ui-fixture-cleanup-native ## Moved ui-testing machinery gates (harness + real apps)
+  ui-fixture-cleanup \
+  check-borland-ui-clock check-borland-ui-pty-review check-borland-ui-pty-startup \
+  check-borland-ui-app-generated-contract check-borland-ui-app-campaign-contract \
+  check-borland-ui-app-campaign-replay-budget check-borland-ui-campaign-deadline \
+  check-borland-ui-app-campaign-run-contract check-borland-ui-app-campaign-actual \
+  check-borland-ui-app-navigation ## Moved ui-testing machinery gates (harness + real apps)
 
 check-app-san: check-turbo-c-web-edit-sanitizers check-borland-sample-transactions-sanitizers \
   check-borland-sample-policies-sanitizers check-borland-sample-search-sanitizers \

@@ -60,7 +60,12 @@ TIMUI_APP_HEADERS := $(wildcard borland_sample*.h) turbo_c_adapter.h turbo_c_run
 APP_WEB_SOURCES   := $(wildcard $(WEBDIR)/*.js) $(WEBDIR)/index.html $(WEBDIR)/terminal.css
 RUNTIME_SRC_DIR   := $(WEBDIR)/runtime
 FMT_SRCS          := $(wildcard *.h) $(wildcard $(TSTDIR)/*.c) $(wildcard $(TSTDIR)/*.h) \
-                     $(wildcard $(TSTDIR)/regression/*.c)
+                     $(wildcard $(TSTDIR)/regression/*.c) \
+                     $(wildcard $(TSTDIR)/ui_native/*.c) $(wildcard $(TSTDIR)/ui_native/*.h) \
+                     $(wildcard $(TSTDIR)/ui_native/regression/*.c) \
+                     $(wildcard $(TSTDIR)/ui_native/regression/*.inc) \
+                     $(wildcard $(TSTDIR)/ui_clock_edges/*.c) $(wildcard $(TSTDIR)/ui_clock_edges/*.h) \
+                     $(wildcard $(TSTDIR)/ui_vterm/*.c) $(wildcard $(TSTDIR)/ui_vterm/*.h)
 
 ifneq ($(strip $(TIMUI_SRC)),)
 TIMUI_INCDIR    := $(TIMUI_SRC)/include
@@ -420,10 +425,347 @@ check-borland-sample-window-controls-pty: $(BLDDIR)/borland_editor $(BLDDIR)/tur
 	@timeout 60 python3 $(TSTDIR)/regression/test_sample_window_controls.py --build $(BLDDIR) --renderer $(BLDDIR)/vt_render
 
 # ============================================================================
+# 4b. MOVED UI-TESTING MACHINERY — app-gated harness lanes from timui.h
+# ============================================================================
+# The app-stimulated test machinery moved from the library repository
+# (tests/borland/ui_*) with the application. Lane names keep their upstream
+# spellings so the coverage mapping stays traceable; paths follow this
+# repository's tests/ layout and every consumer compile reads the pinned
+# release headers through TIMUI_INCLUDE.
+
+# --- build-borland-samples: both app binaries under one BLDDIR -------------
+# The fresh-build receipt lanes (ui-replay-build-*, ui-replay-consume-fresh-*)
+# drive this target with BLDDIR=<fresh dir> and the recording CC wrapper.
+.PHONY: build-borland-samples
+build-borland-samples: $(BLDDIR)/borland_editor $(BLDDIR)/turbo_c ## Build both app binaries (receipt lanes drive it with BLDDIR= and CC=)
+
+# --- straight sample regression fixtures ------------------------------------
+.PHONY: check-borland-sample-sidebar check-borland-sample-captions
+.PHONY: check-borland-dock-input check-borland-menu-samples
+check-borland-sample-sidebar: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/regression/test_sample_sidebar.c $(TSTDIR)/sample_native_fixture.h ## Check native sample opened-file provider and literal Open requests (C99/C11)
+	@mkdir -p $(BLDDIR)/borland/sidebar
+	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_sample_sidebar.c -o $(BLDDIR)/borland/sidebar/sample_c99
+	@timeout 30 $(BLDDIR)/borland/sidebar/sample_c99
+	@timeout 120 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_sample_sidebar.c -o $(BLDDIR)/borland/sidebar/sample_c11
+	@timeout 30 $(BLDDIR)/borland/sidebar/sample_c11
+check-borland-sample-captions: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/regression/test_sample_captions.c $(TSTDIR)/sample_native_fixture.h ## Check native sample caption/footer projection (C99/C11)
+	@mkdir -p $(BLDDIR)/borland/captions
+	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_sample_captions.c -o $(BLDDIR)/borland/captions/sample_c99
+	@timeout 30 $(BLDDIR)/borland/captions/sample_c99
+	@timeout 120 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_sample_captions.c -o $(BLDDIR)/borland/captions/sample_c11
+	@timeout 30 $(BLDDIR)/borland/captions/sample_c11
+check-borland-dock-input: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/regression/test_dock_input.c $(TSTDIR)/sample_native_fixture.h ## Check dock input scrolling and the in-flight Ed refusal (C99/C11)
+	@mkdir -p $(BLDDIR)/borland/dock-input
+	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_dock_input.c -o $(BLDDIR)/borland/dock-input/c99
+	@timeout 90 $(BLDDIR)/borland/dock-input/c99
+	@timeout 120 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_dock_input.c -o $(BLDDIR)/borland/dock-input/c11
+	@timeout 90 $(BLDDIR)/borland/dock-input/c11
+check-borland-menu-samples: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/regression/test_sample_menus.c $(TSTDIR)/sample_native_fixture.h ## Check real native sample nested command menus (C99/C11)
+	@mkdir -p $(BLDDIR)/borland/menu-samples
+	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_sample_menus.c -o $(BLDDIR)/borland/menu-samples/menu_samples
+	@timeout 60 $(BLDDIR)/borland/menu-samples/menu_samples
+	@timeout 120 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_sample_menus.c -o $(BLDDIR)/borland/menu-samples/menu_samples_c11
+	@timeout 60 $(BLDDIR)/borland/menu-samples/menu_samples_c11
+
+.PHONY: check-borland-compiler-zoom-resize check-borland-compiler-zoom-resize-sanitizers
+COMPILER_ZOOM_RESIZE_CASE ?= all
+check-borland-compiler-zoom-resize: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/regression/test_sample_compiler_zoom_resize.c $(TSTDIR)/regression/test_sample_save_as.c ## Check compiler manual resize, Zoom restore and Escape cancellation with logical time
+	@mkdir -p $(BLDDIR)/borland/compiler-zoom-resize
+	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_sample_compiler_zoom_resize.c -o $(BLDDIR)/borland/compiler-zoom-resize/test_c99
+	@timeout 60 $(BLDDIR)/borland/compiler-zoom-resize/test_c99 $(COMPILER_ZOOM_RESIZE_CASE)
+	@timeout 120 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_sample_compiler_zoom_resize.c -o $(BLDDIR)/borland/compiler-zoom-resize/test_c11
+	@timeout 60 $(BLDDIR)/borland/compiler-zoom-resize/test_c11 $(COMPILER_ZOOM_RESIZE_CASE)
+check-borland-compiler-zoom-resize-sanitizers: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/regression/test_sample_compiler_zoom_resize.c $(TSTDIR)/regression/test_sample_save_as.c ## Check compiler Zoom and resize ownership with ASan and fatal UBSan
+	@mkdir -p $(BLDDIR)/borland/compiler-zoom-resize
+	@timeout 120 $(SANENV) $(SANCC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror -fsanitize=address $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_sample_compiler_zoom_resize.c -o $(BLDDIR)/borland/compiler-zoom-resize/test_asan
+	@$(SANRUNENV) timeout 60 $(BLDDIR)/borland/compiler-zoom-resize/test_asan $(COMPILER_ZOOM_RESIZE_CASE)
+	@timeout 120 $(SANENV) $(SANCC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror -fsanitize=undefined $(UBSAN_FATAL) $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_sample_compiler_zoom_resize.c -o $(BLDDIR)/borland/compiler-zoom-resize/test_ubsan
+	@$(SANRUNENV) timeout 60 $(BLDDIR)/borland/compiler-zoom-resize/test_ubsan $(COMPILER_ZOOM_RESIZE_CASE)
+
+.PHONY: check-borland-menu-bar-modal check-borland-intelligence-fix
+check-borland-menu-bar-modal: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/regression/test_sample_menu_bar_modal.c $(TSTDIR)/regression/test_sample_menu_bar.c $(TSTDIR)/sample_native_fixture.h ## Check modal input stays owned when F10 arrives
+	@mkdir -p $(BLDDIR)/borland/menu-bar
+	@timeout 120 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_sample_menu_bar_modal.c -o $(BLDDIR)/borland/menu-bar/modal
+	@timeout 30 $(BLDDIR)/borland/menu-bar/modal
+check-borland-intelligence-fix: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/regression/test_sample_intelligence_fix.c $(TSTDIR)/sample_native_fixture.h ## Check an async Quick Fix applies only to its requested document (F01, C99/C11)
+	@mkdir -p $(BLDDIR)/borland/intelligence-fix
+	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_sample_intelligence_fix.c -o $(BLDDIR)/borland/intelligence-fix/fix_c99
+	@timeout 60 $(BLDDIR)/borland/intelligence-fix/fix_c99
+	@timeout 120 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_sample_intelligence_fix.c -o $(BLDDIR)/borland/intelligence-fix/fix_c11
+	@timeout 60 $(BLDDIR)/borland/intelligence-fix/fix_c11
+
+.PHONY: check-borland-dock-sample check-borland-dialog-card-sample
+check-borland-dock-sample: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/regression/test_borland_dock_sample.c $(TSTDIR)/regression/dock_sample.inc ## Check dock toggles and placement at the real sample (C99/C11)
+	@mkdir -p $(BLDDIR)/borland/dock-sample
+	@timeout 180 $(CC) $(TESTCFLAGS) -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_borland_dock_sample.c -o $(BLDDIR)/borland/dock-sample/sample_c99
+	@timeout 120 $(BLDDIR)/borland/dock-sample/sample_c99
+	@timeout 180 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_borland_dock_sample.c -o $(BLDDIR)/borland/dock-sample/sample_c11
+	@timeout 120 $(BLDDIR)/borland/dock-sample/sample_c11
+check-borland-dialog-card-sample: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/regression/test_borland_dialog_card_sample.c $(TSTDIR)/regression/dialog_card_sample.inc ## Check the real sample's modal dialog cards and zoom refusal (C99/C11)
+	@mkdir -p $(BLDDIR)/borland/dialog-card-sample
+	@timeout 180 $(CC) $(TESTCFLAGS) -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_borland_dialog_card_sample.c -o $(BLDDIR)/borland/dialog-card-sample/sample_c99
+	@timeout 120 $(BLDDIR)/borland/dialog-card-sample/sample_c99
+	@timeout 180 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_borland_dialog_card_sample.c -o $(BLDDIR)/borland/dialog-card-sample/sample_c11
+	@timeout 120 $(BLDDIR)/borland/dialog-card-sample/sample_c11
+
+# --- ui_native: bounded SampleApp test seam ---------------------------------
+UI_NATIVE_DIR := $(BLDDIR)/ui-native
+UI_NATIVE_SOURCE := $(TSTDIR)/ui_native
+UI_NATIVE_FLAGS := -std=c11 -Werror=vla -pedantic -Wall -Wextra -Werror -pthread $(TIMUI_INCLUDE)
+UI_NATIVE_ADAPTER := $(UI_NATIVE_SOURCE)/runner.c
+.PHONY: check-borland-ui-native check-borland-ui-native-asan check-borland-ui-native-ubsan
+check-borland-ui-native: $(UI_NATIVE_SOURCE)/test_runner.c $(UI_NATIVE_ADAPTER) $(UI_NATIVE_SOURCE)/runner.h $(UI_NATIVE_SOURCE)/regression/stopped_app.inc $(BORLAND_SAMPLE_DEPS) ## Check bounded actual SampleApp actions, observations, debt and ownership
+	@mkdir -p $(UI_NATIVE_DIR)
+	@timeout 180 $(CC) $(UI_NATIVE_FLAGS) $(UI_NATIVE_SOURCE)/test_runner.c $(UI_NATIVE_ADAPTER) -o $(UI_NATIVE_DIR)/test_runner
+	@timeout 60 env -u TIMUI_TRACE $(UI_NATIVE_DIR)/test_runner
+check-borland-ui-native-asan: $(UI_NATIVE_SOURCE)/test_runner.c $(UI_NATIVE_ADAPTER) $(UI_NATIVE_SOURCE)/runner.h $(UI_NATIVE_SOURCE)/regression/stopped_app.inc $(BORLAND_SAMPLE_DEPS) ## Check native session ownership under AddressSanitizer
+	@mkdir -p $(UI_NATIVE_DIR)
+	@timeout 180 $(SANENV) $(SANCC) $(UI_NATIVE_FLAGS) -g -O1 -fno-omit-frame-pointer -fsanitize=address $(UI_NATIVE_SOURCE)/test_runner.c $(UI_NATIVE_ADAPTER) -o $(UI_NATIVE_DIR)/test_runner_asan
+	@timeout 60 env -u TIMUI_TRACE $(UI_NATIVE_DIR)/test_runner_asan
+check-borland-ui-native-ubsan: $(UI_NATIVE_SOURCE)/test_runner.c $(UI_NATIVE_ADAPTER) $(UI_NATIVE_SOURCE)/runner.h $(UI_NATIVE_SOURCE)/regression/stopped_app.inc $(BORLAND_SAMPLE_DEPS) ## Check native session protocol with fatal UndefinedBehaviorSanitizer
+	@mkdir -p $(UI_NATIVE_DIR)
+	@timeout 180 $(SANENV) $(SANCC) $(UI_NATIVE_FLAGS) -g -O1 -fno-omit-frame-pointer -fsanitize=undefined $(UBSAN_FATAL) $(UI_NATIVE_SOURCE)/test_runner.c $(UI_NATIVE_ADAPTER) -o $(UI_NATIVE_DIR)/test_runner_ubsan
+	@timeout 60 env -u TIMUI_TRACE $(SANRUNENV) $(UI_NATIVE_DIR)/test_runner_ubsan
+
+# --- ui_native_process: the real-process wire helper ------------------------
+UI_PROCESS_DIR := $(BLDDIR)/ui-native-process
+UI_PROCESS_FLAGS := -std=c11 -Werror=vla -pedantic -Wall -Wextra -Werror -pthread $(TIMUI_INCLUDE)
+ifeq ($(UNAME_S),Darwin)
+UI_PROCESS_FLAGS += -D_DARWIN_C_SOURCE=
+endif
+UI_APP_COMPARE_HELPER := $(UI_PROCESS_DIR)/helper
+$(UI_PROCESS_DIR)/helper: $(TSTDIR)/ui_native_process/main.c $(UI_NATIVE_ADAPTER) $(UI_NATIVE_SOURCE)/runner.h $(BORLAND_SAMPLE_DEPS)
+	@mkdir -p $(@D)
+	@timeout 180 $(CC) $(UI_PROCESS_FLAGS) $(TSTDIR)/ui_native_process/main.c $(UI_NATIVE_ADAPTER) -o $@
+.PHONY: check-borland-ui-native-process check-borland-ui-native-process-directory
+.PHONY: check-borland-ui-native-process-fixture-clock check-borland-ui-native-process-frame-allowance
+check-borland-ui-native-process: $(UI_PROCESS_DIR)/helper ## Check fresh helper processes, bounded wire, copies and lifecycle controls
+	@UI_NATIVE_PROCESS_BIN="$(abspath $(UI_PROCESS_DIR)/helper)" timeout 90 env -u TIMUI_TRACE python3 -B -m unittest discover -s $(TSTDIR)/ui_native_process -p 'test_*.py' -v
+check-borland-ui-native-process-directory: $(TSTDIR)/ui_native/regression/fixture_directory.c $(UI_PROCESS_DIR)/helper ## Check caller-owned native fixture directories and refusal cleanup
+	@mkdir -p $(UI_PROCESS_DIR)
+	@timeout 180 $(CC) $(UI_PROCESS_FLAGS) $(TSTDIR)/ui_native/regression/fixture_directory.c $(UI_NATIVE_ADAPTER) -o $(UI_PROCESS_DIR)/directory
+	@timeout 60 env -u TIMUI_TRACE $(UI_PROCESS_DIR)/directory
+check-borland-ui-native-process-fixture-clock: $(UI_PROCESS_DIR)/helper ## Check exact capture readiness and bounded private fixture timing
+	@PYTHONPATH="$(abspath $(TSTDIR)/ui_native_process)" timeout 45 env -u TIMUI_TRACE python3 -B -m unittest discover -s $(TSTDIR)/ui_native_process/regression -p 'test_fixture_clock.py' -v
+check-borland-ui-native-process-frame-allowance: $(UI_PROCESS_DIR)/helper ## Check each submitted frame allowance with bounded fake helper responses
+	@PYTHONPATH="$(abspath $(TSTDIR)/ui_native_process)" timeout 45 env -u TIMUI_TRACE python3 -B -m unittest discover -s $(TSTDIR)/ui_native_process/regression -p 'test_frame_allowance.py' -v
+
+# --- ui_clock_edges: the app-consuming acceptance cases ---------------------
+# search_ack_clock and transport_clock stayed with the library (sample-free).
+UI_CLOCK_EDGES_DIR := $(BLDDIR)/ui-clock-edges
+UI_CLOCK_EDGES_FLAGS := -std=c11 -Werror=vla -pedantic -Wall -Wextra -Werror -pthread $(TIMUI_INCLUDE)
+.PHONY: check-borland-ui-clock-edges check-borland-ui-clock-edges-stock-timing
+.PHONY: check-borland-ui-clock-edges-search-paste check-borland-ui-clock-edges-asan
+.PHONY: check-borland-ui-clock-edges-ubsan
+check-borland-ui-clock-edges: check-borland-ui-clock-edges-stock-timing check-borland-ui-clock-edges-search-paste ## Check the sample clock-edge acceptance cases that moved with the app
+check-borland-ui-clock-edges-stock-timing: $(TSTDIR)/ui_clock_edges/test_stock_timing.c $(TSTDIR)/ui_clock_edges/fixture.h $(UI_NATIVE_ADAPTER) $(UI_NATIVE_SOURCE)/runner.h $(BORLAND_SAMPLE_DEPS) ## Check stock 40ms repeat, 80ms drag and due-time release
+	@mkdir -p $(UI_CLOCK_EDGES_DIR)
+	@timeout 180 $(CC) $(UI_CLOCK_EDGES_FLAGS) $(TSTDIR)/ui_clock_edges/test_stock_timing.c $(UI_NATIVE_ADAPTER) -o $(UI_CLOCK_EDGES_DIR)/stock_timing
+	@timeout 60 env -u TIMUI_TRACE $(UI_CLOCK_EDGES_DIR)/stock_timing
+check-borland-ui-clock-edges-search-paste: $(TSTDIR)/ui_clock_edges/test_search_paste.c $(TSTDIR)/ui_clock_edges/fixture.h $(UI_NATIVE_ADAPTER) $(UI_NATIVE_SOURCE)/runner.h $(BORLAND_SAMPLE_DEPS) ## Check frozen Search request/cancel and actual one-Undo/Redo paste
+	@mkdir -p $(UI_CLOCK_EDGES_DIR)
+	@timeout 180 $(CC) $(UI_CLOCK_EDGES_FLAGS) $(TSTDIR)/ui_clock_edges/test_search_paste.c $(UI_NATIVE_ADAPTER) -o $(UI_CLOCK_EDGES_DIR)/search_paste
+	@timeout 60 env -u TIMUI_TRACE $(UI_CLOCK_EDGES_DIR)/search_paste
+check-borland-ui-clock-edges-asan: ## Check the moved clock edge cases under AddressSanitizer
+	@mkdir -p $(UI_CLOCK_EDGES_DIR)
+	@timeout 180 $(SANENV) $(SANCC) $(UI_CLOCK_EDGES_FLAGS) -g -O1 -fno-omit-frame-pointer -fsanitize=address $(TSTDIR)/ui_clock_edges/test_stock_timing.c $(UI_NATIVE_ADAPTER) -o $(UI_CLOCK_EDGES_DIR)/stock_timing_asan
+	@timeout 180 $(SANENV) $(SANCC) $(UI_CLOCK_EDGES_FLAGS) -g -O1 -fno-omit-frame-pointer -fsanitize=address $(TSTDIR)/ui_clock_edges/test_search_paste.c $(UI_NATIVE_ADAPTER) -o $(UI_CLOCK_EDGES_DIR)/search_paste_asan
+	@for name in stock_timing search_paste; do timeout 60 env -u TIMUI_TRACE $(UI_CLOCK_EDGES_DIR)/$${name}_asan; done
+check-borland-ui-clock-edges-ubsan: ## Check the moved clock edge cases under fatal UndefinedBehaviorSanitizer
+	@mkdir -p $(UI_CLOCK_EDGES_DIR)
+	@timeout 180 $(SANENV) $(SANCC) $(UI_CLOCK_EDGES_FLAGS) -g -O1 -fno-omit-frame-pointer -fsanitize=undefined $(UBSAN_FATAL) $(TSTDIR)/ui_clock_edges/test_stock_timing.c $(UI_NATIVE_ADAPTER) -o $(UI_CLOCK_EDGES_DIR)/stock_timing_ubsan
+	@timeout 180 $(SANENV) $(SANCC) $(UI_CLOCK_EDGES_FLAGS) -g -O1 -fno-omit-frame-pointer -fsanitize=undefined $(UBSAN_FATAL) $(TSTDIR)/ui_clock_edges/test_search_paste.c $(UI_NATIVE_ADAPTER) -o $(UI_CLOCK_EDGES_DIR)/search_paste_ubsan
+	@for name in stock_timing search_paste; do timeout 60 env -u TIMUI_TRACE $(SANRUNENV) $(UI_CLOCK_EDGES_DIR)/$${name}_ubsan; done
+
+# --- ui_app_compare: fresh-process model/application comparisons ------------
+UI_APP_COMPARE_ENV := env PYTHONPATH=$(TSTDIR)/ui_app_compare:$(TSTDIR)/ui_stateful:$(TSTDIR)/ui_strategy:$(TSTDIR)/ui_native_process
+.PHONY: check-borland-ui-app-compare-contract check-borland-ui-app-compare
+.PHONY: check-borland-ui-app-compare-history check-borland-ui-app-compare-read-only-column
+check-borland-ui-app-compare-contract: $(wildcard $(TSTDIR)/ui_app_compare/*.py $(TSTDIR)/ui_app_compare/regression/*.py) $(TSTDIR)/ui_strategy/actions.py $(TSTDIR)/ui_stateful/model_ascii.py ## Check fixed model/app wire and copied-observation contracts
+	@$(UI_APP_COMPARE_ENV) timeout 30 python3 -B -m unittest discover -s $(TSTDIR)/ui_app_compare -p 'test_contract*.py' -v
+check-borland-ui-app-compare: check-borland-ui-app-compare-contract $(UI_APP_COMPARE_HELPER) ## Compare bounded ASCII/LF cases in fresh native processes under both key profiles
+	@$(UI_APP_COMPARE_ENV) UI_NATIVE_PROCESS_BIN="$(abspath $(UI_APP_COMPARE_HELPER))" timeout 90 python3 -B -m unittest discover -s $(TSTDIR)/ui_app_compare -p 'test_app*.py' -v
+check-borland-ui-app-compare-history: $(UI_APP_COMPARE_HELPER) ## Characterize consecutive clipboard Paste and Undo through fresh app processes
+	@$(UI_APP_COMPARE_ENV) UI_NATIVE_PROCESS_BIN="$(abspath $(UI_APP_COMPARE_HELPER))" timeout 30 python3 -B -m unittest -v test_app.ActualApplication.test_consecutive_clipboard_paste_has_separate_history_and_detects_coalesced_control
+check-borland-ui-app-compare-read-only-column: $(UI_APP_COMPARE_HELPER) ## Characterize refused read-only edits between vertical movements through fresh app processes
+	@$(UI_APP_COMPARE_ENV) UI_NATIVE_PROCESS_BIN="$(abspath $(UI_APP_COMPARE_HELPER))" timeout 60 python3 -B -m unittest -v regression.test_app_read_only_column
+
+# --- ui_consumer_review: additive consumer review regressions ---------------
+UI_CONSUMER_REVIEW_DIR := $(TSTDIR)/ui_consumer_review
+.PHONY: ui-consumer-review ui-consumer-review-teardown ui-consumer-review-binary
+.PHONY: ui-consumer-review-unavailable
+ui-consumer-review: ui-consumer-review-teardown ui-consumer-review-binary ## Run additive consumer review regressions
+ui-consumer-review: ui-consumer-review-unavailable
+ui-consumer-review-teardown: $(UI_CONSUMER_REVIEW_DIR)/regression/test_missing_teardown_evidence.py ## Require explicit clean teardown evidence before completion
+	@timeout 60 python3 $(UI_CONSUMER_REVIEW_DIR)/regression/test_missing_teardown_evidence.py
+ui-consumer-review-binary: $(UI_CONSUMER_REVIEW_DIR)/regression/test_bound_binary_identity.py ## Keep bound binary identity and original default-driver failures
+	@timeout 60 python3 $(UI_CONSUMER_REVIEW_DIR)/regression/test_bound_binary_identity.py
+ui-consumer-review-unavailable: $(UI_CONSUMER_REVIEW_DIR)/regression/test_unavailable_binary_identity.py ## Report unavailable or invalid binary pins as mismatches
+	@timeout 60 python3 $(UI_CONSUMER_REVIEW_DIR)/regression/test_unavailable_binary_identity.py
+
+# --- ui-replay: build receipts, replay, consume, window machinery -----------
+UI_REPLAY_DIR := $(TSTDIR)/ui_replay
+UI_REPLAY_SESSION_CASE ?=
+UI_REPLAY_READINESS_CASE ?=
+UI_REPLAY_WINDOW_CASE ?=
+UI_REPLAY_WINDOW_BUILD ?= $(BLDDIR)
+UI_REPLAY_WINDOW_LIB := $(BLDDIR)/ui-vterm/libui_vterm.so
+UI_REPLAY_BUNDLE_VERIFY_CASE ?= WindowBundleVerify
+UI_REPLAY_RESIZE_CASE ?=
+UI_REPLAY_RESIZE_EVIDENCE_CASE ?=
+UI_REPLAY_HELP_ORACLES_CASE ?=
+UI_REPLAY_HELP_ORACLE_INPUT_TYPE_CASE ?=
+UI_REPLAY_WITNESS_HELP_CASE ?=
+UI_REPLAY_WITNESS_HELP_GAPS_CASE ?=
+UI_REPLAY_WITNESS_HELP_BINDING_CASE ?=
+UI_REPLAY_WITNESS_HELP_TOP_ROW_CASE ?=
+UI_REPLAY_WITNESS_HELP_LIVE_CASE ?=
+UI_REPLAY_ENCODING_SCROLL_KEYS_CASE ?=
+UI_REPLAY_SCENARIO_CASE ?=
+UI_REPLAY_SCENARIO_REGRESSION_CASE ?=
+UI_REPLAY_BUILD_RECEIPT_CASE ?=
+UI_REPLAY_BUILD_RECEIPT_RELATIVE_PATHS_CASE ?=
+UI_REPLAY_BUILD_RECEIPT_SYMLINK_PARENTS_CASE ?=
+UI_REPLAY_RUN_COMMAND_REGRESSION_CASE ?=
+UI_REPLAY_RUN_COMMAND_CAPTURE_FAULTS_CASE ?=
+UI_REPLAY_RUN_COMMAND_CLEANUP_BEFORE_FALLBACK_CASE ?=
+UI_REPLAY_RUN_COMMAND_CLEANUP_PRIMARY_CASE ?=
+UI_REPLAY_INITIAL_GROUP_CLEANUP_CASE ?=
+UI_REPLAY_BUILD_SMOKE_CASE ?=
+UI_REPLAY_CC_WRAPPER_CASE ?=
+UI_REPLAY_CONSUME_CASE ?=
+UI_REPLAY_CONSUME_LIVE_CASE ?=
+UI_REPLAY_CONSUME_FRESH_LIVE_CASE ?=
+UI_REPLAY_CONSUME_FRESH_ACCEPTANCE_CASE ?=
+UI_REPLAY_CONSUME_FRESH_ACCEPTANCE_SPACES_CASE ?=
+UI_REPLAY_CONSUME_QUIT_EARLY_CASE ?=
+UI_REPLAY_CONSUME_EVIDENCE_CASE ?=
+UI_REPLAY_CONSUME_FRESH_CASE ?=
+UI_REPLAY_CONSUME_COMPLETION_CASE ?=
+UI_REPLAY_CONSUMER_REPLAY_CASE ?=
+UI_REPLAY_CONSUMER_RESIZE_STATE_CASE ?=
+UI_REPLAY_CONSUMER_SPACES_QUIT_CASE ?=
+UI_REPLAY_COMPLETION_STRICT_CASE ?=
+
+# The Screen bridge over packaged libvterm backs the live replay lanes; the
+# upstream ui_vterm synthetic gates stayed with the library.
+$(UI_REPLAY_WINDOW_LIB): $(TSTDIR)/ui_vterm/session.c $(TSTDIR)/ui_vterm/session.h
+	@mkdir -p $(@D)
+	@timeout 120 $(CC) -std=c11 -Werror=vla -pedantic -Wall -Wextra -Werror -shared -fPIC $$(pkg-config --cflags vterm) $(TSTDIR)/ui_vterm/session.c $$(pkg-config --libs vterm) -o $@
+
+.PHONY: ui-replay-validator ui-replay-bundle ui-replay-session ui-replay-semantics
+.PHONY: ui-replay-k0 ui-replay-readiness ui-replay-window ui-replay-bundle-verify
+.PHONY: ui-replay-resize ui-replay-resize-evidence ui-replay-help-oracles
+.PHONY: ui-replay-help-oracle-input-type ui-replay-witness-help ui-replay-witness-help-gaps
+.PHONY: ui-replay-witness-help-binding ui-replay-witness-help-top-row ui-replay-witness-help-live
+.PHONY: ui-replay-encoding-scroll-keys ui-replay-scenario ui-replay-scenario-regression
+.PHONY: ui-replay-build-receipt ui-replay-build-receipt-relative-paths
+.PHONY: ui-replay-build-receipt-symlink-parents ui-replay-run-command-regression
+.PHONY: ui-replay-run-command-capture-faults ui-replay-run-command-cleanup-before-fallback
+.PHONY: ui-replay-run-command-cleanup-primary ui-replay-initial-group-cleanup
+.PHONY: ui-replay-build-smoke ui-replay-cc-wrapper ui-replay-consume ui-replay-consume-live
+.PHONY: ui-replay-consume-fresh-live ui-replay-consume-fresh-acceptance
+.PHONY: ui-replay-consume-fresh-acceptance-spaces ui-replay-consume-quit-early
+.PHONY: ui-replay-consume-evidence ui-replay-consume-fresh ui-replay-consume-completion
+.PHONY: ui-replay-consumer-replay ui-replay-consumer-resize-state ui-replay-consumer-spaces-quit
+.PHONY: ui-replay-completion-strict ui-fixture-cleanup-native
+ui-replay-validator: $(UI_REPLAY_DIR)/test_trace_validator.py ## Run trace v1 validator tests (lane A, A01)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/test_trace_validator.py
+ui-replay-bundle: $(UI_REPLAY_DIR)/test_failure_bundle.py ## Run failure-bundle writer tests (lane A, A02/A03)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/test_failure_bundle.py
+ui-replay-session: $(UI_REPLAY_DIR)/test_pty_session.py ## Run PTY session/chronology tests (lane A, A04/A06)
+	@timeout 180 python3 $(UI_REPLAY_DIR)/test_pty_session.py $(UI_REPLAY_SESSION_CASE)
+ui-replay-semantics: $(UI_REPLAY_DIR)/test_encoding.py $(UI_REPLAY_DIR)/test_targets.py ## Run semantic encoding/target tests (lane A, A05)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/test_encoding.py
+	@timeout 60 python3 $(UI_REPLAY_DIR)/test_targets.py
+ui-replay-k0: ui-replay-validator ui-replay-bundle ## Run lane-A K0 contract/harness tests
+ui-replay-readiness: $(UI_REPLAY_DIR)/test_readiness.py ## Run readiness/progress tests (lane A, A07)
+	@timeout 120 python3 $(UI_REPLAY_DIR)/test_readiness.py $(UI_REPLAY_READINESS_CASE)
+ui-replay-window: $(UI_REPLAY_DIR)/test_window_replay.py build-borland-samples $(UI_REPLAY_WINDOW_LIB) ## Replay window controls on real apps (lane A, A08)
+	@timeout 300 python3 $(UI_REPLAY_DIR)/test_window_replay.py --build $(abspath $(UI_REPLAY_WINDOW_BUILD)) --library $(abspath $(UI_REPLAY_WINDOW_LIB)) $(UI_REPLAY_WINDOW_CASE)
+ui-replay-bundle-verify: $(UI_REPLAY_DIR)/test_window_replay.py $(UI_REPLAY_WINDOW_LIB) ## Verify failure-bundle evidence shape without live apps (lane A, A08)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/test_window_replay.py --build $(abspath $(UI_REPLAY_WINDOW_BUILD)) --library $(abspath $(UI_REPLAY_WINDOW_LIB)) $(UI_REPLAY_BUNDLE_VERIFY_CASE)
+ui-replay-resize: $(UI_REPLAY_DIR)/regression/test_replay_resize.py ## Run Replay.resize U1 guards alone (lane A, A09)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_replay_resize.py $(UI_REPLAY_RESIZE_CASE)
+ui-replay-resize-evidence: $(UI_REPLAY_DIR)/regression/test_replay_resize_evidence.py ## Run Replay.resize evidence guards alone (lane A, A09)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_replay_resize_evidence.py $(UI_REPLAY_RESIZE_EVIDENCE_CASE)
+ui-replay-help-oracles: $(UI_REPLAY_DIR)/regression/test_help_oracles.py ## Run Help paint pure-oracle guards without live apps (lane A, A09)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_help_oracles.py $(UI_REPLAY_HELP_ORACLES_CASE)
+ui-replay-help-oracle-input-type: $(UI_REPLAY_DIR)/regression/test_help_oracle_input_type.py ## Run CUP input bytes-only regression without live apps (lane A, A09)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_help_oracle_input_type.py $(UI_REPLAY_HELP_ORACLE_INPUT_TYPE_CASE)
+ui-replay-witness-help: $(UI_REPLAY_DIR)/regression/test_witness_help.py ## Run synthetic witness_help guards without live apps (lane A, A09)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_witness_help.py $(UI_REPLAY_WITNESS_HELP_CASE)
+ui-replay-witness-help-gaps: $(UI_REPLAY_DIR)/regression/test_witness_help_contract_gaps.py ## Run witness contract-gap guards without live apps (lane A, A09)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_witness_help_contract_gaps.py $(UI_REPLAY_WITNESS_HELP_GAPS_CASE)
+ui-replay-witness-help-binding: $(UI_REPLAY_DIR)/regression/test_witness_help_binding.py ## Run witness chrome/ID binding guards without live apps (lane A, A09)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_witness_help_binding.py $(UI_REPLAY_WITNESS_HELP_BINDING_CASE)
+ui-replay-witness-help-top-row: $(UI_REPLAY_DIR)/regression/test_witness_help_top_row.py ## Run witness top-row strict-structure guards without live apps (lane A, A09)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_witness_help_top_row.py $(UI_REPLAY_WITNESS_HELP_TOP_ROW_CASE)
+ui-replay-witness-help-live: $(UI_REPLAY_DIR)/regression/test_witness_help_live.py build-borland-samples $(UI_REPLAY_WINDOW_LIB) ## Run live Help-witness acceptance on the editor profile app (lane A, A09)
+	@timeout 300 python3 $(UI_REPLAY_DIR)/regression/test_witness_help_live.py --build $(abspath $(UI_REPLAY_WINDOW_BUILD)) --library $(abspath $(UI_REPLAY_WINDOW_LIB)) $(UI_REPLAY_WITNESS_HELP_LIVE_CASE)
+ui-replay-encoding-scroll-keys: $(UI_REPLAY_DIR)/regression/test_encoding_scroll_keys.py ## Run scroll-key encoder guards without live apps (lane A, A09)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_encoding_scroll_keys.py $(UI_REPLAY_ENCODING_SCROLL_KEYS_CASE)
+ui-replay-scenario: $(UI_REPLAY_DIR)/test_scenario_v1.py ## Run scenario v1 schema tests without live apps (lane A, A11 slice 1)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/test_scenario_v1.py $(UI_REPLAY_SCENARIO_CASE)
+ui-replay-scenario-regression: $(UI_REPLAY_DIR)/regression/test_scenario_v1_depth.py ## Run scenario v1 depth regression without live apps (lane A, A11 slice 1)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_scenario_v1_depth.py $(UI_REPLAY_SCENARIO_REGRESSION_CASE)
+ui-replay-build-receipt: $(UI_REPLAY_DIR)/test_build_receipt.py ## Run fresh-build receipt tests with fakes only (lane A, A11 slice 2)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/test_build_receipt.py $(UI_REPLAY_BUILD_RECEIPT_CASE)
+ui-replay-build-receipt-relative-paths: $(UI_REPLAY_DIR)/regression/test_build_receipt_relative_paths.py ## Run relative-path receipt guards alone (lane A, A11 slice 2)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_build_receipt_relative_paths.py $(UI_REPLAY_BUILD_RECEIPT_RELATIVE_PATHS_CASE)
+ui-replay-build-receipt-symlink-parents: $(UI_REPLAY_DIR)/regression/test_build_receipt_symlink_parents.py ## Run symlink-parent receipt guards alone (lane A, A11 slice 2)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_build_receipt_symlink_parents.py $(UI_REPLAY_BUILD_RECEIPT_SYMLINK_PARENTS_CASE)
+ui-replay-run-command-regression: $(UI_REPLAY_DIR)/regression/test_run_command.py ## Run run_command ownership regression guards alone (lane A, A11 slice 2)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_run_command.py $(UI_REPLAY_RUN_COMMAND_REGRESSION_CASE)
+ui-replay-run-command-capture-faults: $(UI_REPLAY_DIR)/regression/test_run_command_capture_faults.py ## Run run_command capture-fault ownership guards alone (lane A, A11)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_run_command_capture_faults.py $(UI_REPLAY_RUN_COMMAND_CAPTURE_FAULTS_CASE)
+ui-replay-run-command-cleanup-before-fallback: $(UI_REPLAY_DIR)/regression/test_run_command_cleanup_before_fallback.py ## Run run_command cleanup-before-fallback guards alone (lane A, A11)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_run_command_cleanup_before_fallback.py $(UI_REPLAY_RUN_COMMAND_CLEANUP_BEFORE_FALLBACK_CASE)
+ui-replay-run-command-cleanup-primary: $(UI_REPLAY_DIR)/regression/test_run_command_cleanup_primary.py ## Run run_command cleanup-primary guards alone (lane A, A11)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_run_command_cleanup_primary.py $(UI_REPLAY_RUN_COMMAND_CLEANUP_PRIMARY_CASE)
+ui-replay-initial-group-cleanup: $(UI_REPLAY_DIR)/regression/test_initial_group_cleanup.py ## Run initial-group cleanup regression alone (lane A, A11 slice 2)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_initial_group_cleanup.py $(UI_REPLAY_INITIAL_GROUP_CLEANUP_CASE)
+ui-replay-build-smoke: $(UI_REPLAY_DIR)/test_build_smoke.py ## Build the real apps through Make plus wrapper receipt (lane A, A11 slice 2)
+	@timeout 300 python3 $(UI_REPLAY_DIR)/test_build_smoke.py $(UI_REPLAY_BUILD_SMOKE_CASE)
+ui-replay-cc-wrapper: $(UI_REPLAY_DIR)/test_cc_wrapper.py ## Run CC wrapper tests against a fake compiler (lane A, A11 slice 2)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/test_cc_wrapper.py $(UI_REPLAY_CC_WRAPPER_CASE)
+ui-replay-consume: $(UI_REPLAY_DIR)/test_consumer_v1.py ## Run closed-consumer tests without live apps (lane A, A11 slice 3)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/test_consumer_v1.py $(UI_REPLAY_CONSUME_CASE)
+ui-replay-consume-live: $(UI_REPLAY_DIR)/test_consumer_live.py build-borland-samples $(UI_REPLAY_WINDOW_LIB) ## Consume window-controls-v1 on provided binaries, diagnostic (lane A, A11 slice 3)
+	@timeout 300 python3 $(UI_REPLAY_DIR)/test_consumer_live.py --build $(abspath $(UI_REPLAY_WINDOW_BUILD)) --library $(abspath $(UI_REPLAY_WINDOW_LIB)) $(UI_REPLAY_CONSUME_LIVE_CASE)
+ui-replay-consume-fresh-live: $(UI_REPLAY_DIR)/test_consumer_fresh_live.py $(UI_REPLAY_WINDOW_LIB) ## Consume window-controls-v1 on fresh receipts (lane A, A11 slice 3)
+	@timeout 600 python3 $(UI_REPLAY_DIR)/test_consumer_fresh_live.py --library $(abspath $(UI_REPLAY_WINDOW_LIB)) $(UI_REPLAY_CONSUME_FRESH_LIVE_CASE)
+ui-replay-consume-fresh-acceptance: $(UI_REPLAY_DIR)/test_consumer_fresh_acceptance.py $(UI_REPLAY_WINDOW_LIB) ## Consume window-controls-v1 through the true fresh entry on real apps (lane A, A11 slice 3)
+	@timeout 600 python3 $(UI_REPLAY_DIR)/test_consumer_fresh_acceptance.py --library $(abspath $(UI_REPLAY_WINDOW_LIB)) $(UI_REPLAY_CONSUME_FRESH_ACCEPTANCE_CASE)
+ui-replay-consume-fresh-acceptance-spaces: $(UI_REPLAY_DIR)/test_consumer_fresh_acceptance_spaces.py $(UI_REPLAY_WINDOW_LIB) ## Consume a spaced fixture through the true fresh entry on real apps (lane A, A11 slice 3)
+	@timeout 600 python3 $(UI_REPLAY_DIR)/test_consumer_fresh_acceptance_spaces.py --library $(abspath $(UI_REPLAY_WINDOW_LIB)) $(UI_REPLAY_CONSUME_FRESH_ACCEPTANCE_SPACES_CASE)
+ui-replay-consume-quit-early: $(UI_REPLAY_DIR)/test_consumer_quit_early.py $(UI_REPLAY_WINDOW_LIB) ## Quit the real app right after launch acceptance, keep the original error (lane A, A11 slice 3)
+	@timeout 600 python3 $(UI_REPLAY_DIR)/test_consumer_quit_early.py --library $(abspath $(UI_REPLAY_WINDOW_LIB)) $(UI_REPLAY_CONSUME_QUIT_EARLY_CASE)
+ui-replay-consume-evidence: $(UI_REPLAY_DIR)/test_consumer_evidence.py ## Run fresh-entry evidence forwarding tests without live apps (lane A, A11 slice 3)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/test_consumer_evidence.py $(UI_REPLAY_CONSUME_EVIDENCE_CASE)
+ui-replay-consume-fresh: $(UI_REPLAY_DIR)/test_consumer_fresh.py ## Run fresh-entry and shared-helper tests without live apps (lane A, A11 slice 3)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/test_consumer_fresh.py $(UI_REPLAY_CONSUME_FRESH_CASE)
+ui-replay-consume-completion: $(UI_REPLAY_DIR)/test_consumer_completion.py ## Run fresh completion-contract tests without live apps (lane A, A11 slice 3)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/test_consumer_completion.py $(UI_REPLAY_CONSUME_COMPLETION_CASE)
+ui-replay-consumer-replay: $(UI_REPLAY_DIR)/regression/test_consumer_replay.py ## Run default-replay interface and ownership regression without live apps (lane A, A11 slice 3)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_consumer_replay.py $(UI_REPLAY_CONSUMER_REPLAY_CASE)
+ui-replay-consumer-resize-state: $(UI_REPLAY_DIR)/regression/test_consumer_resize_state.py ## Run consumer resize-state guards without live apps (lane A, A09)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_consumer_resize_state.py $(UI_REPLAY_CONSUMER_RESIZE_STATE_CASE)
+ui-replay-consumer-spaces-quit: $(UI_REPLAY_DIR)/regression/test_consumer_spaces_quit.py ## Run spaced-fixture and early-quit pair without live apps (lane A, A11 slice 3)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_consumer_spaces_quit.py $(UI_REPLAY_CONSUMER_SPACES_QUIT_CASE)
+ui-replay-completion-strict: $(UI_REPLAY_DIR)/regression/test_consumer_completion_strict.py ## Run strict completion-verdict guards without live apps (lane A, A11 slice 3)
+	@timeout 60 python3 $(UI_REPLAY_DIR)/regression/test_consumer_completion_strict.py $(UI_REPLAY_COMPLETION_STRICT_CASE)
+
+# Paired owned-fixture deletion faults (the campaign half stayed with the
+# library's synthetic campaign fixtures).
+ui-fixture-cleanup-native: $(TSTDIR)/ui_native_process/regression/test_fixture_cleanup_primary.py ## Check paired owned fixture deletion faults without native launches
+	@timeout 60 python3 -B $(TSTDIR)/ui_native_process/regression/test_fixture_cleanup_primary.py
+
+# ============================================================================
 # 5. AGGREGATES — check · sanitizers
 # ============================================================================
 
-check: check-help check-app-native check-turbo-c-web-js ## Run the standalone application gates (native C/PTY lanes + JS unit tests)
+check: check-help check-app-native check-ui check-turbo-c-web-js ## Run the standalone application gates (native C/PTY, moved ui machinery + JS unit tests)
 check-app-native: check-borland-turbo-c check-turbo-c-web-native check-turbo-help-docks \
   check-borland-sample-barriers check-borland-sample-transactions check-borland-sample-config \
   check-borland-sample-policy check-borland-sample-file check-borland-samples \
@@ -433,7 +775,36 @@ check-app-native: check-borland-turbo-c check-turbo-c-web-native check-turbo-hel
   check-borland-sample-window-stack check-borland-sample-single-window check-borland-sample-source-capacity \
   check-borland-sample-capture-timeout check-borland-sample-compiler-title \
   check-borland-sample-terminal-resize check-borland-sample-run check-borland-sample-window-controls \
-  check-borland-sample-window-controls-pty ## Native application gates (C99/C11 host and real PTY)
+  check-borland-sample-window-controls-pty check-borland-sample-sidebar check-borland-sample-captions \
+  check-borland-dock-input check-borland-compiler-zoom-resize check-borland-menu-samples \
+  check-borland-menu-bar-modal check-borland-intelligence-fix check-borland-dock-sample \
+  check-borland-dialog-card-sample ## Native application gates (C99/C11 host and real PTY)
+check-ui: check-borland-ui-native check-borland-ui-native-process \
+  check-borland-ui-native-process-directory check-borland-ui-clock-edges \
+  check-borland-ui-app-compare check-borland-ui-app-compare-history \
+  check-borland-ui-app-compare-read-only-column \
+  ui-consumer-review \
+  ui-replay-k0 ui-replay-session ui-replay-semantics ui-replay-readiness \
+  ui-replay-bundle-verify ui-replay-resize ui-replay-resize-evidence \
+  ui-replay-help-oracles ui-replay-help-oracle-input-type \
+  ui-replay-witness-help ui-replay-witness-help-gaps \
+  ui-replay-witness-help-binding ui-replay-witness-help-top-row \
+  ui-replay-encoding-scroll-keys ui-replay-scenario \
+  ui-replay-scenario-regression ui-replay-build-receipt \
+  ui-replay-build-receipt-relative-paths ui-replay-build-receipt-symlink-parents \
+  ui-replay-run-command-regression ui-replay-run-command-capture-faults \
+  ui-replay-run-command-cleanup-before-fallback ui-replay-run-command-cleanup-primary \
+  ui-replay-initial-group-cleanup ui-replay-build-smoke ui-replay-cc-wrapper \
+  ui-replay-consume ui-replay-consume-evidence ui-replay-consume-fresh \
+  ui-replay-consume-completion ui-replay-consumer-replay \
+  ui-replay-consumer-resize-state ui-replay-consumer-spaces-quit \
+  ui-replay-completion-strict \
+  ui-replay-window ui-replay-witness-help-live \
+  ui-replay-consume-live ui-replay-consume-fresh-live \
+  ui-replay-consume-fresh-acceptance ui-replay-consume-fresh-acceptance-spaces \
+  ui-replay-consume-quit-early \
+  ui-fixture-cleanup-native ## Moved ui-testing machinery gates (harness + real apps)
+
 check-app-san: check-turbo-c-web-edit-sanitizers check-borland-sample-transactions-sanitizers \
   check-borland-sample-policies-sanitizers check-borland-sample-search-sanitizers \
   check-borland-sample-save-as-sanitizers check-borland-sample-demo-cancel-sanitizers \

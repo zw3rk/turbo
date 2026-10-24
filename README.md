@@ -49,8 +49,10 @@ not edit `web/runtime/` by hand; app-specific shell modules live in `web/`.
 
 - `build` / `run-turbo-c` — native IDE (`BORLAND_ARGS=flags/path`).
 - `check` — the standalone application gates: native C99/C11 host suites, the
-  real-PTY application suites, and the Node unit tests. Uses the pinned
-  release headers throughout.
+  real-PTY application suites, the moved ui-testing machinery (`check-ui`:
+  the bounded SampleApp harness and process bridge, fresh-process app/model
+  comparisons, fresh-build receipts, window replay over the real binaries)
+  and the Node unit tests. Uses the pinned release headers throughout.
 - `check-app-san` — the ASan / fatal-UBSan lanes.
 - `www-turbo` — browser Wasm into the served tree `www/turbo/`.
   `www-turbo-single` packages one self-contained `standalone.html`.

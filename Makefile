@@ -104,10 +104,10 @@ TURBO_WEB_FLAGS := -std=c11 -Wall -Wextra -Wpedantic -Werror=vla \
 # 2. PINNED DEPENDENCY — release headers · VT render tools · runtime refresh
 # ============================================================================
 
-$(BLDDIR)/amalgamate: $(TIMUI_HEADERS) $(if $(TIMUI_SRC),$(TIMUI_SRC)/tools/amalgamate.c)
+$(BLDDIR)/amalgamate: $(if $(TIMUI_SRC),$(TIMUI_SRC)/tools/amalgamate.c)
 	$(TIMUI_REQUIRE)
 	@mkdir -p $(@D)
-	@$(CC) $(CFLAGS) $(if $(TIMUI_SRC),$(TIMUI_SRC)/tools/amalgamate.c) -o $@
+	@$(CC) $(CFLAGS) $(TIMUI_SRC)/tools/amalgamate.c -o $@
 
 # Release headers are BUILT from the pinned input with the input's own
 # amalgamator: flat, self-contained timui.h + timui_borland.h equivalent to

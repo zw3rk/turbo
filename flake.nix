@@ -35,6 +35,11 @@
               pkgs.clang
               pkgs.coreutils
               pkgs.gitMinimal
+              pkgs.pkg-config
+              # libvterm backs the moved ui-replay live lanes' Screen bridge
+              # (libui_vterm.so), the same packaged library the upstream
+              # timui.h gates used.
+              pkgs.libvterm-neovim
               (pkgs.python3.withPackages (ps: [ ps.pillow ps.fonttools ps.hypothesis ]))
               pkgs.emscripten
               pkgs.nodejs

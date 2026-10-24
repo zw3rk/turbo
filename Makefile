@@ -158,7 +158,7 @@ runtime-refresh: ## Refresh the vendored web runtime from the pinned timui input
 
 $(BLDDIR)/turbo_c: turbo_c.c $(TIMUI_APP_HEADERS) $(TIMUI_HEADERS)
 	@mkdir -p $(@D)
-	@$(CC) $(CFLAGS) $(TIMUI_INCLUDE) -I. $< -o $@
+	@$(CC) $(CFLAGS) $(TIMUI_INCLUDE) -I. turbo_c.c -o $@
 build: $(BLDDIR)/turbo_c ## Build the native IDE executable
 run-turbo-c: $(BLDDIR)/turbo_c ## Run the C IDE (BORLAND_ARGS=flags/path)
 	@./$(BLDDIR)/turbo_c $(BORLAND_ARGS)
@@ -232,7 +232,7 @@ check-turbo-c-web-native: check-turbo-c-web-edit $(TURBO_WEB_HOST_TEST_DEPS) ## 
 .PHONY: check-turbo-help-docks
 check-turbo-help-docks: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/test_turbo_help_docks.c $(TSTDIR)/sample_native_fixture.h ## Check floating Turbo Help across docks and horizontal scrolling
 	@mkdir -p $(BLDDIR)/borland
-	@timeout 120 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) -I. $< -o $(BLDDIR)/borland/turbo_help_docks
+	@timeout 120 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) -I. $(TSTDIR)/test_turbo_help_docks.c -o $(BLDDIR)/borland/turbo_help_docks
 	@timeout 30 $(BLDDIR)/borland/turbo_help_docks
 
 .PHONY: check-borland-sample-barriers check-borland-sample-transactions check-borland-sample-config
@@ -322,7 +322,7 @@ CLASSIC_KEYS_SOURCE := $(TSTDIR)/regression/test_sample_classic_keys.c
 CLASSIC_KEYS_COMPILER := $(BLDDIR)/borland/classic-keys/fake_compiler
 $(CLASSIC_KEYS_COMPILER): $(TSTDIR)/sample_fake_compiler.c
 	@mkdir -p $(dir $@)
-	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $< -o $@
+	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $(TSTDIR)/sample_fake_compiler.c -o $@
 check-borland-sample-classic-keys: $(CLASSIC_KEYS_SOURCE) $(TSTDIR)/sample_native_fixture.h $(wildcard borland_sample*.h) turbo_c_adapter.h $(TIMUI_HEADERS) $(CLASSIC_KEYS_COMPILER) ## Check actual classic sample keys and modal Help (C99)
 	@mkdir -p $(BLDDIR)/borland/classic-keys
 	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $(TIMUI_INCLUDE) $(CLASSIC_KEYS_SOURCE) -o $(BLDDIR)/borland/classic-keys/c99
@@ -410,7 +410,7 @@ check-borland-sample-run-ubsan: ## Verify Run terminal handoff with fatal UBSan
 WINDOW_CONTROL_DEPS := $(TSTDIR)/regression/test_sample_window_controls.c $(TSTDIR)/sample_native_fixture.h $(BORLAND_SAMPLE_DEPS)
 check-borland-sample-window-controls: $(WINDOW_CONTROL_DEPS) ## Check routed native title drag and close controls
 	@mkdir -p $(BLDDIR)/borland
-	@timeout 120 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) -I. $< -o $(BLDDIR)/borland/sample_window_controls
+	@timeout 120 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) -I. $(TSTDIR)/regression/test_sample_window_controls.c -o $(BLDDIR)/borland/sample_window_controls
 	@timeout 30 $(BLDDIR)/borland/sample_window_controls
 check-borland-sample-window-controls-asan: $(WINDOW_CONTROL_DEPS) ## Check native window controls with address sanitizer
 	@mkdir -p $(BLDDIR)/borland
@@ -571,7 +571,7 @@ www-turbo: www-turbo-static www-runtime turbo_c_web.c $(TURBO_WEB_WASM_DEPS) ## 
 	$(TIMUI_REQUIRE)
 	@command -v $(EMCC) >/dev/null || { printf '%s\n' 'emcc not found; use nix develop -c make www-turbo'; exit 1; }
 	@mkdir -p $(TURBO_WEB_DIR)/release www/turbo
-	@timeout 180 $(EMCC) $(TURBO_WEB_FLAGS) -O2 $< -o $(TURBO_WEB_DIR)/release/turbo_c.js
+	@timeout 180 $(EMCC) $(TURBO_WEB_FLAGS) -O2 turbo_c_web.c -o $(TURBO_WEB_DIR)/release/turbo_c.js
 	@cp $(TURBO_WEB_DIR)/release/turbo_c.wasm www/turbo/turbo_c.wasm
 	@cp $(TURBO_WEB_DIR)/release/turbo_c.js www/turbo/turbo_c.js
 www-turbo-debug: www-runtime turbo_c_web.c $(TURBO_WEB_WASM_DEPS) ## Build the preview Wasm with assertions and read-only test probes
@@ -581,7 +581,7 @@ www-turbo-debug: www-runtime turbo_c_web.c $(TURBO_WEB_WASM_DEPS) ## Build the p
 	@timeout 180 $(EMCC) $(TURBO_WEB_FLAGS) -O1 -g -DTURBO_C_WEB_TESTING \
 	  -sASSERTIONS=2 -sSTACK_OVERFLOW_CHECK=2 \
 	  '-sEXPORTED_FUNCTIONS=["_turbo_c_start","_turbo_c_frame","_turbo_c_input","_turbo_c_resize","_turbo_c_snapshot","_turbo_c_stop","_turbo_c_probe","_malloc","_free"]' \
-	  $< -o $(TURBO_WEB_DIR)/debug/turbo_c.js
+	  turbo_c_web.c -o $(TURBO_WEB_DIR)/debug/turbo_c.js
 www-turbo-single: www-turbo tools/build_turbo_single.py ## Package the preview as one self-contained www/turbo/standalone.html
 	@timeout 120 python3 tools/build_turbo_single.py --wasm-dir $(TURBO_WEB_DIR)/release --output www/turbo/standalone.html
 www-turbo-single-debug: www-turbo-debug www-turbo-static tools/build_turbo_single.py ## Package the debug preview with probes into one HTML file

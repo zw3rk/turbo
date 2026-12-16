@@ -12,6 +12,9 @@ uintptr_t turbo_c_start(int cols, int rows);
 uintptr_t turbo_c_start_ex(int cols, int rows, const char *lang,
                            unsigned flags);
 int turbo_c_get_check_mode(uintptr_t handle);
+/* Packed theme state: bits 0-1 scheme (0 cobalt, 1 amber, 2 emerald),
+ * bit 2 CRT scanlines. -1 for an invalid handle. */
+int turbo_c_get_theme_state(uintptr_t handle);
 void turbo_c_set_metrics(uintptr_t handle, unsigned long flat, double cpu,
                          double mem, int estimate);
 /* JS-hosted tool seam (TURBO_C_WEB_TOOL_HOST builds): returns NULL or the

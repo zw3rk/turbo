@@ -95,7 +95,7 @@ static void keyboard_(void) {
   step_(&f);
   idle = cell_(&f, 1, 0)->bg;
   keys_(&f, "\033[21~");
-  assert(row_has_(&f, 0, "File  Edit  Search  Compile  Window  Help"));
+  assert(row_has_(&f, 0, "File  Edit  Search  Compile  Options  Window  Help"));
   assert(cell_(&f, 1, 0)->bg != idle);
   assert(!row_has_(&f, 2, "File")); /* No duplicate vertical root. */
   keys_(&f, "\033[C\033[B");

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   MIGRATED_WORKSPACE_KEY, META_KEY, PROTOTYPE_WORKSPACE_KEY, WORKSPACE_V1_KEY,
+  SETTINGS_V1_KEY, normalizeThemeId,
   buildMetaRecord, migrateCabolWorkspace, readBreakpointsFromC,
   applyMetaBreakpoints,
 } from "../www/turbo/cabol_workspace.js";
@@ -125,4 +126,43 @@ test("breakpoint sidecar sync round-trips through the wasm exports", () => {
   assert.deepEqual(readBreakpointsFromC(fakeModule, 9), [3, 7]);
   assert.equal(applyMetaBreakpoints({}, 9, meta), false);
   assert.deepEqual(readBreakpointsFromC({}, 9), []);
+});
+
+test("normalizeThemeId maps prototype schemes onto §9 names", () => {
+  assert.equal(normalizeThemeId("borland"), "cobalt");
+  assert.equal(normalizeThemeId("green"), "emerald");
+  assert.equal(normalizeThemeId("cobalt"), "cobalt");
+  assert.equal(normalizeThemeId("amber"), "amber");
+  assert.equal(normalizeThemeId("emerald"), "emerald");
+  assert.equal(normalizeThemeId("foo"), null);
+  assert.equal(normalizeThemeId(undefined), null);
+});
+
+test("migration carries theme/crt into a fresh settings record only", () => {
+  const files = [prototypeFile("a.karda")];
+  const storage = new MemoryStorage();
+  storage.setItem(PROTOTYPE_WORKSPACE_KEY, JSON.stringify({
+    ...prototypeWorkspace(files), theme: "green", crt: true,
+  }));
+  const result = migrateCabolWorkspace({ storage });
+  assert.equal(result.migrated, true);
+  assert.equal(result.theme, "emerald");
+  assert.equal(result.crt, true);
+  const settings = JSON.parse(storage.getItem(SETTINGS_V1_KEY));
+  assert.equal(settings.version, 1);
+  assert.equal(settings.settings.theme, "emerald");
+  assert.equal(settings.settings.crt, true);
+
+  const guarded = new MemoryStorage();
+  const existing = JSON.stringify({
+    version: 1,
+    settings: { provider: "x", endpoint: "e", model: "m", borders: true, theme: "amber", crt: false },
+  });
+  guarded.setItem(SETTINGS_V1_KEY, existing);
+  guarded.setItem(PROTOTYPE_WORKSPACE_KEY, JSON.stringify({
+    ...prototypeWorkspace(files), theme: "borland", crt: true,
+  }));
+  const second = migrateCabolWorkspace({ storage: guarded });
+  assert.equal(second.theme, "cobalt");
+  assert.equal(guarded.getItem(SETTINGS_V1_KEY), existing);
 });

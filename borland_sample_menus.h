@@ -11,6 +11,7 @@ static void sample_menu_config_(const SampleApp *app,
       {0, 4, SAMPLE_SPAN("Search"), 's', false},                               \
       {0, 9, SAMPLE_SPAN("LSP"), 'l', false},                                  \
       {0, 7, SAMPLE_SPAN("Compile"), 'c', false},                              \
+      {0, 10, SAMPLE_SPAN("Options"), 'o', false},                             \
       {0, 5, SAMPLE_SPAN("Window"), 'w', false}, {                             \
     0, 6, SAMPLE_SPAN("Help"), 'h', false                                      \
   }
@@ -20,6 +21,7 @@ static void sample_menu_config_(const SampleApp *app,
       {0, 3, SAMPLE_SPAN("Edit"), 'e', false},
       {0, 4, SAMPLE_SPAN("Search"), 's', false},
       {0, 7, SAMPLE_SPAN("Compile"), 'c', false},
+      {0, 10, SAMPLE_SPAN("Options"), 'o', false},
       {0, 5, SAMPLE_SPAN("Window"), 'w', false},
       {0, 6, SAMPLE_SPAN("Help"), 'h', false}};
   static const TimuiBorlandMenuEntry root_sys_unicode[] = {
@@ -72,7 +74,8 @@ static void sample_menu_config_(const SampleApp *app,
       SAMPLE_SEP_,
       SAMPLE_ITEM_(SAMPLE_DOCK_LEFT),
       SAMPLE_ITEM_(SAMPLE_DOCK_RIGHT),
-      SAMPLE_ITEM_(SAMPLE_DOCK_BOTTOM)};
+      SAMPLE_ITEM_(SAMPLE_DOCK_BOTTOM),
+      SAMPLE_ITEM_(SAMPLE_UPLC_INSPECTOR)};
   static const TimuiBorlandMenuEntry help[] = {
       SAMPLE_ITEM_(SAMPLE_HELP), SAMPLE_ITEM_(SAMPLE_ASK_ED),
       SAMPLE_ITEM_(SAMPLE_CONFIGURE_ED), SAMPLE_SEP_,
@@ -89,6 +92,10 @@ static void sample_menu_config_(const SampleApp *app,
       SAMPLE_ITEM_(SAMPLE_DBG_STEP_OVER),
       SAMPLE_ITEM_(SAMPLE_DBG_STEP_INTO),
       SAMPLE_ITEM_(SAMPLE_DBG_RUN_CURSOR)};
+  static const TimuiBorlandMenuEntry options_menu[] = {
+      SAMPLE_ITEM_(SAMPLE_THEME_COBALT), SAMPLE_ITEM_(SAMPLE_THEME_AMBER),
+      SAMPLE_ITEM_(SAMPLE_THEME_EMERALD), SAMPLE_SEP_,
+      SAMPLE_ITEM_(SAMPLE_CRT_TOGGLE)};
 #undef SAMPLE_ITEM_
 #undef SAMPLE_SEP_
   bool is_sys = app && (app->tty_session || app->run_supported);
@@ -101,7 +108,8 @@ static void sample_menu_config_(const SampleApp *app,
       {6, help, sizeof help / sizeof help[0]},
       {7, compile_sys, sizeof compile_sys / sizeof compile_sys[0]},
       {8, sys, sizeof sys / sizeof sys[0]},
-      {9, lsp_sys, sizeof lsp_sys / sizeof lsp_sys[0]}};
+      {9, lsp_sys, sizeof lsp_sys / sizeof lsp_sys[0]},
+      {10, options_menu, sizeof options_menu / sizeof options_menu[0]}};
   menus[0].entries = !is_sys           ? root_classic
                      : app->args.ascii ? root_sys_ascii
                                        : root_sys_unicode;
@@ -112,7 +120,10 @@ static void sample_menu_config_(const SampleApp *app,
   menus[6].entry_count =
       is_sys ? sizeof compile_sys / sizeof compile_sys[0] : 3u;
   config->menus = menus;
-  config->menu_count = is_sys ? 9u : 7u;
+  /* Options (id 10) is appended last so menus[5]/menus[6] keep their
+   * truncation indices; every definition is passed in both modes (the
+   * classic root simply does not reference ids 8/9). */
+  config->menu_count = sizeof menus / sizeof menus[0];
   config->menu_root_id = 1;
   config->menu_bar = true;
 #undef SAMPLE_SYS_ROOT_ITEMS_
@@ -187,7 +198,7 @@ static void sample_menu_config_(const SampleApp *app,
                       SAMPLE_SPAN("Alt-I"), 'I'),
       SAMPLE_APP_CMD_(SAMPLE_OUTLINE, "Symbol Outline...",
                       "Browse AST functions, structs, and macros",
-                      SAMPLE_SPAN("Alt-O"), 'O'),
+                      SAMPLE_SPAN("Alt-Shift-O"), 'O'),
       SAMPLE_APP_CMD_(SAMPLE_DBG_BREAKPOINT, "Toggle Breakpoint",
                       "Toggle debugger breakpoint on current line",
                       SAMPLE_SPAN("Ctrl-F8"), 'B'),
@@ -219,7 +230,19 @@ static void sample_menu_config_(const SampleApp *app,
                       SAMPLE_NO_KEY_, 'B'),
       SAMPLE_APP_CMD_(SAMPLE_HANDOFF_IMPORT, "Import Handoff",
                       "Confirm a queued bridge bundle import", SAMPLE_NO_KEY_,
-                      'I')};
+                      'I'),
+      SAMPLE_APP_CMD_(SAMPLE_THEME_COBALT, "Borland Cobalt",
+                      "Borland Cobalt colour scheme", SAMPLE_NO_KEY_, 'B'),
+      SAMPLE_APP_CMD_(SAMPLE_THEME_AMBER, "Amber", "Amber colour scheme",
+                      SAMPLE_NO_KEY_, 'A'),
+      SAMPLE_APP_CMD_(SAMPLE_THEME_EMERALD, "Emerald", "Emerald colour scheme",
+                      SAMPLE_NO_KEY_, 'E'),
+      SAMPLE_APP_CMD_(SAMPLE_CRT_TOGGLE, "CRT scanlines",
+                      "Toggle CRT scanline overlay (web preview)",
+                      SAMPLE_NO_KEY_, 'C'),
+      SAMPLE_APP_CMD_(SAMPLE_UPLC_INSPECTOR, "UPLC Inspector",
+                      "Show compiled UPLC beside the source (.uplc.map sync)",
+                      SAMPLE_SPAN("Alt-U"), 'U')};
 #undef SAMPLE_NO_KEY_
 #undef SAMPLE_APP_CMD_
 #undef SAMPLE_SAVE_CMD_
@@ -240,7 +263,9 @@ static void sample_menu_config_(const SampleApp *app,
       {SAMPLE_MODAL_CANCEL, 2, TIMUI_KEY_ESCAPE, 0, 0, false},
       {TIMUI_BORLAND_COMMAND_UNDO, 0, TIMUI_KEY_F11, 0, 0, false},
       {TIMUI_BORLAND_COMMAND_REDO, 0, TIMUI_KEY_F12, 0, 0, false},
-      {SAMPLE_OUTLINE, 0, TIMUI_KEY_UNKNOWN, 'o', TIMUI_MOD_ALT, false},
+      {SAMPLE_OUTLINE, 0, TIMUI_KEY_UNKNOWN, 'o',
+       TIMUI_MOD_ALT | TIMUI_MOD_SHIFT, false},
+      {SAMPLE_UPLC_INSPECTOR, 0, TIMUI_KEY_UNKNOWN, 'u', TIMUI_MOD_ALT, false},
       {SAMPLE_GOTO_DEF, 0, TIMUI_KEY_UNKNOWN, 'g', TIMUI_MOD_ALT, false},
       {SAMPLE_HOVER, 0, TIMUI_KEY_UNKNOWN, 'i', TIMUI_MOD_ALT, false},
       {SAMPLE_QUICK_FIX, 0, TIMUI_KEY_UNKNOWN, '.', TIMUI_MOD_ALT, false},

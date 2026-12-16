@@ -7,6 +7,7 @@
 #include "borland_sample_file.h"
 #include "borland_sample_policy.h"
 #include "borland_sample_handoff.h"
+#include "sample_uplc_map.h"
 #include "turbo_c_run_adapter.h"
 #include <poll.h>
 
@@ -44,8 +45,21 @@ enum {
   SAMPLE_CHECK_UNCHECKED = 27,
   SAMPLE_CHECK_TOGGLE = 28,
   SAMPLE_EXPORT_BUNDLE = 29,
-  SAMPLE_HANDOFF_IMPORT = 30
+  SAMPLE_HANDOFF_IMPORT = 30,
+  SAMPLE_THEME_COBALT = 31,
+  SAMPLE_THEME_AMBER = 32,
+  SAMPLE_THEME_EMERALD = 33,
+  SAMPLE_CRT_TOGGLE = 34,
+  SAMPLE_UPLC_INSPECTOR = 35
 };
+/* Colour-scheme ids persisted as theme=cobalt|amber|emerald in ed.conf. */
+enum {
+  SAMPLE_THEME_COBALT_ID = 0,
+  SAMPLE_THEME_AMBER_ID = 1,
+  SAMPLE_THEME_EMERALD_ID = 2
+};
+/* Right-dock content: the Ed assistant, or the UPLC Inspector split pane. */
+enum { SAMPLE_RIGHT_ED = 0, SAMPLE_RIGHT_UPLC = 1 };
 typedef struct {
   uint64_t id, generation, save_serial;
   TimuiBorlandTextBuffer *text;
@@ -247,6 +261,20 @@ typedef struct {
   int steps;
   TurboCJob job;
 } SampleDebugState;
+/* Compiled UPLC text plus its `.uplc.map` line table (u2s[generated] =
+ * 0-based source line or -1), loaded after a successful family Make. */
+typedef struct {
+  char *text;
+  size_t len;
+  int *u2s;
+  int lines;
+  bool stale;
+  int scroll;
+  int sync_source; /* 0-based source line of last caret sync, or -1 */
+  int sync_row;    /* first UPLC row mapped to sync_source, or -1 */
+  uint64_t doc_id, generation, revision;
+  char source_path[TURBO_C_PATH_BYTES + 1u];
+} SampleUplcView;
 typedef struct SampleApp {
   TimuiBorlandContext context;
   bool context_initialized;
@@ -308,6 +336,11 @@ typedef struct SampleApp {
     unsigned long long cpu, mem;
   } metrics;
   bool metrics_pending; /* The running app->job job is `<cli> cost`. */
+  int theme_id;         /* SAMPLE_THEME_*_ID colour scheme. */
+  bool crt;             /* CRT scanlines preference (web overlay). */
+  TimuiTheme theme;     /* Active scheme slots (snapshot desk colour). */
+  int right_pane;       /* SAMPLE_RIGHT_ED or SAMPLE_RIGHT_UPLC. */
+  SampleUplcView uplc_view;
   bool job_was_run;
   char cost_path[TURBO_C_PATH_BYTES + 1u];
   SampleEdState ed;
@@ -1030,6 +1063,10 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
   app->modal = true;
   return 1;
 }
+/* Defined below the dock include; forward-declared for dock helpers. */
+static int sample_refresh_files_(SampleApp *app);
+static inline bool sample_is_family_lang_(const SampleLanguageProfile *lang);
+
 #include "borland_sample_intelligence.h"
 #include "borland_sample_dock.h"
 
@@ -1073,6 +1110,18 @@ sample_enabled_(void *userdata,
   if (command == SAMPLE_CHECK_CHECKED || command == SAMPLE_CHECK_UNCHECKED ||
       command == SAMPLE_CHECK_TOGGLE)
     return !app->modal && sample_check_family_(app);
+  if (command == SAMPLE_CRT_TOGGLE) {
+#ifdef __EMSCRIPTEN__
+    return !app->modal;
+#else
+    /* CRT scanlines are a web CSS overlay; native stores the preference
+     * only, so the menu item stays greyed out in a TTY build. */
+    return false;
+#endif
+  }
+  if (command == SAMPLE_THEME_COBALT || command == SAMPLE_THEME_AMBER ||
+      command == SAMPLE_THEME_EMERALD || command == SAMPLE_UPLC_INSPECTOR)
+    return !app->modal;
   if (app->modal &&
       (command >= SAMPLE_OPEN || command == TIMUI_BORLAND_COMMAND_SAVE ||
        command == TIMUI_BORLAND_COMMAND_FIND ||
@@ -1277,6 +1326,34 @@ sample_effective_flags_(const SampleApp *app, const SampleLanguageProfile *lang,
   return eff;
 }
 
+/* Family Make (compile verb only) additionally passes --source-map so the
+ * `<cli> compile` writes `<output>.map` for the UPLC Inspector (§10). Run
+ * and cost keep sample_effective_flags_ unchanged. Returns NULL when the
+ * combined flags do not fit eff. */
+static inline const char *
+sample_compile_flags_(const SampleApp *app, const SampleLanguageProfile *lang,
+                      const char *cflags, char *eff, size_t cap) {
+  const char *base;
+  int n;
+  if (!eff || !cap)
+    return NULL;
+  base = sample_effective_flags_(app, lang, cflags, eff, cap);
+  if (!base || !sample_is_family_lang_(lang))
+    return base;
+  if (base == eff) {
+    size_t used = strlen(eff);
+    n = snprintf(eff + used, cap - used, " --source-map");
+    if (n < 0 || (size_t)n >= cap - used)
+      return NULL;
+    return eff;
+  }
+  n = snprintf(eff, cap, "%s%s--source-map", cflags ? cflags : "",
+               cflags && cflags[0] ? " " : "");
+  if (n < 0 || (size_t)n >= cap)
+    return NULL;
+  return eff;
+}
+
 /* Parse `<cli> cost` stdout: flat_bytes=, cpu=, mem= via strtoull. Pure
  * parser (no app state): returns 1 only when all three values were found. */
 static inline int sample_metrics_parse_(const char *text, size_t len,
@@ -1367,6 +1444,7 @@ static int sample_job_poll_(SampleApp *app) {
   sample_ed_poll_(app);
   sample_lsp_poll_(app);
   sample_dbg_poll_(app);
+  sample_uplc_poll_(app);
   sample_expire_status_(app, timui_now_ms());
   if (app->job.state == TURBO_C_JOB_IDLE)
     return 1;
@@ -1443,8 +1521,13 @@ static int sample_job_poll_(SampleApp *app) {
       return 0;
     timui_request_redraw(app->ui);
     if (!was_cost && !app->job_was_run &&
-        app->compile_outcome == TURBO_C_JOB_EXITED && !app->compile_exit)
+        app->compile_outcome == TURBO_C_JOB_EXITED && !app->compile_exit) {
+      const SampleLanguageProfile *lang =
+          sample_app_language_(app, app->cost_path);
+      if (sample_is_family_lang_(lang))
+        sample_uplc_view_load_(app, app->cost_path);
       sample_metrics_queue_(app);
+    }
   }
   return sample_tool_sync_(app);
 }
@@ -2054,6 +2137,7 @@ static void sample_cleanup_(SampleApp *app) {
   (void)timui_borland_text_destroy(&app->path_document);
   for (i = 0; i < app->file_count; ++i)
     (void)timui_borland_text_destroy(&app->files[i].text);
+  sample_uplc_view_clear_(app);
   timui_borland_text_snapshot_release(&app->demo.baseline);
 #ifdef TURBO_C_NO_HOST
   /* No child or host descriptor can exist in this build. Cleanup is bounded

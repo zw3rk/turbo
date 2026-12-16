@@ -23,8 +23,16 @@ static TimuiBorlandDockSpec sample_dock_spec_(const SampleApp *app,
   spec.bounds = bounds;
   spec.left = (TimuiBorlandDock){app->dock_left && app->file_count != 0,
                                  SAMPLE_DOCK_LEFT_COLUMNS, false};
-  spec.right =
-      (TimuiBorlandDock){app->dock_right, SAMPLE_DOCK_RIGHT_COLUMNS, true};
+  {
+    int right_columns = SAMPLE_DOCK_RIGHT_COLUMNS;
+    if (app->right_pane == SAMPLE_RIGHT_UPLC && bounds.w > 0) {
+      /* The UPLC Inspector splits the desk: about half the root width. */
+      right_columns = bounds.w / 2;
+      if (right_columns < SAMPLE_DOCK_RIGHT_COLUMNS)
+        right_columns = SAMPLE_DOCK_RIGHT_COLUMNS;
+    }
+    spec.right = (TimuiBorlandDock){app->dock_right, right_columns, true};
+  }
   spec.bottom =
       (TimuiBorlandDock){app->dock_bottom, SAMPLE_DOCK_BOTTOM_ROWS, true};
   return spec;
@@ -60,11 +68,20 @@ sample_checked_(void *userdata,
          (context->command_id == SAMPLE_CHECK_CHECKED &&
           app->check_mode == SAMPLE_CHECK_CHECKED) ||
          (context->command_id == SAMPLE_CHECK_UNCHECKED &&
-          app->check_mode == SAMPLE_CHECK_UNCHECKED);
+          app->check_mode == SAMPLE_CHECK_UNCHECKED) ||
+         (context->command_id == SAMPLE_THEME_COBALT &&
+          app->theme_id == SAMPLE_THEME_COBALT_ID) ||
+         (context->command_id == SAMPLE_THEME_AMBER &&
+          app->theme_id == SAMPLE_THEME_AMBER_ID) ||
+         (context->command_id == SAMPLE_THEME_EMERALD &&
+          app->theme_id == SAMPLE_THEME_EMERALD_ID) ||
+         (context->command_id == SAMPLE_CRT_TOGGLE && app->crt) ||
+         (context->command_id == SAMPLE_UPLC_INSPECTOR && app->dock_right &&
+          app->right_pane == SAMPLE_RIGHT_UPLC);
 }
 static bool sample_dock_command_(uint64_t command) {
   return command == SAMPLE_DOCK_LEFT || command == SAMPLE_DOCK_RIGHT ||
-         command == SAMPLE_DOCK_BOTTOM;
+         command == SAMPLE_DOCK_BOTTOM || command == SAMPLE_UPLC_INSPECTOR;
 }
 static void sample_dock_refit_(const SampleApp *app, SampleModel *model,
                                TimuiBorlandDockSpec old_spec) {
@@ -85,10 +102,25 @@ static int sample_dock_toggle_(SampleApp *app, SampleModel *model,
                                const TimuiBorlandWorkbenchAction *action) {
   uint64_t command = action->request.command_id;
   TimuiBorlandDockSpec old_spec = sample_dock_spec_(app, app->desktop);
+  if (command == SAMPLE_UPLC_INSPECTOR) {
+    if (app->right_pane == SAMPLE_RIGHT_UPLC && app->dock_right) {
+      app->dock_right = false;
+    } else {
+      app->right_pane = SAMPLE_RIGHT_UPLC;
+      app->dock_right = true;
+      app->ed.input_focused = false;
+    }
+    if (app->run_supported && app->ui)
+      timui_full_redraw(app->ui);
+    sample_dock_refit_(app, model, old_spec);
+    return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
+  }
   if (command == SAMPLE_DOCK_LEFT)
     app->dock_left = !app->dock_left;
   else if (command == SAMPLE_DOCK_RIGHT) {
     app->dock_right = !app->dock_right;
+    if (app->dock_right)
+      app->right_pane = SAMPLE_RIGHT_ED;
     if (!app->dock_right)
       app->ed.input_focused = false;
     else if (app->run_supported) {
@@ -503,6 +535,195 @@ static size_t sample_dock_count_lines_(const char *text, size_t len) {
   return count;
 }
 
+/* UPLC Inspector body rows: title + header + footer are reserved. */
+static int sample_uplc_body_rows_(TimuiRect pane) {
+  return pane.h > 3 ? pane.h - 3 : 0;
+}
+
+static void sample_uplc_draw_span_(TimuiCellBuffer *cells, int x, int y,
+                                   const char *text, size_t len, size_t max_w,
+                                   TimuiStyle kw, TimuiStyle ty, TimuiStyle str,
+                                   TimuiStyle num, TimuiStyle plain) {
+  size_t off = 0, budget = max_w;
+  int cx = x;
+  while (off < len && budget > 0) {
+    TimuiStyle style = plain;
+    size_t end = off + 1u;
+    unsigned char c = (unsigned char)text[off];
+    if (c == '"') {
+      style = str;
+      end = off + 1u;
+      while (end < len) {
+        if (text[end] == '\\' && end + 1u < len)
+          end += 2u;
+        else if (text[end] == '"') {
+          ++end;
+          break;
+        } else
+          ++end;
+      }
+    } else if (c == '#' && off + 1u < len &&
+               ((text[off + 1u] >= '0' && text[off + 1u] <= '9') ||
+                (text[off + 1u] >= 'a' && text[off + 1u] <= 'f') ||
+                (text[off + 1u] >= 'A' && text[off + 1u] <= 'F'))) {
+      style = str;
+      end = off + 1u;
+      while (end < len && ((text[end] >= '0' && text[end] <= '9') ||
+                           (text[end] >= 'a' && text[end] <= 'f') ||
+                           (text[end] >= 'A' && text[end] <= 'F')))
+        ++end;
+    } else if ((c >= '0' && c <= '9') ||
+               (c == '-' && off + 1u < len && text[off + 1u] >= '0' &&
+                text[off + 1u] <= '9')) {
+      style = num;
+      end = off + 1u;
+      if (c == '-')
+        ++end;
+      while (end < len &&
+             ((text[end] >= '0' && text[end] <= '9') ||
+              (text[end] >= 'a' && text[end] <= 'f') ||
+              (text[end] >= 'A' && text[end] <= 'F') || text[end] == '.' ||
+              text[end] == 'x' || text[end] == 'X'))
+        ++end;
+    } else if (sample_intel_is_ident_start_((char)c)) {
+      end = sample_scan_ident_(text, len, off, sample_intel_is_ident_char_);
+      if (sample_kw_match_(text + off, end - off, sample_uplc_keywords_,
+                           sizeof sample_uplc_keywords_ /
+                               sizeof sample_uplc_keywords_[0]))
+        style = kw;
+      else if (sample_kw_match_(text + off, end - off, sample_uplc_types_,
+                                sizeof sample_uplc_types_ /
+                                    sizeof sample_uplc_types_[0]))
+        style = ty;
+    }
+    if (end > len)
+      end = len;
+    sample_draw_text_clipped_(cells, cx, y, text + off, end - off, budget,
+                              style);
+    if (end - off >= budget)
+      break;
+    budget -= end - off;
+    cx += (int)(end - off);
+    off = end;
+  }
+}
+
+/* UPLC Inspector pane (§10): metrics header (same source as the status
+ * right slot), highlighted term body with the caret-synced row marked in
+ * the selection slot, and the `.uplc.map` statistics footer. */
+static void sample_uplc_paint_(SampleApp *app, TimuiCellBuffer *cells,
+                               TimuiRect pane, TimuiResolvedStyle surface,
+                               TimuiResolvedStyle title) {
+  SampleUplcView *view = &app->uplc_view;
+  TimuiResolvedStyle kw = surface, ty = surface, str = surface, num = surface,
+                     sel = surface;
+  int rows = sample_uplc_body_rows_(pane), r = 0, mapped = 0, hn, i;
+  int body_y = pane.y + 2;
+  char header[192];
+  const char *check_text =
+      app->check_mode == SAMPLE_CHECK_UNCHECKED ? "[--unchecked]" : "[Checked]";
+  const char *stale_part =
+      view->text && view->stale ? "  stale: F9 to rebuild" : "";
+  (void)timui_borland_part_style(&app->context, &app->style,
+                                 TIMUI_BORLAND_PART_SYNTAX_KEYWORD, 0, NULL,
+                                 NULL, NULL, &kw);
+  (void)timui_borland_part_style(&app->context, &app->style,
+                                 TIMUI_BORLAND_PART_TITLE_ACTIVE, 0, NULL, NULL,
+                                 NULL, &ty);
+  (void)timui_borland_part_style(&app->context, &app->style,
+                                 TIMUI_BORLAND_PART_SYNTAX_STRING, 0, NULL,
+                                 NULL, NULL, &str);
+  (void)timui_borland_part_style(&app->context, &app->style,
+                                 TIMUI_BORLAND_PART_SYNTAX_PREPROC, 0, NULL,
+                                 NULL, NULL, &num);
+  (void)timui_borland_part_style(&app->context, &app->style,
+                                 TIMUI_BORLAND_PART_SELECTION, 0, NULL, NULL,
+                                 NULL, &sel);
+  if (pane.w >= 10)
+    sample_draw_dock_btn_(cells, pane.x + pane.w - (app->args.ascii ? 5 : 4),
+                          pane.y, false, app->args.ascii, title.style);
+  if (pane.h > 2 && pane.w > 3) {
+    if (app->metrics.valid) {
+      const char *tilde = app->metrics.estimate ? "~" : "";
+      hn = snprintf(header, sizeof header,
+                    "Flat %s%lu B  CPU %s%llu  Mem %s%llu  %s%s", tilde,
+                    app->metrics.flat_bytes, tilde, app->metrics.cpu, tilde,
+                    app->metrics.mem, check_text, stale_part);
+    } else {
+      hn = snprintf(header, sizeof header, "Flat -  CPU -  Mem -  %s%s",
+                    check_text, stale_part);
+    }
+    if (hn > 0)
+      sample_draw_text_clipped_(cells, pane.x + 1, pane.y + 1, header,
+                                (size_t)hn < sizeof header ? (size_t)hn
+                                                           : sizeof header - 1u,
+                                (size_t)(pane.w - 1), surface.style);
+  }
+  if (rows > 0 && pane.w > 3) {
+    if (!view->text || !view->len) {
+      static const char kNone[] = "(no UPLC yet; F9 Make)";
+      sample_draw_text_clipped_(cells, pane.x + 1, body_y, kNone,
+                                sizeof kNone - 1u, (size_t)(pane.w - 1),
+                                surface.style);
+    } else {
+      size_t pos = 0;
+      int row = 0;
+      if (view->scroll < 0)
+        view->scroll = 0;
+      if (view->scroll > view->lines)
+        view->scroll = view->lines;
+      while (pos < view->len && r < rows) {
+        size_t ls = pos, le = pos;
+        bool highlighted;
+        while (le < view->len && view->text[le] != '\n')
+          ++le;
+        if (row >= view->scroll) {
+          highlighted =
+              row == view->sync_row ||
+              (view->sync_source >= 0 && view->u2s && row < view->lines &&
+               view->u2s[row] == view->sync_source);
+          if (highlighted) {
+            TimuiStyle kw_h = kw.style, ty_h = ty.style, str_h = str.style,
+                       num_h = num.style;
+            kw_h.bg = sel.style.bg;
+            ty_h.bg = sel.style.bg;
+            str_h.bg = sel.style.bg;
+            num_h.bg = sel.style.bg;
+            timui_draw_fill(cells, TIMUI_RECT(pane.x, body_y + r, pane.w, 1),
+                            sel.style);
+            sample_uplc_draw_span_(
+                cells, pane.x + 1, body_y + r, view->text + ls, le - ls,
+                (size_t)(pane.w - 1), kw_h, ty_h, str_h, num_h, sel.style);
+          } else {
+            sample_uplc_draw_span_(cells, pane.x + 1, body_y + r,
+                                   view->text + ls, le - ls,
+                                   (size_t)(pane.w - 1), kw.style, ty.style,
+                                   str.style, num.style, surface.style);
+          }
+          ++r;
+        }
+        ++row;
+        pos = le < view->len ? le + 1u : le;
+      }
+    }
+  }
+  for (i = 0; view->u2s && i < view->lines; ++i)
+    if (view->u2s[i] >= 0)
+      ++mapped;
+  if (pane.h > 2 && pane.w > 3) {
+    char footer[128];
+    int fn = view->text ? snprintf(footer, sizeof footer,
+                                   ".uplc.map: %d lines, %d mapped",
+                                   view->lines, mapped)
+                        : snprintf(footer, sizeof footer, ".uplc.map: (none)");
+    if (fn > 0)
+      sample_draw_text_clipped_(cells, pane.x + 1, pane.y + pane.h - 1, footer,
+                                (size_t)fn < sizeof footer ? (size_t)fn
+                                                           : sizeof footer - 1u,
+                                (size_t)(pane.w - 1), surface.style);
+  }
+}
+
 /* Paint before timui_borland_workbench_draw: the workbench paints the menu
  * dropdowns last, so a dropdown that overlaps a dock wins. */
 static int sample_dock_paint_(SampleApp *app, TimuiFrame *frame) {
@@ -527,13 +748,19 @@ static int sample_dock_paint_(SampleApp *app, TimuiFrame *frame) {
     TimuiRect pane = l->right.pane;
     timui_draw_fill(cells, pane, surface.style);
     timui_draw_fill(cells, TIMUI_RECT(pane.x, pane.y, pane.w, 1), title.style);
-    timui_draw_text(cells, pane.x + 1, pane.y, (TimuiStr){"Ed", 2},
-                    title.style);
+    if (app->right_pane == SAMPLE_RIGHT_UPLC)
+      timui_draw_text(cells, pane.x + 1, pane.y,
+                      (TimuiStr){"UPLC Inspector", 14}, title.style);
+    else
+      timui_draw_text(cells, pane.x + 1, pane.y, (TimuiStr){"Ed", 2},
+                      title.style);
     sample_dock_glyphs_(cells, l->right.separator, &glyphs->vertical,
                         rule.style);
-    if ((app->ed.used || app->ed.input_focused || app->run_supported ||
-         app->tty_session) &&
-        pane.h > 1 && pane.w > 2) {
+    if (app->right_pane == SAMPLE_RIGHT_UPLC) {
+      sample_uplc_paint_(app, cells, pane, surface, title);
+    } else if ((app->ed.used || app->ed.input_focused || app->run_supported ||
+                app->tty_session) &&
+               pane.h > 1 && pane.w > 2) {
       size_t input_rows = 1, in_starts[64], in_lens[64], in_lines = 0;
       TimuiRect box = sample_ed_input_rect_(app, pane, in_starts, in_lens, 64,
                                             &in_lines, &input_rows);
@@ -810,6 +1037,198 @@ static int sample_dock_paint_(SampleApp *app, TimuiFrame *frame) {
   return 1;
 }
 
+/* Colour schemes (§9): every scheme starts from timui_borland_theme();
+ * Amber and Emerald override the slots below. The generated Borland header
+ * is never edited. */
+static const char *sample_theme_name_(int theme_id) {
+  if (theme_id == SAMPLE_THEME_AMBER_ID)
+    return "amber";
+  if (theme_id == SAMPLE_THEME_EMERALD_ID)
+    return "emerald";
+  return "cobalt";
+}
+
+static void sample_theme_slot_(TimuiTheme *theme, TimuiStyleSlot slot,
+                               uint32_t fg, uint32_t bg) {
+  theme->slots[slot].fg = fg;
+  theme->slots[slot].bg = bg;
+}
+
+static TimuiTheme sample_theme_build_(int theme_id) {
+  TimuiTheme theme = timui_borland_theme();
+  uint32_t desk, window_bg, text, dim, frame, menu_fg, menu_bg, keyword, sel_fg,
+      sel_bg, err_bg;
+  int i;
+  if (theme_id == SAMPLE_THEME_AMBER_ID) {
+    desk = 0x0b0601u;
+    window_bg = 0x120a02u;
+    text = 0xffb000u;
+    dim = 0x8a6420u;
+    frame = 0xffcc66u;
+    menu_fg = 0x140b00u;
+    menu_bg = 0xffb000u;
+    keyword = 0xffe08au;
+    sel_fg = 0xffe08au;
+    sel_bg = 0x5a3a00u;
+    err_bg = 0x7a2a00u;
+  } else if (theme_id == SAMPLE_THEME_EMERALD_ID) {
+    desk = 0x020b06u;
+    window_bg = 0x03110au;
+    text = 0x41ff8au;
+    dim = 0x2f8a55u;
+    frame = 0x9dffc0u;
+    menu_fg = 0x02140au;
+    menu_bg = 0x41ff8au;
+    keyword = 0xd8ffe6u;
+    sel_fg = 0xd8ffe6u;
+    sel_bg = 0x0f4a2au;
+    err_bg = 0x5a1a1au;
+  } else {
+    return theme;
+  }
+  for (i = 0; i < TIMUI_SLOT_COUNT; ++i)
+    theme.slots[i].bg = desk;
+  sample_theme_slot_(&theme, TIMUI_SLOT_TEXT, text, desk);
+  sample_theme_slot_(&theme, TIMUI_SLOT_TEXT_DIM, dim, desk);
+  sample_theme_slot_(&theme, TIMUI_SLOT_PANEL, text, window_bg);
+  sample_theme_slot_(&theme, TIMUI_SLOT_PANEL_TITLE, frame, window_bg);
+  sample_theme_slot_(&theme, TIMUI_SLOT_BORDER, frame, desk);
+  sample_theme_slot_(&theme, TIMUI_SLOT_BUTTON, menu_fg, menu_bg);
+  sample_theme_slot_(&theme, TIMUI_SLOT_BUTTON_HOVERED, menu_fg, menu_bg);
+  sample_theme_slot_(&theme, TIMUI_SLOT_BUTTON_FOCUSED, 0x000000u, frame);
+  sample_theme_slot_(&theme, TIMUI_SLOT_BUTTON_ACTIVE, text, sel_bg);
+  sample_theme_slot_(&theme, TIMUI_SLOT_INPUT, text, window_bg);
+  sample_theme_slot_(&theme, TIMUI_SLOT_INPUT_FOCUSED, text, window_bg);
+  sample_theme_slot_(&theme, TIMUI_SLOT_SELECTION, sel_fg, sel_bg);
+  sample_theme_slot_(&theme, TIMUI_SLOT_MENU, menu_fg, menu_bg);
+  sample_theme_slot_(&theme, TIMUI_SLOT_MENU_ACTIVE, text, sel_bg);
+  theme.slots[TIMUI_SLOT_STATUS] = theme.slots[TIMUI_SLOT_MENU];
+  sample_theme_slot_(&theme, TIMUI_SLOT_ERROR, keyword, err_bg);
+  sample_theme_slot_(&theme, TIMUI_SLOT_WARNING, text, desk);
+  sample_theme_slot_(&theme, TIMUI_SLOT_SUCCESS, frame, desk);
+  return theme;
+}
+
+/* Syntax/breakpoint colours that live in appearance parts, not theme
+ * slots. Preserves masks, borders and padding from borland appearance. */
+static void sample_theme_apply_appearance_(const SampleApp *app,
+                                           const TimuiTheme *theme,
+                                           TimuiBorlandAppearance *appearance) {
+  uint32_t keyword, comment, breakpoint;
+  if (!app || !theme || !appearance)
+    return;
+  if (app->theme_id == SAMPLE_THEME_AMBER_ID) {
+    keyword = 0xffe08au;
+    comment = 0x8a6420u;
+    breakpoint = 0x7a2a00u;
+  } else if (app->theme_id == SAMPLE_THEME_EMERALD_ID) {
+    keyword = 0xd8ffe6u;
+    comment = 0x2f8a55u;
+    breakpoint = 0x5a1a1au;
+  } else {
+    keyword = 0xffffffu;
+    comment = 0x00aaaau;
+    breakpoint = 0xaa0000u;
+  }
+  /* Only the mapped parts follow the scheme; BUTTON and CARD keep their
+   * Borland appearance (green button, Light Gray card) untouched. */
+  appearance->parts[TIMUI_BORLAND_PART_SURFACE].style =
+      theme->slots[TIMUI_SLOT_PANEL];
+  appearance->parts[TIMUI_BORLAND_PART_TEXT].style =
+      theme->slots[TIMUI_SLOT_TEXT];
+  appearance->parts[TIMUI_BORLAND_PART_CLOSE].style =
+      theme->slots[TIMUI_SLOT_TEXT];
+  appearance->parts[TIMUI_BORLAND_PART_ZOOM].style =
+      theme->slots[TIMUI_SLOT_TEXT];
+  appearance->parts[TIMUI_BORLAND_PART_NUMBER].style =
+      theme->slots[TIMUI_SLOT_TEXT];
+  appearance->parts[TIMUI_BORLAND_PART_POSITION].style =
+      theme->slots[TIMUI_SLOT_TEXT];
+  appearance->parts[TIMUI_BORLAND_PART_TEXT_DIM].style =
+      theme->slots[TIMUI_SLOT_TEXT_DIM];
+  appearance->parts[TIMUI_BORLAND_PART_TITLE_ACTIVE].style =
+      theme->slots[TIMUI_SLOT_PANEL_TITLE];
+  appearance->parts[TIMUI_BORLAND_PART_TITLE_INACTIVE].style =
+      theme->slots[TIMUI_SLOT_TEXT_DIM];
+  appearance->parts[TIMUI_BORLAND_PART_BORDER_ACTIVE].style =
+      theme->slots[TIMUI_SLOT_BORDER];
+  appearance->parts[TIMUI_BORLAND_PART_BORDER_INACTIVE].style =
+      theme->slots[TIMUI_SLOT_TEXT_DIM];
+  appearance->parts[TIMUI_BORLAND_PART_MENU].style =
+      theme->slots[TIMUI_SLOT_MENU];
+  appearance->parts[TIMUI_BORLAND_PART_MENU_MNEMONIC].style.fg = breakpoint;
+  appearance->parts[TIMUI_BORLAND_PART_MENU_MNEMONIC].style.bg =
+      theme->slots[TIMUI_SLOT_MENU].bg;
+  appearance->parts[TIMUI_BORLAND_PART_MENU_SHORTCUT].style =
+      theme->slots[TIMUI_SLOT_MENU];
+  appearance->parts[TIMUI_BORLAND_PART_STATUS].style =
+      theme->slots[TIMUI_SLOT_STATUS];
+  appearance->parts[TIMUI_BORLAND_PART_SELECTION].style =
+      theme->slots[TIMUI_SLOT_SELECTION];
+  appearance->parts[TIMUI_BORLAND_PART_GUTTER].style =
+      theme->slots[TIMUI_SLOT_TEXT_DIM];
+  appearance->parts[TIMUI_BORLAND_PART_SYNTAX_KEYWORD].style.fg = keyword;
+  appearance->parts[TIMUI_BORLAND_PART_SYNTAX_KEYWORD].style.bg =
+      theme->slots[TIMUI_SLOT_TEXT].bg;
+  appearance->parts[TIMUI_BORLAND_PART_SYNTAX_COMMENT].style.fg = comment;
+  appearance->parts[TIMUI_BORLAND_PART_SYNTAX_COMMENT].style.bg =
+      theme->slots[TIMUI_SLOT_TEXT].bg;
+  appearance->parts[TIMUI_BORLAND_PART_SYNTAX_STRING].style.fg =
+      theme->slots[TIMUI_SLOT_BORDER].fg;
+  appearance->parts[TIMUI_BORLAND_PART_SYNTAX_STRING].style.bg =
+      theme->slots[TIMUI_SLOT_TEXT].bg;
+  appearance->parts[TIMUI_BORLAND_PART_SYNTAX_PREPROC].style.fg =
+      theme->slots[TIMUI_SLOT_TEXT_DIM].fg;
+  appearance->parts[TIMUI_BORLAND_PART_SYNTAX_PREPROC].style.bg =
+      theme->slots[TIMUI_SLOT_TEXT].bg;
+  appearance->parts[TIMUI_BORLAND_PART_SCROLL_TRACK].style.fg =
+      theme->slots[TIMUI_SLOT_TEXT].fg;
+  appearance->parts[TIMUI_BORLAND_PART_SCROLL_TRACK].style.bg =
+      theme->slots[TIMUI_SLOT_TEXT].bg;
+  appearance->parts[TIMUI_BORLAND_PART_SCROLL_THUMB].style.fg =
+      theme->slots[TIMUI_SLOT_TEXT].bg;
+  appearance->parts[TIMUI_BORLAND_PART_SCROLL_THUMB].style.bg =
+      theme->slots[TIMUI_SLOT_TEXT].fg;
+  appearance->parts[TIMUI_BORLAND_PART_SCROLL_ARROW].style =
+      appearance->parts[TIMUI_BORLAND_PART_SCROLL_TRACK].style;
+}
+
+static void sample_theme_apply_(SampleApp *app, int theme_id) {
+  TimuiTheme theme;
+  if (!app)
+    return;
+  theme_id =
+      (theme_id == SAMPLE_THEME_AMBER_ID || theme_id == SAMPLE_THEME_EMERALD_ID)
+          ? theme_id
+          : SAMPLE_THEME_COBALT_ID;
+  app->theme_id = theme_id;
+  theme = sample_theme_build_(theme_id);
+  app->theme = theme;
+  if (app->ui) {
+    TimuiBorlandAppearance appearance =
+        timui_borland_appearance(app->args.ascii != 0);
+    if (app->run_supported) {
+      appearance.parts[TIMUI_BORLAND_PART_TITLE_ACTIVE].padding = 1;
+      appearance.parts[TIMUI_BORLAND_PART_TITLE_INACTIVE].padding = 1;
+    }
+    sample_theme_apply_appearance_(app, &theme, &appearance);
+    (void)timui_set_theme(app->ui, &theme);
+    if (timui_borland_style_install(&app->context, app->ui, &app->style, &theme,
+                                    &appearance, NULL, 1,
+                                    NULL) == TIMUI_BORLAND_OK &&
+        app->workbench) {
+      app->editor_config.style = app->style;
+      (void)sample_refresh_files_(app);
+    }
+    timui_request_redraw(app->ui);
+  } else {
+    TimuiBorlandAppearance appearance = app->style.appearance;
+    app->style.theme = theme;
+    sample_theme_apply_appearance_(app, &theme, &appearance);
+    app->style.appearance = appearance;
+  }
+}
+
 static FILE *sample_ed_config_open_(const char *mode) {
   const char *home = getenv("HOME");
   if (!home || !home[0])
@@ -842,9 +1261,12 @@ static void sample_ed_config_save_(SampleApp *app) {
   fp = sample_ed_config_open_("w");
   if (!fp)
     return;
-  fprintf(fp, "provider=%s\nendpoint=%s\nmodel=%s\nkey_env=%s\nborders=%d\n",
+  fprintf(fp,
+          "provider=%s\nendpoint=%s\nmodel=%s\nkey_env=%s\nborders=%d\n"
+          "theme=%s\ncrt=%d\n",
           app->ed.provider, app->ed.endpoint, app->ed.model, app->ed.key_env,
-          app->ed.show_borders ? 1 : 0);
+          app->ed.show_borders ? 1 : 0, sample_theme_name_(app->theme_id),
+          app->crt ? 1 : 0);
   fclose(fp);
 }
 
@@ -855,20 +1277,258 @@ static void sample_ed_config_load_(SampleApp *app) {
   char buf[512];
   while (fgets(buf, sizeof buf, fp)) {
     buf[strcspn(buf, "\r\n")] = '\0';
-    if (!strncmp(buf, "provider=", 9))
+    if (!strncmp(buf, "provider=", 9) && buf[9])
       (void)sample_copy_str_(app->ed.provider, sizeof app->ed.provider,
                              buf + 9);
-    else if (!strncmp(buf, "endpoint=", 9))
+    else if (!strncmp(buf, "endpoint=", 9) && buf[9])
       (void)sample_copy_str_(app->ed.endpoint, sizeof app->ed.endpoint,
                              buf + 9);
-    else if (!strncmp(buf, "model=", 6))
+    else if (!strncmp(buf, "model=", 6) && buf[6])
       (void)sample_copy_str_(app->ed.model, sizeof app->ed.model, buf + 6);
     else if (!strncmp(buf, "key_env=", 8))
       (void)sample_copy_str_(app->ed.key_env, sizeof app->ed.key_env, buf + 8);
     else if (!strncmp(buf, "borders=", 8))
       app->ed.show_borders = (buf[8] == '1' || buf[8] == 't' || buf[8] == 'y');
+    else if (!strncmp(buf, "theme=", 6)) {
+      const char *value = buf + 6;
+      if (!strcmp(value, "amber"))
+        app->theme_id = SAMPLE_THEME_AMBER_ID;
+      else if (!strcmp(value, "emerald") || !strcmp(value, "green"))
+        app->theme_id = SAMPLE_THEME_EMERALD_ID;
+      else if (!strcmp(value, "cobalt") || !strcmp(value, "borland"))
+        app->theme_id = SAMPLE_THEME_COBALT_ID;
+      /* Unknown schemes keep the current (Cobalt) scheme. */
+    } else if (!strncmp(buf, "crt=", 4))
+      app->crt = (buf[4] == '1' || buf[4] == 't' || buf[4] == 'y');
   }
   fclose(fp);
+}
+
+static void sample_theme_set_(SampleApp *app, int theme_id) {
+  char message[64];
+  int n;
+  if (!app)
+    return;
+  sample_theme_apply_(app, theme_id);
+  sample_ed_config_save_(app);
+  n = snprintf(message, sizeof message, "Colour scheme: %s",
+               sample_theme_name_(app->theme_id));
+  if (n > 0 && (size_t)n < sizeof message)
+    sample_message_(app, message, false);
+}
+
+static void sample_crt_toggle_(SampleApp *app) {
+  if (!app)
+    return;
+  app->crt = !app->crt;
+  sample_ed_config_save_(app);
+  sample_message_(app, app->crt ? "CRT scanlines on" : "CRT scanlines off",
+                  false);
+  if (app->ui)
+    timui_request_redraw(app->ui);
+}
+
+#define SAMPLE_UPLC_MAX_TEXT (1u * 1024u * 1024u)
+#define SAMPLE_UPLC_MAX_MAP (4u * 1024u * 1024u)
+
+static void sample_uplc_view_clear_(SampleApp *app) {
+  if (!app)
+    return;
+  free(app->uplc_view.text);
+  free(app->uplc_view.u2s);
+  memset(&app->uplc_view, 0, sizeof app->uplc_view);
+  app->uplc_view.sync_source = -1;
+  app->uplc_view.sync_row = -1;
+}
+
+static int sample_uplc_read_bounded_(const char *path, char **out,
+                                     size_t *len_out, size_t cap) {
+  FILE *fp = fopen(path, "rb");
+  char *buf;
+  size_t len = 0;
+  if (!fp)
+    return 0;
+  buf = (char *)malloc(cap + 2u);
+  if (!buf) {
+    (void)fclose(fp);
+    return 0;
+  }
+  while (len <= cap) {
+    size_t got = fread(buf + len, 1, cap + 1u - len, fp);
+    if (!got)
+      break;
+    len += got;
+  }
+  if (len <= cap && !ferror(fp)) {
+    buf[len] = '\0';
+    *out = buf;
+    *len_out = len;
+    (void)fclose(fp);
+    return 1;
+  }
+  free(buf);
+  (void)fclose(fp);
+  return 0;
+}
+
+/* Loads `<stem>.uplc` (<= 1 MiB) and `<stem>.uplc.map` (<= 4 MiB) for a
+ * just-built family source into the Inspector view. A missing or malformed
+ * map leaves every line unmapped and the view stale. */
+static int sample_uplc_view_load_(SampleApp *app, const char *source_path) {
+  const SampleLanguageProfile *lang;
+  char output[TURBO_C_PATH_BYTES + 32u], map_path[TURBO_C_PATH_BYTES + 40u];
+  char *text = NULL, *map = NULL;
+  size_t text_len = 0, map_len = 0, i;
+  int *u2s = NULL, lines, decoded = -1, n;
+  if (!app || !source_path)
+    return 0;
+  lang = sample_app_language_(app, source_path);
+  if (!sample_is_family_lang_(lang))
+    return 0;
+  sample_uplc_view_clear_(app);
+  if (!sample_compile_output_path_(lang, source_path, output, sizeof output))
+    return 0;
+  n = snprintf(map_path, sizeof map_path, "%s.map", output);
+  if (n < 0 || (size_t)n >= sizeof map_path)
+    return 0;
+  if (!sample_uplc_read_bounded_(output, &text, &text_len,
+                                 SAMPLE_UPLC_MAX_TEXT))
+    return 0;
+  lines = (int)sample_dock_count_lines_(text, text_len);
+  if (lines < 1)
+    lines = 1;
+  u2s = (int *)malloc(sizeof(int) * (size_t)lines);
+  if (!u2s) {
+    free(text);
+    return 0;
+  }
+  for (i = 0; i < (size_t)lines; ++i)
+    u2s[i] = -1;
+  if (sample_uplc_read_bounded_(map_path, &map, &map_len,
+                                SAMPLE_UPLC_MAX_MAP)) {
+    decoded = sample_uplc_map_decode_(map, map_len, u2s, (size_t)lines);
+    free(map);
+  }
+  n = snprintf(app->uplc_view.source_path, sizeof app->uplc_view.source_path,
+               "%s", source_path);
+  if (n < 0 || (size_t)n >= sizeof app->uplc_view.source_path) {
+    free(text);
+    free(u2s);
+    return 0;
+  }
+  app->uplc_view.text = text;
+  app->uplc_view.len = text_len;
+  app->uplc_view.u2s = u2s;
+  app->uplc_view.lines = lines;
+  app->uplc_view.stale = decoded < 0;
+  app->uplc_view.scroll = 0;
+  app->uplc_view.sync_source = -1;
+  app->uplc_view.sync_row = -1;
+  {
+    SampleFile *file = sample_file_by_path_(app, source_path);
+    TimuiBorlandTextSnapshot snap;
+    if (file && file->text &&
+        timui_borland_text_snapshot(file->text, &snap) == TIMUI_BORLAND_OK) {
+      app->uplc_view.doc_id = snap.document_id;
+      app->uplc_view.generation = snap.generation;
+      app->uplc_view.revision = snap.revision;
+    }
+  }
+  return 1;
+}
+
+/* First UPLC row for `source_line`, snapping up to the nearest mapped
+ * source line above it (comment lines cannot be mapped directly). */
+static int sample_uplc_s2u_above_(const SampleUplcView *view, int source_line) {
+  int s;
+  if (!view || !view->u2s)
+    return -1;
+  for (s = source_line; s >= 0; --s) {
+    int row = sample_uplc_map_s2u_(view->u2s, (size_t)view->lines, s);
+    if (row >= 0)
+      return row;
+  }
+  return -1;
+}
+
+/* Per-frame Inspector upkeep: edits mark the view stale, and while the
+ * pane is open the editor caret line drives the UPLC highlight + scroll. */
+static void sample_uplc_poll_(SampleApp *app) {
+  SampleUplcView *view;
+  SampleFile *file;
+  if (!app || !app->uplc_view.text)
+    return;
+  view = &app->uplc_view;
+  file = sample_file_by_path_(app, view->source_path);
+  if (file && file->text) {
+    TimuiBorlandTextSnapshot snap;
+    if (timui_borland_text_snapshot(file->text, &snap) == TIMUI_BORLAND_OK &&
+        view->doc_id &&
+        (snap.document_id != view->doc_id ||
+         snap.generation != view->generation ||
+         snap.revision != view->revision))
+      view->stale = true;
+  }
+  if (!app->dock_right || app->right_pane != SAMPLE_RIGHT_UPLC || app->modal)
+    return;
+  {
+    SampleModel model;
+    size_t line1;
+    int src0, row, rows;
+    if (!sample_model_(app, &model))
+      return;
+    line1 = sample_active_cursor_line1_(app, &model, NULL);
+    if (!line1)
+      return;
+    src0 = (int)line1 - 1;
+    row = sample_uplc_s2u_above_(view, src0);
+    view->sync_source = src0;
+    view->sync_row = row;
+    if (row < 0)
+      return;
+    rows = sample_uplc_body_rows_(app->dock_layout.right.pane);
+    if (rows < 1)
+      rows = 1;
+    if (row < view->scroll)
+      view->scroll = row;
+    else if (row >= view->scroll + rows)
+      view->scroll = row - rows + 1;
+    if (view->scroll < 0)
+      view->scroll = 0;
+  }
+}
+
+/* Click sync: move the editor caret to the 1-based source line mapped
+ * from the clicked UPLC row. */
+static void sample_uplc_jump_(SampleApp *app, int source_line0) {
+  SampleModel model;
+  SampleFile *file = NULL;
+  TimuiBorlandWorkbenchEditorView *view;
+  TimuiBorlandTextSnapshot snap;
+  size_t ls = 0, le = 0, lde = 0;
+  if (!app || source_line0 < 0 || !app->workbench)
+    return;
+  if (!sample_model_(app, &model))
+    return;
+  view = sample_active_editor_view_(app, &model, &file, NULL);
+  if (!view || !file || !file->text)
+    return;
+  if (timui_borland_text_snapshot(file->text, &snap) != TIMUI_BORLAND_OK ||
+      !snap.line_count)
+    return;
+  if ((size_t)source_line0 >= snap.line_count)
+    source_line0 = (int)snap.line_count - 1;
+  if (timui_borland_text_line(&snap, (size_t)source_line0, &ls, &le, &lde) !=
+          TIMUI_BORLAND_OK ||
+      ls > snap.length)
+    return;
+  sample_editor_reveal_offset_(app, view, &snap, ls);
+  (void)timui_borland_workbench_editor_replace(app->workbench, &model.value);
+  app->uplc_view.sync_source = source_line0;
+  app->uplc_view.sync_row = sample_uplc_map_s2u_(
+      app->uplc_view.u2s, (size_t)app->uplc_view.lines, source_line0);
+  if (app->ui)
+    timui_request_redraw(app->ui);
 }
 
 /* Check-mode persistence lives in its own file next to ed.conf, never
@@ -921,6 +1581,8 @@ static void sample_check_set_(SampleApp *app, int mode) {
     return;
   app->check_mode = mode == SAMPLE_CHECK_UNCHECKED ? SAMPLE_CHECK_UNCHECKED
                                                    : SAMPLE_CHECK_CHECKED;
+  if (app->uplc_view.text)
+    app->uplc_view.stale = true;
   sample_check_mode_save_(app);
   sample_message_(app,
                   app->check_mode == SAMPLE_CHECK_UNCHECKED
@@ -964,6 +1626,7 @@ static void sample_ed_init_(SampleApp *app) {
                          k && k[0] ? k : SAMPLE_ED_DEFAULT_KEY_ENV);
   if (app->run_supported)
     sample_ed_config_load_(app);
+  sample_theme_apply_(app, app->theme_id);
 }
 
 static void sample_console_push_(SampleApp *app, const char *sender,
@@ -1161,7 +1824,8 @@ static bool sample_ed_start_query_(SampleApp *app, const SampleModel *model,
       "ISO C11 5.1.2.2.3, `int main(void) {}` implicitly returns 0 with 0 "
       "warnings.\n"
       "- KEYS: Alt-F9 Compile, Ctrl-F9 Run, F2 Save, F3 Open, F5 Zoom, F6 "
-      "Next, F10 Menu, Alt-G Def, Alt-I Hover, Alt-O Outline, "
+      "Next, F10 Menu, Alt-G Def, Alt-I Hover, Alt-Shift-O Outline, "
+      "Alt-O Options, Alt-U UPLC Inspector, "
       "Ctrl-Space Complete (kitty-keyboard only; the LSP menu's Complete "
       "Symbol works everywhere), Alt-. Quick Fix, Ctrl-F8 Breakpoint, "
       "F7/F8/F4 Debug, Alt-0 Workspace ([<-]), Alt-1 Ed ([->]), Alt-A Ask "
@@ -1615,7 +2279,19 @@ static void sample_ed_input_handle_(SampleApp *app, TimuiFrame *frame) {
       if (ev.as.mouse.wheel_y != 0 && app->dock_right &&
           sample_rect_contains_(pane, ev.as.mouse.x, ev.as.mouse.y)) {
         (void)timui_frame_event_claim(frame, events[i].token);
-        sample_ed_scroll_by_(app, -ev.as.mouse.wheel_y * 2);
+        if (app->right_pane == SAMPLE_RIGHT_UPLC) {
+          int max_scroll =
+              app->uplc_view.lines > 0
+                  ? app->uplc_view.lines - sample_uplc_body_rows_(pane)
+                  : 0;
+          app->uplc_view.scroll -= ev.as.mouse.wheel_y * 2;
+          if (app->uplc_view.scroll < 0)
+            app->uplc_view.scroll = 0;
+          if (app->uplc_view.scroll > max_scroll)
+            app->uplc_view.scroll = max_scroll;
+        } else {
+          sample_ed_scroll_by_(app, -ev.as.mouse.wheel_y * 2);
+        }
         timui_request_redraw(app->ui);
         continue;
       }
@@ -1666,6 +2342,22 @@ static void sample_ed_input_handle_(SampleApp *app, TimuiFrame *frame) {
           }
           if (app->run_supported && app->ui)
             timui_full_redraw(app->ui);
+          timui_request_redraw(app->ui);
+          continue;
+        }
+        if (app->right_pane == SAMPLE_RIGHT_UPLC && app->dock_right &&
+            ev.as.mouse.button == 0 &&
+            sample_rect_contains_(pane, ev.as.mouse.x, ev.as.mouse.y)) {
+          int row_rel = ev.as.mouse.y - (pane.y + 2);
+          int rows = sample_uplc_body_rows_(pane);
+          (void)timui_frame_event_claim(frame, events[i].token);
+          app->ed.input_focused = false;
+          if (app->uplc_view.text && row_rel >= 0 && row_rel < rows) {
+            int row = app->uplc_view.scroll + row_rel;
+            if (row >= 0 && row < app->uplc_view.lines && app->uplc_view.u2s &&
+                app->uplc_view.u2s[row] >= 0)
+              sample_uplc_jump_(app, app->uplc_view.u2s[row]);
+          }
           timui_request_redraw(app->ui);
           continue;
         }

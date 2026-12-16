@@ -380,8 +380,14 @@ static int sample_save_(SampleApp *app,
           turbo_c_job_start_verb_(&app->job, cc, cflags, lang->run_verb,
                                   file->path, NULL, options, timui_now_ms());
     } else if (family) {
+      const char *compile_flags = sample_compile_flags_(
+          app, lang, sample_lang_cflags_(lang), eff_flags, sizeof eff_flags);
+      if (!compile_flags) {
+        sample_message_(app, "Flags too long", true);
+        return 1;
+      }
       if (sample_compile_output_path_(lang, file->path, output, sizeof output))
-        launch = turbo_c_job_start_verb_(&app->job, cc, cflags,
+        launch = turbo_c_job_start_verb_(&app->job, cc, compile_flags,
                                          lang->compile_verb, file->path, output,
                                          options, timui_now_ms());
     } else {
@@ -578,6 +584,19 @@ static int sample_check_command_(SampleApp *app, SampleModel *model,
                                : SAMPLE_CHECK_UNCHECKED);
   return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
 }
+static int sample_theme_command_(SampleApp *app, SampleModel *model,
+                                 const TimuiBorlandWorkbenchAction *action) {
+  uint64_t cmd = action->request.command_id;
+  if (cmd == SAMPLE_THEME_COBALT)
+    sample_theme_set_(app, SAMPLE_THEME_COBALT_ID);
+  else if (cmd == SAMPLE_THEME_AMBER)
+    sample_theme_set_(app, SAMPLE_THEME_AMBER_ID);
+  else if (cmd == SAMPLE_THEME_EMERALD)
+    sample_theme_set_(app, SAMPLE_THEME_EMERALD_ID);
+  else if (cmd == SAMPLE_CRT_TOGGLE)
+    sample_crt_toggle_(app);
+  return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
+}
 static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
   TimuiBorlandWorkbenchOwnedAction *owned = NULL;
   while (timui_borland_workbench_outbox_pop(box, &owned) == TIMUI_BORLAND_OK) {
@@ -651,6 +670,10 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
                      {SAMPLE_DBG_BREAKPOINT, sample_dbg_breakpoint_toggle_},
                      {SAMPLE_REOPEN, sample_reopen_},
                      {SAMPLE_EXPORT_BUNDLE, sample_export_bundle_},
+                     {SAMPLE_THEME_COBALT, sample_theme_command_},
+                     {SAMPLE_THEME_AMBER, sample_theme_command_},
+                     {SAMPLE_THEME_EMERALD, sample_theme_command_},
+                     {SAMPLE_CRT_TOGGLE, sample_theme_command_},
                      {SAMPLE_HANDOFF_IMPORT, sample_handoff_import_cmd_}};
         for (size_t i = 0; i < sizeof(kCmds) / sizeof(kCmds[0]); ++i)
           if (kCmds[i].id == cmd) {

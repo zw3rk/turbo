@@ -17,7 +17,7 @@ body { background: #000; }
   min-height: 340px;
   display: flex; flex-direction: column; overflow: hidden;
   border: 1px solid #111214; border-radius: 10px;
-  background: #0000aa; box-shadow: 0 24px 70px #0009, 0 2px 5px #0007;
+  background: var(--turbo-desk, #0000aa); box-shadow: 0 24px 70px #0009, 0 2px 5px #0007;
 }
 .titlebar {
   flex: 0 0 34px; display: flex; align-items: center; gap: 10px;
@@ -65,10 +65,15 @@ body { background: #000; }
 .session-note.is-warning { color: #fff4d6; background: #684000; border-bottom: 1px solid #d09b37; }
 .screen {
   flex: 1 1 auto; min-height: 0; position: relative; overflow: auto;
-  background: #0000aa; outline: none;
+  background: var(--turbo-desk, #0000aa); outline: none;
 }
 .screen:focus-within { box-shadow: inset 0 0 0 2px #70b7ff; }
-canvas { display: block; background: #0000aa; image-rendering: auto; }
+.screen.crt::after {
+  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  mix-blend-mode: multiply;
+  background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0 2px, rgba(0,0,0,.28) 2px 3px);
+}
+canvas { display: block; background: var(--turbo-desk, #0000aa); image-rendering: auto; }
 .input-proxy {
   position: fixed; z-index: 2; width: 2px; height: 1.2em; padding: 0;
   border: 0; outline: 0; opacity: .015; overflow: hidden; resize: none;
@@ -78,7 +83,7 @@ canvas { display: block; background: #0000aa; image-rendering: auto; }
 .status {
   position: absolute; inset: 0; display: grid; place-content: center; gap: 8px;
   padding: 24px; color: #fff; text-align: center; font: 14px/1.5 -apple-system, sans-serif;
-  background: #0000aa;
+  background: var(--turbo-desk, #0000aa);
 }
 .status[hidden] { display: none; }
 .status.notice { inset: auto 12px 12px; display: block; padding: 9px 12px; border: 1px solid #777; border-radius: 5px; background: #17175f; }

@@ -109,10 +109,10 @@ class Events {
   dispatch(event) { for (const listener of [...this.listeners]) listener(event); }
 }
 
-const preferences = Object.freeze({ provider: "local", endpoint: "https://example.test", model: "m1", borders: true });
+const preferences = Object.freeze({ provider: "local", endpoint: "https://example.test", model: "m1", borders: true, theme: "cobalt", crt: false });
 const record = value => JSON.stringify({ version: 1, settings: value });
-const config = ({ keyEnv = "", provider = "local", endpoint = "https://example.test", model = "m1", borders = 1 } = {}) =>
-  `provider=${provider}\nendpoint=${endpoint}\nmodel=${model}\n${keyEnv ? `key_env=${keyEnv}\n` : ""}borders=${borders}\n`;
+const config = ({ keyEnv = "", provider = "local", endpoint = "https://example.test", model = "m1", borders = 1, theme = "cobalt", crt = 0 } = {}) =>
+  `provider=${provider}\nendpoint=${endpoint}\nmodel=${model}\n${keyEnv ? `key_env=${keyEnv}\n` : ""}borders=${borders}\ntheme=${theme}\ncrt=${crt}\n`;
 const open = (FS, storage = new MemoryStorage(), extra = {}) =>
   openSettingsStorage({ FS, storage, eventTarget: new Events(), ...extra });
 
@@ -131,7 +131,7 @@ test("restore allowlisted preferences and keep key_env only in live MEMFS", () =
   }));
   assert.deepEqual(JSON.parse(storage.value), {
     version: 1,
-    settings: { provider: "remote", endpoint: "https://next.test", model: "m2", borders: false },
+    settings: { provider: "remote", endpoint: "https://next.test", model: "m2", borders: false, theme: "cobalt", crt: false },
   });
   assert.equal(storage.value.includes("NEW_SECRET"), false);
   assert.equal(controller.status.message.includes("NEW_SECRET"), false);
@@ -373,7 +373,7 @@ test("the latest explicit save wins after an active-session storage event", () =
   });
   FS.writeFile(ED_CONFIG_PATH, config({ provider: "explicit", model: "chosen" }));
   assert.deepEqual(JSON.parse(storage.value).settings, {
-    provider: "explicit", endpoint: "https://example.test", model: "chosen", borders: true,
+    provider: "explicit", endpoint: "https://example.test", model: "chosen", borders: true, theme: "cobalt", crt: false,
   });
   controller.dispose();
 });
@@ -389,5 +389,58 @@ test("relative write and rename hooks identify the exact config path", () => {
   FS.writeFile("temporary.conf", config({ provider: "renamed" }));
   FS.rename("temporary.conf", "ed.conf");
   assert.equal(JSON.parse(storage.value).settings.provider, "renamed");
+  controller.dispose();
+});
+
+test("theme and crt round-trip through the record and ed.conf", () => {
+  const FS = new MemoryFS();
+  FS.seed(ED_CONFIG_PATH, config());
+  const storage = new MemoryStorage();
+  storage.value = record({ ...preferences, theme: "emerald", crt: true });
+  const controller = open(FS, storage);
+  assert.equal(controller.status.kind, "persistent");
+  assert.equal(FS.text(ED_CONFIG_PATH), config({ theme: "emerald", crt: 1 }));
+  FS.writeFile(ED_CONFIG_PATH, config({ theme: "amber", crt: 0 }));
+  assert.deepEqual(JSON.parse(storage.value).settings, {
+    ...preferences, theme: "amber", crt: false,
+  });
+  controller.dispose();
+});
+
+test("invalid theme values are rejected in records and config files", () => {
+  for (const raw of [
+    record({ ...preferences, theme: "foo" }),
+    record({ ...preferences, theme: "borland" }),
+    record({ ...preferences, crt: "yes" }),
+  ]) {
+    const FS = new MemoryFS();
+    FS.seed(ED_CONFIG_PATH, config());
+    const storage = new MemoryStorage();
+    storage.value = raw;
+    const controller = open(FS, storage);
+    assert.equal(FS.text(ED_CONFIG_PATH), config(), "invalid record leaves MEMFS untouched");
+    assert.equal(controller.status.kind, "error");
+    controller.dispose();
+  }
+  const FS = new MemoryFS();
+  FS.seed(ED_CONFIG_PATH, config());
+  const storage = new MemoryStorage();
+  const controller = open(FS, storage);
+  FS.writeFile(ED_CONFIG_PATH, config({ theme: "foo" }));
+  assert.equal(storage.value, null, "theme=foo config is never persisted");
+  assert.equal(controller.status.kind, "error");
+  controller.dispose();
+});
+
+test("legacy records and configs without theme/crt default to cobalt/off", () => {
+  const FS = new MemoryFS();
+  const legacy = { provider: "local", endpoint: "https://example.test", model: "m1", borders: true };
+  FS.seed(ED_CONFIG_PATH, "provider=local\nendpoint=https://example.test\nmodel=m1\nborders=1\n");
+  const storage = new MemoryStorage();
+  storage.value = record(legacy);
+  const controller = open(FS, storage);
+  assert.equal(FS.text(ED_CONFIG_PATH), config());
+  FS.writeFile(ED_CONFIG_PATH, config({ provider: "next" }));
+  assert.deepEqual(JSON.parse(storage.value).settings, { ...legacy, provider: "next", theme: "cobalt", crt: false });
   controller.dispose();
 });

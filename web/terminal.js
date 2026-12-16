@@ -10,7 +10,7 @@ import { openWorkspaceStorage } from "./storage.js?v=20261020.10";
 import { createTerminalLinks } from "./links.js?v=20261023.1";
 import { openSettingsStorage, ED_CONFIG_PATH } from "./settings.js?v=20261020.10";
 import { createWebSession } from "../runtime/session.js?v=20261023.1";
-import { migrateCabolWorkspace, readMeta, applyMetaBreakpoints, readBreakpointsFromC } from "./cabol_workspace.js?v=20261020.10";
+import { migrateCabolWorkspace, readMeta, applyMetaBreakpoints, readBreakpointsFromC, normalizeThemeId } from "./cabol_workspace.js?v=20261020.10";
 import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest } from "./cabol_tools.js?v=20261020.10";
 import { bundleZipFor, downloadBlob, slugOf } from "./cabol_bundle.js?v=20261020.10";
 
@@ -77,11 +77,14 @@ let activeLang = testMode ? "c"
   : normalizeLang(new URLSearchParams(location.search).get("lang"))
     || normalizeLang(turboPrefs.activeLang) || "cabol";
 let checkUnchecked = turboPrefs.checkMode === "unchecked";
+let turboTheme = normalizeThemeId(turboPrefs.theme) || "cobalt";
+let themeState = -1;
+const THEME_NAMES = ["cobalt", "amber", "emerald"];
 function saveTurboPrefs() {
   try {
     globalThis.localStorage?.setItem(TURBO_PREFS_KEY, JSON.stringify({
       version: 1, activeLang,
-      checkMode: checkUnchecked ? "unchecked" : "checked", theme: "borland",
+      checkMode: checkUnchecked ? "unchecked" : "checked", theme: turboTheme,
     }));
   } catch { /* Preferences are best-effort in private sessions. */ }
 }
@@ -202,7 +205,7 @@ async function loadModule({ loadClassicScript }) {
   const moduleInstance = await globalThis.TurboC(wasmBinary
     ? { wasmBinary }
     : { locateFile: file => assetURL(file) });
-  for (const name of ["_turbo_c_start", "_turbo_c_start_ex", "_turbo_c_get_check_mode", "_turbo_c_set_metrics", "_turbo_c_tool_request", "_turbo_c_tool_result", "_turbo_c_set_breakpoints", "_turbo_c_get_breakpoints", "_turbo_c_frame", "_turbo_c_input", "_turbo_c_resize", "_turbo_c_snapshot", "_turbo_c_stop", "_malloc", "_free", "stringToNewUTF8"]) {
+  for (const name of ["_turbo_c_start", "_turbo_c_start_ex", "_turbo_c_get_check_mode", "_turbo_c_get_theme_state", "_turbo_c_set_metrics", "_turbo_c_tool_request", "_turbo_c_tool_result", "_turbo_c_set_breakpoints", "_turbo_c_get_breakpoints", "_turbo_c_frame", "_turbo_c_input", "_turbo_c_resize", "_turbo_c_snapshot", "_turbo_c_stop", "_malloc", "_free", "stringToNewUTF8"]) {
     if (typeof moduleInstance[name] !== "function") throw new Error(`The preview module is missing ${name}.`);
   }
   if (!moduleInstance.FS) throw new Error("The preview module is missing local file support. Rebuild the preview and reload.");
@@ -280,6 +283,20 @@ function publish(frame) {
       if (unchecked !== checkUnchecked) { checkUnchecked = unchecked; saveTurboPrefs(); }
     }
   } catch { /* A missing probe export must not break frame publication. */ }
+  try {
+    const state = session.module?._turbo_c_get_theme_state?.(session.handle);
+    if (Number.isInteger(state) && state >= 0) {
+      const name = THEME_NAMES[state & 3] || "cobalt";
+      if (state !== themeState) {
+        themeState = state;
+        if (name !== turboTheme) { turboTheme = name; saveTurboPrefs(); }
+      }
+      screen.classList.toggle("crt", Boolean(state & 4));
+    }
+  } catch { /* Theme-state sync must not break frame publication. */ }
+  if (frame && Number.isInteger(frame.defaultBg) && frame.defaultBg >= 0 && frame.defaultBg < 0x1000000) {
+    screen.style.setProperty("--turbo-desk", `#${frame.defaultBg.toString(16).padStart(6, "0")}`);
+  }
   if (testMode) testFrame = frame;
   pollTools();
   renderer.accept(frame);
@@ -315,6 +332,8 @@ function exposeTestProbe() {
     geometry: { enumerable: true, get: () => renderer?.acceptedSize ?? null },
     lang: { enumerable: true, get: () => activeLang },
     checkMode: { enumerable: true, get: () => checkUnchecked ? "unchecked" : "checked" },
+    theme: { enumerable: true, get: () => turboTheme },
+    crt: { enumerable: true, get: () => Boolean(themeState & 4) },
     snapshotGeneration: { enumerable: true, get: () => session.snapshotGeneration },
     cursor: { enumerable: true, get: () => {
       if (!testFrame || !session.ready || !renderer.mappingReady) return null;
@@ -371,7 +390,7 @@ session = createWebSession({
   app: {
     exports: {
       start: "_turbo_c_start", start_ex: "_turbo_c_start_ex",
-      get_check_mode: "_turbo_c_get_check_mode", set_metrics: "_turbo_c_set_metrics",
+      get_check_mode: "_turbo_c_get_check_mode", get_theme_state: "_turbo_c_get_theme_state", set_metrics: "_turbo_c_set_metrics",
       tool_request: "_turbo_c_tool_request", tool_result: "_turbo_c_tool_result",
       set_breakpoints: "_turbo_c_set_breakpoints", get_breakpoints: "_turbo_c_get_breakpoints",
       string_to_utf8: "stringToNewUTF8",

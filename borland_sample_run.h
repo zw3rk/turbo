@@ -5,13 +5,15 @@
 #ifndef TIMUI_BORLAND_SAMPLE_RUN_H
 #define TIMUI_BORLAND_SAMPLE_RUN_H
 static int sample_ui_attach_(SampleApp *app) {
-  TimuiTheme theme = timui_borland_theme();
+  TimuiTheme theme = sample_theme_build_(app->theme_id);
   TimuiBorlandAppearance appearance = timui_borland_appearance(app->args.ascii);
   TimuiResult result;
   if (app->run_supported) {
     appearance.parts[TIMUI_BORLAND_PART_TITLE_ACTIVE].padding = 1;
     appearance.parts[TIMUI_BORLAND_PART_TITLE_INACTIVE].padding = 1;
   }
+  sample_theme_apply_appearance_(app, &theme, &appearance);
+  app->theme = theme;
   result = app->ui ? TIMUI_OK : TIMUI_ERR_INVALID_ARGUMENT;
   if (result != TIMUI_OK ||
       timui_routed_input_configure(app->ui, true) != TIMUI_OK ||

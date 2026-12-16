@@ -415,7 +415,7 @@ static int turbo_c_web_pack_(TurboCWebSession *session, TimuiCellBuffer *buffer,
   snapshot->descriptor[9] = (uint32_t)(int32_t)cursor_x;
   snapshot->descriptor[10] = (uint32_t)(int32_t)cursor_y;
   snapshot->descriptor[11] = cursor_visible ? 1u : 0u;
-  theme = timui_borland_theme();
+  theme = session->app ? session->app->theme : timui_borland_theme();
   snapshot->descriptor[12] = theme.slots[TIMUI_SLOT_TEXT].fg;
   snapshot->descriptor[13] = theme.slots[TIMUI_SLOT_TEXT].bg;
   snapshot->descriptor[15] = (uint32_t)snapshot->link_count;
@@ -739,6 +739,9 @@ uintptr_t turbo_c_start_ex(int cols, int rows, const char *lang,
         TIMUI_BORLAND_OK)
       goto failed;
   }
+  /* ed.conf only loads inside sample_create_in_ (after the first attach),
+   * so re-apply the persisted scheme + CRT preference now. */
+  sample_theme_apply_(app, app->theme_id);
   timui_full_redraw(app->ui);
   app->pre_end_capture = turbo_c_web_capture_;
   app->pre_end_capture_userdata = session;
@@ -934,6 +937,13 @@ int turbo_c_get_check_mode(uintptr_t handle) {
   if (!session || session->stopped || !session->app)
     return -1;
   return session->app->check_mode == SAMPLE_CHECK_UNCHECKED ? 1 : 0;
+}
+
+int turbo_c_get_theme_state(uintptr_t handle) {
+  TurboCWebSession *session = turbo_c_web_session_(handle);
+  if (!session || session->stopped || !session->app)
+    return -1;
+  return (session->app->theme_id & 3) | (session->app->crt ? 4 : 0);
 }
 
 const char *turbo_c_tool_request(uintptr_t handle) {

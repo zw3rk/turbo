@@ -15,6 +15,16 @@ export const MIGRATED_WORKSPACE_KEY = "cabol-turbo-workspace-v1.migrated";
 export const WORKSPACE_V1_KEY = "timui.turbo-c.workspace.v1";
 export const META_KEY = "cabol-turbo-meta-v1";
 export const WORKSPACE_ROOT = "/workspace";
+// Must match SETTINGS_STORAGE_KEY in settings.js.
+export const SETTINGS_V1_KEY = "timui.turbo-c.settings.v1";
+
+// Prototype scheme ids map onto the §9 scheme names.
+export function normalizeThemeId(value) {
+  if (value === "borland") return "cobalt";
+  if (value === "green") return "emerald";
+  if (value === "cobalt" || value === "amber" || value === "emerald") return value;
+  return null;
+}
 export const MAX_FILES = 64;
 export const MAX_FILE_BYTES = 1024 * 1024;
 export const MAX_TOTAL_BYTES = 2 * 1024 * 1024;
@@ -72,7 +82,7 @@ export function buildMetaRecord(workspace) {
 }
 
 export function migrateCabolWorkspace({ storage = defaultStorage(), onNote = () => {} } = {}) {
-  const result = { migrated: false, count: 0, overflow: [], note: null };
+  const result = { migrated: false, count: 0, overflow: [], note: null, theme: null, crt: false };
   if (!storage || typeof storage.getItem !== "function") return result;
   let raw, existing;
   try {
@@ -116,6 +126,24 @@ export function migrateCabolWorkspace({ storage = defaultStorage(), onNote = () 
   }
   const meta = buildMetaRecord(workspace);
   try { storage.setItem(META_KEY, JSON.stringify(meta)); } catch { /* Sidecar is best-effort. */ }
+  // Carry the prototype scheme/CRT choice into the settings record (only
+  // when no settings record exists yet; an existing record wins). Empty
+  // Ed fields keep the C defaults on load.
+  const mappedTheme = normalizeThemeId(workspace.theme);
+  result.theme = mappedTheme;
+  result.crt = workspace.crt === true;
+  if ((mappedTheme || typeof workspace.crt === "boolean") &&
+      !storage.getItem(SETTINGS_V1_KEY)) {
+    try {
+      storage.setItem(SETTINGS_V1_KEY, JSON.stringify({
+        version: 1,
+        settings: {
+          provider: "", endpoint: "", model: "", borders: false,
+          theme: mappedTheme || "cobalt", crt: workspace.crt === true,
+        },
+      }));
+    } catch { /* Settings migration is best-effort. */ }
+  }
   result.migrated = true;
   result.count = deduped.length;
   if (result.overflow.length) {

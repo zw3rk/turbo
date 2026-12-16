@@ -7,7 +7,8 @@ export const ED_CONFIG_PATH = "/home/web_user/.config/timui/ed.conf";
 const MAX_RECORD_CHARS = 2048;
 const MAX_CONFIG_BYTES = 4096;
 const PARENT_DIRS = ["/home", "/home/web_user", "/home/web_user/.config", "/home/web_user/.config/timui"];
-const FIELDS = Object.freeze(["provider", "endpoint", "model", "borders"]);
+const FIELDS = Object.freeze(["provider", "endpoint", "model", "borders", "theme", "crt"]);
+const THEMES = Object.freeze(["cobalt", "amber", "emerald"]);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
@@ -38,10 +39,15 @@ function validString(value, maxBytes) {
 }
 
 function validateSettings(value) {
+  /* theme/crt are optional in older records and default to cobalt/off;
+   * when present they must be a known scheme and a boolean. */
   if (!value || typeof value !== "object" || Array.isArray(value) ||
-      Object.keys(value).length !== FIELDS.length || Object.keys(value).some(key => !FIELDS.includes(key)) ||
+      Object.keys(value).some(key => !FIELDS.includes(key)) ||
+      !["provider", "endpoint", "model", "borders"].every(key => Object.hasOwn(value, key)) ||
       !validString(value.provider, 31) || !validString(value.endpoint, 255) ||
-      !validString(value.model, 127) || typeof value.borders !== "boolean") {
+      !validString(value.model, 127) || typeof value.borders !== "boolean" ||
+      (Object.hasOwn(value, "theme") && !THEMES.includes(value.theme)) ||
+      (Object.hasOwn(value, "crt") && typeof value.crt !== "boolean")) {
     throw new Error("Saved Ed preferences have an invalid format.");
   }
   return {
@@ -49,6 +55,8 @@ function validateSettings(value) {
     endpoint: value.endpoint,
     model: value.model,
     borders: value.borders,
+    theme: Object.hasOwn(value, "theme") ? value.theme : "cobalt",
+    crt: Object.hasOwn(value, "crt") ? value.crt : false,
   };
 }
 
@@ -142,11 +150,21 @@ function parseConfig(raw) {
       values[key] = trimmed.slice(prefix.length);
     }
   }
-  if (!FIELDS.every(key => Object.hasOwn(values, key))) throw new Error("Ed preferences file is incomplete.");
+  if (!["provider", "endpoint", "model", "borders"].every(key => Object.hasOwn(values, key))) throw new Error("Ed preferences file is incomplete.");
   if (values.borders !== "0" && values.borders !== "1" && values.borders !== "true" && values.borders !== "false") {
     throw new Error("Ed preferences file has an invalid borders setting.");
   }
-  return validateSettings({ ...values, borders: values.borders === "1" || values.borders === "true" });
+  if (Object.hasOwn(values, "theme") && !THEMES.includes(values.theme)) {
+    throw new Error("Ed preferences file has an invalid theme setting.");
+  }
+  if (Object.hasOwn(values, "crt") && values.crt !== "0" && values.crt !== "1" && values.crt !== "true" && values.crt !== "false") {
+    throw new Error("Ed preferences file has an invalid crt setting.");
+  }
+  return validateSettings({
+    ...values,
+    borders: values.borders === "1" || values.borders === "true",
+    crt: values.crt === "1" || values.crt === "true",
+  });
 }
 
 function sessionKeyEnv(FS) {
@@ -167,6 +185,8 @@ function renderConfig(settings, keyEnv) {
   ];
   if (typeof keyEnv === "string") lines.push(`key_env=${keyEnv}`);
   lines.push(`borders=${settings.borders ? 1 : 0}`);
+  lines.push(`theme=${settings.theme}`);
+  lines.push(`crt=${settings.crt ? 1 : 0}`);
   return `${lines.join("\n")}\n`;
 }
 

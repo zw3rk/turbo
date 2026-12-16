@@ -679,6 +679,39 @@ static void cabol_check_mode_and_metrics_(const char *fake) {
   assert(count >= 3u);
   assert(!cabol_line_eq_(lines, count, kToken));
 
+  /* Family Make passes --source-map (§10): Checked keeps the language
+   * flags plus exactly one --source-map token; Unchecked appends it after
+   * the --unchecked token. Real argv carries it to the fake compiler. */
+  g_app->check_mode = SAMPLE_CHECK_CHECKED;
+  effective = sample_compile_flags_(g_app, lang, cflags, eff, sizeof eff);
+  assert(effective == eff);
+  assert(!strcmp(eff, "--tx-signer alice --source-map"));
+  g_app->check_mode = SAMPLE_CHECK_UNCHECKED;
+  effective = sample_compile_flags_(g_app, lang, cflags, eff, sizeof eff);
+  assert(effective == eff);
+  assert(!strcmp(eff, "--tx-signer alice "
+                      "--unchecked=ledger-context,fault-guards,purpose,"
+                      "payload-shape,purpose-tag,scriptinfo-payload,"
+                      "txinfo-arity,txoutref-walk,field-kinds "
+                      "--source-map"));
+  occurrences = 0;
+  for (i = 0; eff[i]; ++i)
+    if (!strncmp(eff + i, "--source-map", 12u))
+      ++occurrences;
+  assert(occurrences == 1u);
+  {
+    char tiny[8];
+    assert(sample_compile_flags_(g_app, lang, cflags, tiny, sizeof tiny) ==
+           NULL);
+  }
+  assert(turbo_c_job_start_verb_(&job, sample_lang_compiler_(lang), effective,
+                                 lang->compile_verb, src, out, options,
+                                 timui_now_ms()) == TURBO_C_OK);
+  cabol_run_job_(&job);
+  count = cabol_record_lines_(record, lines, 32);
+  assert(cabol_line_eq_(lines, count, "--source-map"));
+  g_app->check_mode = SAMPLE_CHECK_CHECKED;
+
   /* CLI flags parse into BorlandSampleArgs. */
   {
     BorlandSampleArgs args;
@@ -750,13 +783,19 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: %s <fake-compiler>\n", argv[0]);
     return 2;
   }
-  /* Existing language indices 0..3 untouched; family appended at 4..8. */
+  /* Existing language indices 0..3 untouched; family appended at 4..8,
+   * UPLC display profile appended at 9. */
   assert(!strcmp(sample_all_languages_[0]->name, "C11"));
   assert(!strcmp(sample_all_languages_[1]->name, "Haskell"));
   assert(!strcmp(sample_all_languages_[2]->name, "Scheme"));
   assert(!strcmp(sample_all_languages_[3]->name, "Prolog"));
   assert(sizeof(sample_all_languages_) / sizeof(sample_all_languages_[0]) ==
-         9u);
+         10u);
+  assert(!strcmp(sample_all_languages_[9]->name, "UPLC"));
+  assert(sample_all_languages_[9]->compile_verb == NULL);
+  assert(
+      sample_language_matches_path_(sample_all_languages_[9], "contract.uplc"));
+  assert(sample_language_by_name_("uplc") == sample_all_languages_[9]);
   assert(sample_native_keys_ != NULL && sample_native_step_ != NULL);
 
   fd = mkstemp(path);

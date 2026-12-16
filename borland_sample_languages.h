@@ -1967,6 +1967,94 @@ static const SampleStdDoc sample_karda_docs_[] = {
     {"@", "xs @ i — At / index"},
     {"%", "%[n] — Take n (dyadic)"}};
 
+/* =========================================================================
+ * 5e2. UPLC PROFILE (compiled term text; Inspector highlighting, §10)
+ * ========================================================================= */
+
+static const char *const sample_uplc_extensions_[] = {".uplc", NULL};
+static const char *const sample_uplc_aliases_[] = {"uplc", "UPLC", NULL};
+static const char *const sample_uplc_keywords_[] = {
+    "program", "lam",   "delay", "force", "builtin",
+    "con",     "error", "case",  "constr"};
+static const char *const sample_uplc_types_[] = {
+    "integer", "bytestring", "string", "unit",  "bool",
+    "data",    "list",       "pair",   "array", "value"};
+
+static size_t sample_uplc_lex_step_(const char *p, size_t len, size_t off,
+                                    bool first_nonblank, bool preceded_by_ws,
+                                    void *state, TimuiBorlandSyntaxRole *role) {
+  unsigned char c = (unsigned char)p[off];
+  (void)first_nonblank;
+  (void)preceded_by_ws;
+  (void)state;
+  if (c == '"') {
+    *role = TIMUI_BORLAND_SYNTAX_STRING;
+    return sample_lex_quoted_(p, len, off, '"');
+  }
+  if (c == '#' && off + 1u < len &&
+      ((p[off + 1u] >= '0' && p[off + 1u] <= '9') ||
+       (p[off + 1u] >= 'a' && p[off + 1u] <= 'f') ||
+       (p[off + 1u] >= 'A' && p[off + 1u] <= 'F'))) {
+    size_t end = off + 1u;
+    while (end < len && ((p[end] >= '0' && p[end] <= '9') ||
+                         (p[end] >= 'a' && p[end] <= 'f') ||
+                         (p[end] >= 'A' && p[end] <= 'F')))
+      ++end;
+    *role = TIMUI_BORLAND_SYNTAX_STRING; /* bytestring hex literal */
+    return end;
+  }
+  if (c == '-' && off + 1u < len && p[off + 1u] >= '0' && p[off + 1u] <= '9') {
+    *role = TIMUI_BORLAND_SYNTAX_NUMBER;
+    return sample_lex_number_(p, len, off + 2u, "");
+  }
+  if (c >= '0' && c <= '9') {
+    *role = TIMUI_BORLAND_SYNTAX_NUMBER;
+    if (c == '0' && off + 1u < len &&
+        (p[off + 1u] == 'x' || p[off + 1u] == 'X'))
+      return sample_lex_number_(p, len, off + 2u, "abcdefABCDEF");
+    return sample_lex_number_(p, len, off + 1u, "");
+  }
+  if (sample_intel_is_ident_start_((char)c)) {
+    size_t end = sample_scan_ident_(p, len, off, sample_intel_is_ident_char_);
+    if (sample_kw_match_(p + off, end - off, sample_uplc_keywords_,
+                         SAMPLE_ARRAY_LEN_(sample_uplc_keywords_)))
+      *role = TIMUI_BORLAND_SYNTAX_KEYWORD;
+    else if (sample_kw_match_(p + off, end - off, sample_uplc_types_,
+                              SAMPLE_ARRAY_LEN_(sample_uplc_types_)))
+      *role = TIMUI_BORLAND_SYNTAX_TYPE;
+    return end;
+  }
+  return off;
+}
+
+static TimuiBorlandResult sample_syntax_uplc_(
+    const TimuiBorlandContext *ctx, const TimuiBorlandTextSnapshot *snap,
+    TimuiBorlandScratch *scratch, const TimuiBorlandDecoration **out_spans,
+    size_t *out_count) {
+  (void)ctx;
+  return sample_syntax_engine_(snap, scratch, out_spans, out_count,
+                               sample_uplc_lex_step_);
+}
+
+static size_t sample_uplc_outline_parse_(const TimuiBorlandTextSnapshot *snap,
+                                         SampleSymbol *out, size_t cap) {
+  (void)snap;
+  (void)out;
+  (void)cap;
+  return 0; /* compiled terms carry no outline symbols */
+}
+
+static const SampleStdDoc sample_uplc_docs_[] = {
+    {"program", "(program <version> <term>) — UPLC program"},
+    {"lam", "(lam <name> <body>) — abstraction"},
+    {"builtin", "(builtin <name>) — builtin function"},
+    {"con", "(con <type> <value>) — constant"},
+    {"force", "(force <term>) — force delayed builtin"},
+    {"delay", "(delay <term>) — delayed term"},
+    {"error", "(error) — runtime error"},
+    {"case", "(case <term> <alt>...) — data case"},
+    {"constr", "(constr <tag> <fields>) — construct data"}};
+
 /* 5f. Family profiles -------------------------------------------------- */
 static const SampleLanguageProfile sample_language_cabol_ =
     SAMPLE_LANG_PROFILE_("CABOL", "cabol", "cabol-lsp", "CABOL", "cabol",
@@ -2015,6 +2103,16 @@ static const SampleLanguageProfile sample_language_karda_ =
                          sample_karda_keywords_, "#karda", "compile", ".uplc",
                          "run", "check", "KARDA_LSP", "KARDA_DAP", "cabol-dap");
 
+/* `.uplc` is display-only: compile_verb NULL keeps the legacy path, so the
+ * no-overwrite guard in sample_compile_output_path_ never maps a `.uplc`
+ * source onto itself through this profile. */
+static const SampleLanguageProfile sample_language_uplc_ = SAMPLE_LANG_PROFILE_(
+    "UPLC", "uplc", NULL, NULL, NULL, NULL, NULL, sample_uplc_extensions_,
+    sample_uplc_aliases_, sample_intel_is_ident_start_,
+    sample_intel_is_ident_char_, sample_syntax_uplc_,
+    sample_uplc_outline_parse_, sample_uplc_docs_, sample_uplc_keywords_,
+    "#uplc", NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+
 /* =========================================================================
  * 6. WORKBENCH PROFILES & LANGUAGE RESOLVER
  * ========================================================================= */
@@ -2028,7 +2126,7 @@ static const SampleLanguageProfile *const sample_all_languages_[] = {
     &sample_language_scheme_,   &sample_language_prolog_,
     &sample_language_cabol_,    &sample_language_pascard_,
     &sample_language_adabasic_, &sample_language_cardalog_,
-    &sample_language_karda_};
+    &sample_language_karda_,    &sample_language_uplc_};
 
 #define SAMPLE_TURBO_PROFILE_(prog, name, file, langs, nlangs, def_lang)       \
   {(prog),                                                                     \

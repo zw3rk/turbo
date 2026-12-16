@@ -56,7 +56,7 @@ TIMUI_REQUIRE = test -n "$$TIMUI_SRC" || { printf '%s\n' \
   'TIMUI_SRC is not set: run `nix develop -c make <target>` (pinned dependency)' \
   'or pass `make TIMUI_SRC=/path/to/timui.h <target>` for development.' >&2; exit 1; }
 
-TIMUI_APP_HEADERS := $(wildcard borland_sample*.h) turbo_c_adapter.h turbo_c_run_adapter.h
+TIMUI_APP_HEADERS := $(wildcard borland_sample*.h) sample_uplc_map.h turbo_c_adapter.h turbo_c_run_adapter.h
 APP_WEB_SOURCES   := $(wildcard $(WEBDIR)/*.js) $(WEBDIR)/index.html $(WEBDIR)/terminal.css $(WEBDIR)/favicon.svg
 RUNTIME_SRC_DIR   := $(WEBDIR)/runtime
 FMT_SRCS          := $(wildcard *.h) $(wildcard $(TSTDIR)/*.c) $(wildcard $(TSTDIR)/*.h) \
@@ -99,7 +99,7 @@ TURBO_WEB_FLAGS := -std=c11 -Wall -Wextra -Wpedantic -Werror=vla \
   -Wno-unused-function $(TIMUI_INCLUDE) -I. $(TURBO_WEB_DEFS) --no-entry \
   -sENVIRONMENT=web -sMODULARIZE=1 -sEXPORT_NAME=TurboC \
   -sALLOW_MEMORY_GROWTH=1 -sEXIT_RUNTIME=0 -sSTACK_SIZE=1048576 -sFORCE_FILESYSTEM=1 \
-  '-sEXPORTED_FUNCTIONS=["_turbo_c_start","_turbo_c_start_ex","_turbo_c_get_check_mode","_turbo_c_set_metrics","_turbo_c_tool_request","_turbo_c_tool_result","_turbo_c_set_breakpoints","_turbo_c_get_breakpoints","_turbo_c_frame","_turbo_c_input","_turbo_c_resize","_turbo_c_snapshot","_turbo_c_stop","_malloc","_free"]' \
+  '-sEXPORTED_FUNCTIONS=["_turbo_c_start","_turbo_c_start_ex","_turbo_c_get_check_mode","_turbo_c_get_theme_state","_turbo_c_set_metrics","_turbo_c_tool_request","_turbo_c_tool_result","_turbo_c_set_breakpoints","_turbo_c_get_breakpoints","_turbo_c_frame","_turbo_c_input","_turbo_c_resize","_turbo_c_snapshot","_turbo_c_stop","_malloc","_free"]' \
   '-sEXPORTED_RUNTIME_METHODS=["FS","HEAPU8","HEAPU32","stringToNewUTF8"]'
 
 .PHONY: help build run-turbo-c release-headers runtime-refresh fmt fmt-check check check-app-native \
@@ -283,7 +283,7 @@ check-borland-sample-cabol-handoff: $(BORLAND_SAMPLE_DEPS) borland_sample_handof
 	  (cd $(BLDDIR)/borland/cabol-handoff && timeout 30 $(abspath $(TURBO_WEB_DIR)/native/tool-host-$$std)); \
 	done
 
-.PHONY: check-borland-sample-policy check-borland-sample-cabol-languages
+.PHONY: check-borland-sample-policy check-borland-sample-cabol-languages check-borland-sample-uplc-inspector
 check-borland-sample-cabol-languages: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/regression/test_sample_cabol_languages.c $(TSTDIR)/sample_native_fixture.h $(TSTDIR)/sample_fake_compiler.c ## Check branded TurboCABOL/TurboPasCard/TurboAdaBasic/TurboCardaLog/TurboKarda profiles, highlighting, outlines and compile/run argv
 	@mkdir -p $(BLDDIR)/borland/cabol-languages
 	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $(TSTDIR)/sample_fake_compiler.c -o $(BLDDIR)/borland/cabol-languages/sample_fake_compiler
@@ -291,6 +291,12 @@ check-borland-sample-cabol-languages: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/regressio
 	@timeout 60 $(BLDDIR)/borland/cabol-languages/test_c99 $(BLDDIR)/borland/cabol-languages/sample_fake_compiler
 	@timeout 120 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_sample_cabol_languages.c -o $(BLDDIR)/borland/cabol-languages/test_c11
 	@timeout 60 $(BLDDIR)/borland/cabol-languages/test_c11 $(BLDDIR)/borland/cabol-languages/sample_fake_compiler
+check-borland-sample-uplc-inspector: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/regression/test_sample_uplc_inspector.c $(TSTDIR)/sample_native_fixture.h $(TSTDIR)/fixtures/nft-minting-example.uplc.map $(TSTDIR)/fixtures/nft-minting-example.uplc ## Check Options themes/CRT (Alt-O), UPLC Inspector source-map sync (Alt-U), .uplc highlighting and ed.conf theme keys
+	@mkdir -p $(BLDDIR)/borland/uplc-inspector
+	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_sample_uplc_inspector.c -o $(BLDDIR)/borland/uplc-inspector/test_c99
+	@timeout 60 $(BLDDIR)/borland/uplc-inspector/test_c99
+	@timeout 120 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_sample_uplc_inspector.c -o $(BLDDIR)/borland/uplc-inspector/test_c11
+	@timeout 60 $(BLDDIR)/borland/uplc-inspector/test_c11
 check-borland-sample-file: borland_sample_file.h turbo_c_adapter.h $(TSTDIR)/test_sample_file.c ## Check exact bounded sample file reads and unsupported path refusals
 	@mkdir -p $(BLDDIR)/borland/samples
 	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $(TSTDIR)/test_sample_file.c -o $(BLDDIR)/borland/samples/test_sample_file
@@ -885,7 +891,7 @@ check-borland-ui-pty-startup-resize: $(UI_PTY_STARTUP_SOURCES) ## Check typed io
 check: check-help check-app-native check-ui check-turbo-c-web-js ## Run the standalone application gates (native C/PTY, moved ui machinery + JS unit tests)
 check-app-native: check-borland-turbo-c check-turbo-c-web-native check-turbo-help-docks \
   check-borland-sample-barriers check-borland-sample-transactions check-borland-sample-config \
-  check-borland-sample-policy check-borland-sample-cabol-languages check-borland-sample-cabol-handoff check-borland-sample-file check-borland-samples \
+  check-borland-sample-policy check-borland-sample-cabol-languages check-borland-sample-uplc-inspector check-borland-sample-cabol-handoff check-borland-sample-file check-borland-samples \
   check-borland-sample-search check-borland-sample-save-as check-borland-sample-demo-cancel \
   check-borland-sample-demo-views check-borland-sample-compiler-window check-borland-sample-compiler-sync \
   check-borland-sample-classic-keys check-borland-sample-classic-keys-c11 check-borland-sample-menu-bar \
@@ -1071,7 +1077,7 @@ www-turbo-debug: www-runtime turbo_c_web.c $(TURBO_WEB_WASM_DEPS) ## Build the p
 	@mkdir -p $(TURBO_WEB_DIR)/debug
 	@timeout 180 $(EMCC) $(TURBO_WEB_FLAGS) -O1 -g -DTURBO_C_WEB_TESTING \
 	  -sASSERTIONS=2 -sSTACK_OVERFLOW_CHECK=2 \
-	  '-sEXPORTED_FUNCTIONS=["_turbo_c_start","_turbo_c_start_ex","_turbo_c_get_check_mode","_turbo_c_set_metrics","_turbo_c_tool_request","_turbo_c_tool_result","_turbo_c_set_breakpoints","_turbo_c_get_breakpoints","_turbo_c_frame","_turbo_c_input","_turbo_c_resize","_turbo_c_snapshot","_turbo_c_stop","_turbo_c_probe","_malloc","_free"]' \
+	  '-sEXPORTED_FUNCTIONS=["_turbo_c_start","_turbo_c_start_ex","_turbo_c_get_check_mode","_turbo_c_get_theme_state","_turbo_c_set_metrics","_turbo_c_tool_request","_turbo_c_tool_result","_turbo_c_set_breakpoints","_turbo_c_get_breakpoints","_turbo_c_frame","_turbo_c_input","_turbo_c_resize","_turbo_c_snapshot","_turbo_c_stop","_turbo_c_probe","_malloc","_free"]' \
 	  '-sEXPORTED_RUNTIME_METHODS=["FS","HEAPU8","HEAPU32","stringToNewUTF8"]' \
 	  turbo_c_web.c -o $(TURBO_WEB_DIR)/debug/turbo_c.js
 www-turbo-single: www-turbo tools/build_turbo_single.py ## Package the preview as one self-contained www/turbo/standalone.html

@@ -49,7 +49,7 @@ static int sample_help_(SampleApp *app, SampleModel *model,
         "  --- Intelligence (LSP / AST) & Debugger ------------------------\n"
         "  Alt-.       Quick Fix (LSP)      Ctrl-Space* Complete symbol\n"
         "  Alt-G       Go to Definition     Alt-I       Hover type / docs\n"
-        "  Alt-O       Symbol Outline       Ctrl-F8     Toggle Breakpoint\n"
+        "  Alt-Shift-O Symbol Outline       Ctrl-F8     Toggle Breakpoint\n"
         "  F7          Trace Into           F8 / F4     Step Over / Cursor\n"
         "  * Ctrl-Space needs kitty keyboard; LSP menu works everywhere.\n"
         "\n"
@@ -57,6 +57,7 @@ static int sample_help_(SampleApp *app, SampleModel *model,
         "  F9 / Alt-F9 Compile / Make       Ctrl-F9     %s\n"
         "  Alt-0       Workspace dock       Alt-M       Messages dock\n"
         "  Alt-1       Ed AI dock           Alt-A       Ask Ed\n"
+        "  Alt-O       Options menu         Alt-U       UPLC Inspector\n"
         "  F12 / Alt-` Drop-Down IRC Console\n"
         "Use arrows/PgUp/PgDn to scroll this Help.\n"
         "%s",

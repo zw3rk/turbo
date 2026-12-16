@@ -645,9 +645,9 @@ class Samples(unittest.TestCase):
             with self.interactive("turbo_c", path, env) as (p, fd, wire, wait):
                 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
                 self.assertTrue(wait(lambda: b"compute_sum" in wire))
-                # 1. Open Symbol Outline (Alt-O), verify symbols, and press Enter to jump to compute_sum
+                # 1. Open Symbol Outline (Alt-Shift-O), verify symbols, and press Enter to jump to compute_sum
                 wire.clear()
-                os.write(fd, b"\x1bo")
+                os.write(fd, b"\x1b[111;4u")
                 self.assertTrue(wait(lambda: b"Symbol Outline" in wire and b"compute_sum" in wire and b"main" in wire))
                 wire.clear()
                 os.write(fd, b"\r")
@@ -765,9 +765,9 @@ class Samples(unittest.TestCase):
             with self.interactive("borland_editor", scheme_path) as (p, fd, wire, wait):
                 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
                 self.assertTrue(wait(lambda: b"fib-step" in wire))
-                # Verify Alt-O (\x1bo) Symbol Outline lists fib-step and pressing \r jumps to fib-step (line 1)
+                # Verify Alt-Shift-O (\x1b[111;4u) Symbol Outline lists fib-step and pressing \r jumps to fib-step (line 1)
                 wire.clear()
-                os.write(fd, b"\x1bo")
+                os.write(fd, b"\x1b[111;4u")
                 self.assertTrue(wait(lambda: b"Symbol Outline" in wire and b"fib-step" in wire))
                 wire.clear()
                 os.write(fd, b"\r")
@@ -802,9 +802,9 @@ class Samples(unittest.TestCase):
             with self.interactive("borland_editor", prolog_path) as (p, fd, wire, wait):
                 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
                 self.assertTrue(wait(lambda: b"ancestor" in wire))
-                # Verify Alt-O (\x1bo) Symbol Outline lists ancestor and pressing \r jumps to ancestor (line 1)
+                # Verify Alt-Shift-O (\x1b[111;4u) Symbol Outline lists ancestor and pressing \r jumps to ancestor (line 1)
                 wire.clear()
-                os.write(fd, b"\x1bo")
+                os.write(fd, b"\x1b[111;4u")
                 self.assertTrue(wait(lambda: b"Symbol Outline" in wire and b"ancestor" in wire))
                 wire.clear()
                 os.write(fd, b"\r")
@@ -834,7 +834,7 @@ class Samples(unittest.TestCase):
                 self.assertTrue(wait(lambda: b"test.hs" in wire))
                 # Symbol Outline on .hs file in turbo_c finds no top-level symbols (treated as C11)
                 wire.clear()
-                os.write(fd, b"\x1bo")
+                os.write(fd, b"\x1b[111;4u")
                 self.assertTrue(wait(lambda: b"Symbol Outline" in wire and b"top-level" in wire and b"found" in wire))
                 wire.clear()
                 os.write(fd, b"\x1b")
@@ -855,9 +855,9 @@ class Samples(unittest.TestCase):
             with self.interactive("turbo_c", notes_file, env=env, args=("--lang", "scheme")) as (p, fd, wire, wait):
                 fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
                 self.assertTrue(wait(lambda: b"cube" in wire and b"define" in wire))
-                # Pressing Alt-O (\x1bo) opens the Symbol Outline containing cube even on a .txt file
+                # Pressing Alt-Shift-O (\x1b[111;4u) opens the Symbol Outline containing cube even on a .txt file
                 wire.clear()
-                os.write(fd, b"\x1bo")
+                os.write(fd, b"\x1b[111;4u")
                 self.assertTrue(wait(lambda: b"Symbol Outline" in wire and b"cube" in wire))
                 wire.clear()
                 os.write(fd, b"\x1b")

@@ -121,6 +121,20 @@ not edit `web/runtime/` by hand; app-specific shell modules live in `web/`.
 - `check-app-san` — the ASan / fatal-UBSan lanes.
 - `www-turbo` — browser Wasm into the served tree `www/turbo/`.
   `www-turbo-single` packages one self-contained `standalone.html`.
+  When `CABOL_WASM_WORKER` points at a built CABOL v0.5.0 browser-engine
+  bundle (`cabol_browser_worker.bc.js`, generated in the cabol checkout —
+  never committed), `www-turbo` also serves it as
+  `www/turbo/cabol_browser_worker.bc.js`. The web tool host
+  (`web/cabol_tools.js` + `web/cabol_engine_bridge.js`) then runs
+  compile/run/eval/check/test/cost for all five CABOL-family languages
+  through that live engine in a Web Worker — real `.uplc`/`.uplc.map`
+  and Flat/CPU/Mem metrics (`estimate = 0`) in the UPLC Inspector and
+  status bar. The worker URL defaults to `./cabol_browser_worker.bc.js`
+  and can be overridden with `?engine=` or `CABOL_ENGINE_URL`. When the
+  bundle is absent (404, worker error, or timeout) the host falls back
+  cleanly to the Phase A prototype model (labelled estimates) and never
+  hangs. Verify with `node tests/test_cabol_live_engine.mjs` (skips
+  cleanly when no bundle is present).
 - `serve-turbo-c-web` — local preview at `http://127.0.0.1:8000/turbo/`
   (override `TURBO_WEB_PORT`).
 - `check-turbo-c-web*` — browser qualification suites (Playwright; explicit,

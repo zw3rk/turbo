@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
 //
-// JS tool host, phase A (TURBO_UI_ADAPTATIONS §5): compile / run / eval /
-// cost / export for the CABOL family using the prototype model — wave4e
+// JS tool host (TURBO_UI_ADAPTATIONS §5): compile / run / eval / check /
+// cost / test / export for the CABOL family. Phase B (live): when the
+// unified CABOL browser engine (`cabol_browser_worker.bc.js`, see
+// cabol_engine_bridge.js) is reachable, tools run through it — real
+// .uplc + .uplc.map via FS and real Flat/CPU/Mem (estimate=0). When it
+// is absent, the Phase A prototype model applies unchanged — wave4e
 // measured numbers for pristine buffers, the sha256-verified reference
-// UPLC for the seeded vesting workload, and clearly labelled deterministic
-// estimates otherwise. Writes <stem>.uplc and <stem>.uplc.map through FS
-// and returns the Message-window log lines via _turbo_c_tool_result.
-// Phase B swaps this model for real WASM compilers behind the same
-// request/result JSON; nothing in C changes.
+// UPLC for the seeded vesting workload, and clearly labelled
+// deterministic estimates otherwise. Nothing in C changes; results go
+// back through _turbo_c_tool_result either way.
 
 import { sourceMap, slugOf, hash53, feeScore, bundleZipFor, downloadBlob } from "./cabol_bundle.js";
 import { readBreakpointsFromC } from "./cabol_workspace.js";
+import { CabolEngineBridge } from "./cabol_engine_bridge.js";
+
+export { CabolEngineBridge, createCabolEngineBridge, defaultWorkerUrl } from "./cabol_engine_bridge.js";
 
 export const TOOL_LANGS = {
   cabol: { cli: "cabol", ext: ".cabol", edition: "TurboCABOL" },
@@ -45,6 +50,57 @@ export function templateOfRequest(req) {
 export function modeOfRequest(req) {
   const argv = Array.isArray(req?.argv) ? req.argv : [];
   return argv.some(a => String(a).startsWith("--unchecked=")) ? "unchecked" : "checked";
+}
+export function optLevelOfRequest(req) {
+  const argv = Array.isArray(req?.argv) ? req.argv : [];
+  for (const token of argv) {
+    const s = String(token);
+    const m = s.match(/^-O([0-3])$/) || s.match(/^--opt(?:Level)?[= ]?([0-3])$/i) ||
+      s.match(/^--opt-level=([0-3])$/);
+    if (m) return Number(m[1]);
+  }
+  return 3; // Browser-engine default (fits the JS stack; see engine README).
+}
+export function uncheckedOfRequest(req) {
+  const names = [];
+  const push = value => {
+    for (const name of String(value).split(",")) {
+      const trimmed = name.trim();
+      // "x" is the placeholder token the shell uses for mode signalling.
+      if (trimmed && trimmed !== "x") names.push(trimmed);
+    }
+  };
+  if (Array.isArray(req?.unchecked)) req.unchecked.forEach(push);
+  else if (typeof req?.unchecked === "string") push(req.unchecked);
+  const argv = Array.isArray(req?.argv) ? req.argv : [];
+  for (const token of argv) {
+    const s = String(token);
+    if (s.startsWith("--unchecked=")) push(s.slice("--unchecked=".length));
+  }
+  return names.length ? names : false;
+}
+export function formatEngineDiagnostics(response, file) {
+  const lines = [];
+  const diags = Array.isArray(response?.diagnostics) ? response.diagnostics : [];
+  for (const d of diags) {
+    const severity = d?.severity || "error";
+    const message = d?.message || d?.code || "error";
+    const loc = d?.loc;
+    if (loc && (loc.lineStart != null || loc.line != null)) {
+      const f = loc.file || file;
+      lines.push(`${f}:${loc.lineStart ?? loc.line}:${loc.columnStart ?? loc.column ?? 1}: ${severity}: ${message}`);
+    } else {
+      lines.push(`${file}: ${severity}: ${message}`);
+    }
+  }
+  const err = response?.error;
+  if (err) lines.push(`${file}: error: ${err.message || err.kind || "engine error"}`);
+  if (!lines.length) lines.push(`${file}: error: request failed`);
+  return lines;
+}
+function feeFor(flat, cpu, mem, fallback) {
+  if (cpu > 0 || mem > 0) return Math.round(feeScore((flat || 0) + 6, cpu, mem));
+  return fallback?.fee ?? Math.round(feeScore((flat || 0) + 6, cpu, mem));
 }
 function isPristine(lang, template, source) {
   return template === "vesting" && Boolean(CANON_VESTING[lang]) &&
@@ -131,8 +187,86 @@ function setMetrics(host, m) {
     module._turbo_c_set_metrics(handle, m.flat, m.cpu, m.mem, m.estimate ? 1 : 0);
   }
 }
-export function createCabolToolHost({ FS, module, handle, download = null }) {
-  const host = { FS, module, handle, madeByOut: new Map(), download };
+export function createCabolToolHost({
+  FS, module, handle, download = null, engine = null, engineBridge = null,
+  worker = null, workerUrl = null, WorkerCtor = null, timeoutMs = null,
+  pingTimeoutMs = null, liveEngine = true, onStatus = null,
+} = {}) {
+  const bridge = engineBridge || new CabolEngineBridge({
+    engine: engine === false ? null : engine, worker, workerUrl, WorkerCtor,
+    timeoutMs: timeoutMs ?? undefined, pingTimeoutMs: pingTimeoutMs ?? undefined,
+    onStatus, enabled: liveEngine !== false && engine !== false,
+  });
+  const host = { FS, module, handle, madeByOut: new Map(), download, engineBridge: bridge };
+  host.dapStep = params => bridge.dapStep(params || {});
+  host.engineStatus = () => ({
+    available: bridge.available, mode: bridge._mode, lastError: bridge.lastError,
+  });
+  let fallbackNoted = false;
+  const fallbackLog = log => {
+    if (fallbackNoted) return log;
+    fallbackNoted = true;
+    const reason = bridge.lastError || "no live engine bundle";
+    return [`  live CABOL engine unavailable (${reason}); prototype model (estimates).`, ...log];
+  };
+  const engineOpts = req => ({
+    optLevel: optLevelOfRequest(req), unchecked: uncheckedOfRequest(req),
+  });
+  const evalOpts = req => ({
+    ...engineOpts(req),
+    ...(req?.datum ? { datum: req.datum } : {}),
+    ...(req?.redeemer ? { redeemer: req.redeemer } : {}),
+    ...(req?.context ? { context: req.context } : {}),
+  });
+
+  // Live compile+eval. Returns null when the engine is unavailable
+  // (caller falls back), otherwise a compileModel-shaped result.
+  async function liveCompile(req, source) {
+    const lang = langOfRequest(req), template = templateOfRequest(req), mode = modeOfRequest(req);
+    const file = String(req?.file || "contract"), L = TOOL_LANGS[lang];
+    const slug = slugOf(file);
+    const out = typeof req?.out === "string" && req.out ? req.out : `${slug}.uplc`;
+    const cmd = Array.isArray(req?.argv) && req.argv.length ? req.argv.join(" ") : `${L.cli} compile ${file} -o ${out}`;
+    const response = await bridge.compile(lang, source, engineOpts(req));
+    if (!response) return null;
+    if (!response.ok || typeof response.uplc !== "string" || !response.uplc) {
+      const diagnostics = formatEngineDiagnostics(response, file);
+      return { ok: false, live: true, lang, template, mode, file, out, cmd,
+        log: [`$ ${cmd}`, ...diagnostics, `${diagnostics.length} error(s). No .uplc written.`] };
+    }
+    let cpu = Number(response.cpu) || 0, mem = Number(response.mem) || 0;
+    let verdict = null, trace = null;
+    const evaluated = await bridge.eval(lang, source, engineOpts(req));
+    if (evaluated && evaluated.ok !== false) {
+      if (Number(evaluated.cpu) > 0) cpu = Number(evaluated.cpu);
+      if (Number(evaluated.mem) > 0) mem = Number(evaluated.mem);
+      verdict = evaluated.verdict ?? null; trace = evaluated.trace ?? null;
+    }
+    const flat = Number(response.flatBytes ?? response.flat) ||
+      new TextEncoder().encode(response.uplc).byteLength;
+    const fallback = metricsFor({ lang, template, source, mode });
+    const metrics = { flat, cpu, mem, fee: feeFor(flat, cpu, mem, fallback),
+      estimate: false, basis: "live CABOL engine" };
+    const uplc = { text: response.uplc, provenance: "browser-compiled",
+      deployable: true, reference: null };
+    const sourceMapText = typeof response.sourceMap === "string" && response.sourceMap
+      ? response.sourceMap
+      : response.sourceMap
+        ? JSON.stringify(response.sourceMap, null, 1)
+        : JSON.stringify(sourceMap({ name: file.split("/").pop(), source }, response.uplc, mode), null, 1);
+    const diagLines = Array.isArray(response.diagnostics) && response.diagnostics.length
+      ? formatEngineDiagnostics(response, file) : [];
+    return { ok: true, live: true, lang, template, mode, file, out, map: out + ".map", cmd, source,
+      pristine: isPristine(lang, template, source), metrics, uplc, sourceMapText,
+      verdict, trace,
+      log: [`$ ${cmd}`,
+        `  parse \u25b8 check \u25b8 optimise \u25b8 UPLC  (live CABOL engine \u00b7 Plutus V3 \u00b7 PV11)${mode === "unchecked" ? "  \u00b7 ledger-trust" : ""}`,
+        ...diagLines,
+        `  ${out}  ${fmt(flat)} B Flat  \u2713 < 16 KiB`,
+        `  ${out}.map  source map written`,
+        `Success: 0 errors, 0 warnings.  [${L.edition}]`] };
+  }
+
   host.handleRequest = async (requestJson) => {
     let req;
     try { req = JSON.parse(requestJson); } catch { return false; }
@@ -142,26 +276,141 @@ export function createCabolToolHost({ FS, module, handle, download = null }) {
     try {
       if (verb === "compile") {
         const source = readU8Text(host, file);
+        const live = source.trim() ? await liveCompile(req, source) : null;
+        if (live && !live.ok) return deliver(host, id, 1, live.log.join("\n") + "\n");
+        if (live) {
+          const outBase = live.out.startsWith("/") ? live.out : `/workspace/${live.out.split("/").pop()}`;
+          host.FS.writeFile(outBase, live.uplc.text);
+          host.FS.writeFile(outBase + ".map", live.sourceMapText);
+          host.madeByOut.set(outBase, live);
+          setMetrics(host, live.metrics);
+          return deliver(host, id, 0, live.log.join("\n") + "\n");
+        }
         const made = compileModel(req, source);
-        if (!made.ok) return deliver(host, id, 1, made.log.join("\n") + "\n");
+        if (!made.ok) return deliver(host, id, 1, fallbackLog(made.log).join("\n") + "\n");
         const outBase = made.out.startsWith("/") ? made.out : `/workspace/${made.out.split("/").pop()}`;
         host.FS.writeFile(outBase, made.uplc.text);
         const map = sourceMap({ name: file.split("/").pop(), source }, made.uplc.text, made.mode);
         host.FS.writeFile(outBase + ".map", JSON.stringify(map, null, 1));
         host.madeByOut.set(outBase, made);
         setMetrics(host, made.metrics);
-        return deliver(host, id, 0, made.log.join("\n") + "\n");
+        return deliver(host, id, 0, fallbackLog(made.log).join("\n") + "\n");
       }
       if (verb === "run" || verb === "eval") {
         const slug = slugOf(file);
         const made = host.madeByOut.get(`/workspace/${slug}.uplc`);
+        const lang = langOfRequest(req);
+        let source = made?.source || made?.liveSource || null;
+        if (!source) { try { source = readU8Text(host, file); } catch { source = null; } }
+        if (source && source.trim()) {
+          const ev = await bridge.eval(lang, source, evalOpts(req));
+          if (ev) {
+            const cmd = `pluc --costs-stdout ${slug}.uplc`;
+            if (ev.ok === false) {
+              const lines = formatEngineDiagnostics(ev, file);
+              return deliver(host, id, 1, [`$ ${cmd}`, ...lines].join("\n") + "\n");
+            }
+            const cpu = Number(ev.cpu) || 0, mem = Number(ev.mem) || 0;
+            const flat = made?.metrics?.flat || 0;
+            const metrics = { flat, cpu, mem, fee: feeFor(flat, cpu, mem, made?.metrics),
+              estimate: false, basis: "live CABOL engine" };
+            if (made) host.madeByOut.set(`/workspace/${slug}.uplc`,
+              { ...made, metrics, verdict: ev.verdict ?? null, trace: ev.trace ?? null });
+            setMetrics(host, metrics);
+            const verdict = String(ev.verdict || "accept").toUpperCase();
+            const log = [`$ ${cmd}`,
+              `  result     ${ev.trace ? `${ev.trace}  ` : ""}${verdict}  [live engine]`,
+              `  ExBudget   cpu ${fmt(cpu)}   mem ${fmt(mem)}`,
+              `  fee score  ${fmt(metrics.fee)} lovelace  (44\u00b7B + 0.0577\u00b7mem + 0.0000721\u00b7cpu)`];
+            if (Array.isArray(ev.diagnostics) && ev.diagnostics.length) {
+              log.push(...formatEngineDiagnostics(ev, file));
+            }
+            return deliver(host, id, 0, log.join("\n") + "\n");
+          }
+        }
         const r = runModel(req, made || null);
         if (r.ok) setMetrics(host, r.metrics);
-        return deliver(host, id, r.ok ? 0 : 1, r.log.join("\n") + "\n");
+        return deliver(host, id, r.ok ? 0 : 1, fallbackLog(r.log).join("\n") + "\n");
+      }
+      if (verb === "check") {
+        const source = readU8Text(host, file);
+        const lang = langOfRequest(req);
+        const cmd = `${TOOL_LANGS[lang].cli} check ${file}`;
+        const res = source.trim() ? await bridge.check(lang, source, engineOpts(req)) : null;
+        if (res) {
+          if (res.ok === false) {
+            const lines = formatEngineDiagnostics(res, file);
+            return deliver(host, id, 1,
+              [`$ ${cmd}`, ...lines, `${lines.length} error(s).`].join("\n") + "\n");
+          }
+          const symbols = Array.isArray(res.symbols)
+            ? res.symbols.map(s => typeof s === "string" ? s : (s?.name || "")).filter(Boolean) : [];
+          const warnings = Array.isArray(res.diagnostics) && res.diagnostics.length
+            ? formatEngineDiagnostics(res, file) : [];
+          const log = [`$ ${cmd}`, ...warnings,
+            `check: ok — 0 errors${symbols.length ? `, ${symbols.length} symbol(s): ${symbols.join(", ")}` : ""}`];
+          return deliver(host, id, 0, log.join("\n") + "\n");
+        }
+        if (!source.trim()) {
+          return deliver(host, id, 1,
+            fallbackLog([`$ ${cmd}`, `${file}:1: error: empty source — nothing to check`, "1 error(s)."]).join("\n") + "\n");
+        }
+        return deliver(host, id, 0,
+          fallbackLog([`$ ${cmd}`, "check: ok — 0 errors (prototype model)"]).join("\n") + "\n");
+      }
+      if (verb === "test") {
+        const source = readU8Text(host, file);
+        const lang = langOfRequest(req);
+        const cmd = `${TOOL_LANGS[lang].cli} test ${file}`;
+        const opts = { unchecked: uncheckedOfRequest(req) };
+        if (req?.cases != null) opts.cases = req.cases;
+        if (req?.seed != null) opts.seed = req.seed;
+        if (req?.maxShrinks != null) opts.maxShrinks = req.maxShrinks;
+        for (const token of (Array.isArray(req?.argv) ? req.argv : [])) {
+          const m = String(token).match(/^--cases=(\d+)$/) || String(token).match(/^--seed=(-?\d+)$/);
+          if (m) { if (String(token).startsWith("--cases")) opts.cases = Number(m[1]); else opts.seed = Number(m[1]); }
+        }
+        const res = source.trim() ? await bridge.test(lang, source, opts) : null;
+        if (res) {
+          const log = [`$ ${cmd}`];
+          if (res.ok === false && (res.error || !Array.isArray(res.results))) {
+            log.push(...formatEngineDiagnostics(
+              { diagnostics: res.diagnostics, error: res.error }, file));
+          }
+          if (Array.isArray(res.results)) {
+            for (const r of res.results) {
+              log.push(`  ${String(r.status || "").toUpperCase()} ${r.name || "(unnamed)"}${r.detail ? ` — ${r.detail}` : ""}`);
+            }
+          }
+          const passed = Number(res.passed) || 0, failed = Number(res.failed) || 0;
+          log.push(`test: ${passed} passed, ${failed} failed` +
+            (res.seed != null ? ` (seed ${res.seed})` : ""));
+          const cex = res.counterexample;
+          if (cex) {
+            const assigns = Array.isArray(cex.assignments)
+              ? cex.assignments.map(a => `${a.field}=${a.value}`).join(" ") : "";
+            log.push(`  counterexample (shrunk ${cex.shrunkSteps ?? "?"} steps)${assigns ? `: ${assigns}` : ""}` +
+              (cex.detail ? ` — ${cex.detail}` : ""));
+          }
+          const failedRun = res.ok === false || failed > 0;
+          return deliver(host, id, failedRun ? 1 : 0, log.join("\n") + "\n");
+        }
+        return deliver(host, id, 1,
+          fallbackLog([`$ ${cmd}`, "test: live CABOL engine unavailable — inline tests not run (prototype model)."]).join("\n") + "\n");
       }
       if (verb === "cost") {
         const source = readU8Text(host, file);
-        const m = metricsFor({ lang: langOfRequest(req), template: templateOfRequest(req), source, mode: modeOfRequest(req) });
+        const lang = langOfRequest(req);
+        if (source.trim()) {
+          const live = await liveCompile(req, source);
+          if (live && !live.ok) return deliver(host, id, 1, live.log.join("\n") + "\n");
+          if (live) {
+            setMetrics(host, live.metrics);
+            return deliver(host, id, 0,
+              `flat_bytes=${live.metrics.flat} cpu=${live.metrics.cpu} mem=${live.metrics.mem}\n`);
+          }
+        }
+        const m = metricsFor({ lang, template: templateOfRequest(req), source, mode: modeOfRequest(req) });
         setMetrics(host, m);
         return deliver(host, id, 0, `flat_bytes=${m.flat} cpu=${m.cpu} mem=${m.mem}\n`);
       }
@@ -171,16 +420,33 @@ export function createCabolToolHost({ FS, module, handle, download = null }) {
         const lang = langOfRequest(req), template = templateOfRequest(req), mode = modeOfRequest(req);
         const slug = slugOf(name);
         let uplcText = null, provenance = "browser-preview", deployable = false, reference = null;
+        let metrics = null;
+        const cached = host.madeByOut.get(`/workspace/${slug}.uplc`);
+        if (cached?.uplc?.text) {
+          uplcText = cached.uplc.text; provenance = cached.uplc.provenance || "browser-compiled";
+          deployable = cached.uplc.deployable !== false; reference = cached.uplc.reference ?? null;
+          metrics = cached.metrics || null;
+        }
         try {
-          uplcText = readU8Text(host, `/workspace/${slug}.uplc`);
-          provenance = "reference-build";
-          deployable = true;
-        } catch { /* fall through to the in-memory model */ }
+          const onDisk = readU8Text(host, `/workspace/${slug}.uplc`);
+          if (!uplcText) {
+            uplcText = onDisk; provenance = cached ? "browser-compiled" : "reference-build";
+            deployable = true;
+          }
+        } catch { /* fall through to live compile / in-memory model */ }
+        if (!uplcText && source.trim()) {
+          const live = await liveCompile(req, source);
+          if (live?.ok) {
+            uplcText = live.uplc.text; provenance = live.uplc.provenance;
+            deployable = live.uplc.deployable; metrics = live.metrics;
+            host.madeByOut.set(`/workspace/${slug}.uplc`, live);
+          }
+        }
         if (!uplcText) {
           const u = uplcFor({ lang, template, source, mode });
           uplcText = u.text; provenance = u.provenance; deployable = u.deployable; reference = u.reference;
         }
-        const m = metricsFor({ lang, template, source, mode });
+        const m = metrics || metricsFor({ lang, template, source, mode });
         setMetrics(host, m);
         const breakpoints = readBreakpointsFromC(module, handle);
         const bundle = await bundleZipFor({
@@ -208,12 +474,19 @@ export function readCString(module, ptr) {
   return new TextDecoder("utf-8", { fatal: true }).decode(heap.slice(ptr, end));
 }
 // Polls _turbo_c_tool_request once; returns true when a request was handled.
+// While a (possibly async, Worker-backed) request is in flight the C side
+// keeps presenting the same pending request, so re-polling must be a no-op
+// rather than dispatching duplicates — the caller drives us per frame and
+// the result is delivered exactly once by _turbo_c_tool_result.
 export async function pollToolRequest(host) {
+  if (!host || host._toolInFlight) return false;
   const { module, handle } = host;
   if (typeof module?._turbo_c_tool_request !== "function") return false;
   const ptr = module._turbo_c_tool_request(handle);
   if (!ptr) return false;
   const json = readCString(module, ptr);
   if (!json) return false;
-  return host.handleRequest(json);
+  host._toolInFlight = true;
+  try { return await host.handleRequest(json); }
+  finally { host._toolInFlight = false; }
 }

@@ -1071,6 +1071,17 @@ www-turbo: www-turbo-static www-runtime turbo_c_web.c $(TURBO_WEB_WASM_DEPS) ## 
 	@timeout 180 $(EMCC) $(TURBO_WEB_FLAGS) -O2 turbo_c_web.c -o $(TURBO_WEB_DIR)/release/turbo_c.js
 	@cp $(TURBO_WEB_DIR)/release/turbo_c.wasm www/turbo/turbo_c.wasm
 	@cp $(TURBO_WEB_DIR)/release/turbo_c.js www/turbo/turbo_c.js
+	@# Optional live CABOL browser engine bundle (multi-MB, generated in the
+	@# cabol checkout; never committed, www/ is gitignored). When
+	@# CABOL_WASM_WORKER points at a built cabol_browser_worker.bc.js, serve
+	@# it next to the shell so web/cabol_engine_bridge.js can spawn it as a
+	@# Worker (override with ?engine= / CABOL_ENGINE_URL). check-www-sync
+	@# only compares APP_WEB_SOURCES, so this copy cannot drift it.
+	@if [ -n "$(CABOL_WASM_WORKER)" ]; then \
+	  test -f "$(CABOL_WASM_WORKER)" || { printf '%s\n' "CABOL_WASM_WORKER not found: $(CABOL_WASM_WORKER)"; exit 1; }; \
+	  cp "$(CABOL_WASM_WORKER)" www/turbo/cabol_browser_worker.bc.js; \
+	  printf '%s\n' "live CABOL engine bundle served from $(CABOL_WASM_WORKER)"; \
+	fi
 www-turbo-debug: www-runtime turbo_c_web.c $(TURBO_WEB_WASM_DEPS) ## Build the preview Wasm with assertions and read-only test probes
 	$(TIMUI_REQUIRE)
 	@command -v $(EMCC) >/dev/null || { printf '%s\n' 'emcc not found; use nix develop -c make www-turbo-debug'; exit 1; }

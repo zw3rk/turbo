@@ -11,7 +11,7 @@ import { createTerminalLinks } from "./links.js?v=20261023.1";
 import { openSettingsStorage, ED_CONFIG_PATH } from "./settings.js?v=20261020.10";
 import { createWebSession } from "../runtime/session.js?v=20261023.1";
 import { migrateCabolWorkspace, readMeta, applyMetaBreakpoints, readBreakpointsFromC, normalizeThemeId } from "./cabol_workspace.js?v=20261020.10";
-import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest } from "./cabol_tools.js?v=20261020.10";
+import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest } from "./cabol_tools.js?v=20261217.1";
 import { bundleZipFor, downloadBlob, slugOf } from "./cabol_bundle.js?v=20261020.10";
 
 const screen = document.querySelector("#screen");
@@ -237,6 +237,8 @@ function pollTools() {
     if (!toolHost && session.module && session.handle && session.module.FS) {
       toolHost = createCabolToolHost({ FS: session.module.FS, module: session.module, handle: session.handle });
     }
+    // Async (Worker-backed) requests resolve without blocking this frame
+    // loop; pollToolRequest itself ignores polls while one is in flight.
     if (toolHost) void pollToolRequest(toolHost);
   } catch { /* Tool polling must not break frame publication. */ }
 }
@@ -257,12 +259,17 @@ async function exportBundleFromButton() {
     const lang = langOfRequest(req), template = templateOfRequest(req);
     const mode = checkUnchecked ? "unchecked" : "checked";
     const made = compileModel(req, source);
-    const m = metricsFor({ lang, template, source, mode });
     const slug = slugOf(name);
+    const liveMade = toolHost?.madeByOut?.get(`/workspace/${slug}.uplc`);
+    const m = liveMade?.metrics || metricsFor({ lang, template, source, mode });
     let uplcText = made.uplc.text, provenance = made.uplc.provenance, deployable = made.uplc.deployable, reference = made.uplc.reference;
+    if (liveMade?.uplc?.text) {
+      uplcText = liveMade.uplc.text; provenance = liveMade.uplc.provenance || "browser-compiled";
+      deployable = liveMade.uplc.deployable !== false; reference = liveMade.uplc.reference ?? null;
+    }
     try {
-      uplcText = module.FS.readFile(`/workspace/${slug}.uplc`, { encoding: "utf8" });
-      provenance = "reference-build"; deployable = true;
+      const onDisk = module.FS.readFile(`/workspace/${slug}.uplc`, { encoding: "utf8" });
+      if (!liveMade?.uplc?.text) { uplcText = onDisk; provenance = "reference-build"; deployable = true; }
     } catch { /* Use the in-memory model text. */ }
     const bundle = await bundleZipFor({
       name, lang, template, source, uplcText, provenance, deployable, reference,

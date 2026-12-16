@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import {
-  CANON_VESTING_SOURCES, compileModel, createCabolToolHost, metricsFor,
-  runModel, uplcFor,
+  CANON_VESTING_SOURCES, CabolEngineBridge, compileModel, createCabolToolHost,
+  metricsFor, pollToolRequest, runModel, uplcFor,
 } from "../www/turbo/cabol_tools.js";
 
 class FakeFS {
@@ -117,4 +117,188 @@ test("tool host: cost returns parseable metrics; run accepts after compile", asy
     id: 4, cli: "karda", verb: "frobnicate", argv: ["karda"], file: "/workspace/vesting.karda", out: null,
   }));
   assert.equal(mod.results[3].code, 1);
+});
+
+// --- Phase B: live engine bridge -----------------------------------------
+
+function mockEngine({ failCompile = false } = {}) {
+  const calls = [];
+  return {
+    calls,
+    compile(lang, source, opts) {
+      calls.push({ method: "compile", lang, opts });
+      if (failCompile) return { ok: false, diagnostics: [{
+        code: "E_BAD", severity: "error", message: "bad syntax",
+        loc: { file: "bad.cabol", lineStart: 3, lineEnd: 3, columnStart: 7, columnEnd: 9 },
+      }] };
+      return { ok: true, uplc: "(program 1.1.0 (con unit ()))",
+        sourceMap: JSON.stringify({ version: 3, sources: ["live"], names: [], mappings: "" }),
+        flatBytes: 42, diagnostics: [] };
+    },
+    eval(lang, source, opts) {
+      calls.push({ method: "eval", lang, opts });
+      return { ok: true, verdict: "accept", cpu: 12345, mem: 678,
+        trace: "(con unit ())", diagnostics: [] };
+    },
+    check(lang, source) {
+      calls.push({ method: "check", lang });
+      if (source.includes("BAD")) return { ok: false, symbols: [], diagnostics: [{
+        code: "E_BAD", severity: "error", message: "nope",
+        loc: { file: "bad.cabol", lineStart: 2, lineEnd: 2, columnStart: 5, columnEnd: 6 } }] };
+      return { ok: true, diagnostics: [], symbols: ["main", "helper"] };
+    },
+    test(lang, source, opts) {
+      calls.push({ method: "test", lang, opts });
+      return { ok: true, passed: 2, failed: 0, seed: opts?.seed ?? 42, counterexample: null,
+        results: [{ name: "t1", status: "pass" }, { name: "t2", status: "pass", detail: "ok" }] };
+    },
+    dapStep(req) { calls.push({ method: "dapStep", req }); return { ok: true, session: 9, stopped: true }; },
+  };
+}
+
+class FakeWorker {
+  constructor() { this.listeners = { message: [], error: [] }; this.sent = []; }
+  addEventListener(type, fn) { this.listeners[type].push(fn); }
+  postMessage(text) {
+    const req = JSON.parse(text); this.sent.push(req);
+    let response;
+    if (req.method === "ping") response = { id: req.id, ok: true, engine: "cabol-browser-worker",
+      languages: ["cabol", "pascard", "adabasic", "cardalog", "karda"] };
+    else if (req.method === "compile") response = { id: req.id, ok: true,
+      uplc: "(program 1.1.0 (con unit ()))", sourceMap: "{\"version\":3}", flatBytes: 42, diagnostics: [] };
+    else if (req.method === "eval") response = { id: req.id, ok: true, verdict: "accept", cpu: 111, mem: 222, trace: "()", diagnostics: [] };
+    else response = { id: req.id, ok: true, diagnostics: [] };
+    queueMicrotask(() => this.listeners.message.forEach(fn => fn({ data: JSON.stringify(response) })));
+  }
+  terminate() {}
+}
+
+test("fallback: no engine in Node keeps Phase A estimates with a status note", async () => {
+  const fs = new FakeFS({ "/workspace/new.karda": "validator: edited\n" });
+  const mod = fakeModule();
+  const host = createCabolToolHost({ FS: fs, module: mod, handle: 1 });
+  await host.handleRequest(JSON.stringify({
+    id: 1, cli: "karda", verb: "compile", argv: ["karda", "compile", "/workspace/new.karda"],
+    file: "/workspace/new.karda", out: "/workspace/new.uplc",
+  }));
+  assert.equal(mod.metrics[0].estimate, 1);
+  assert.match(mod.results[0].text, /live CABOL engine unavailable/);
+  assert.match(mod.results[0].text, /Success: 0 errors/);
+});
+
+test("live direct engine: compile writes real uplc/map, metrics estimate=0, run/check/test/cost live", async () => {
+  const engine = mockEngine();
+  const fs = new FakeFS({ "/workspace/contract.cabol": "CONTRACT X\n" });
+  const mod = fakeModule();
+  const host = createCabolToolHost({ FS: fs, module: mod, handle: 2, engine });
+  const base = { cli: "cabol", file: "/workspace/contract.cabol", out: "/workspace/contract.uplc" };
+  await host.handleRequest(JSON.stringify({ ...base, id: 1, verb: "compile", argv: ["cabol", "compile", "-O3", "/workspace/contract.cabol"] }));
+  assert.equal(fs.files.get("/workspace/contract.uplc"), "(program 1.1.0 (con unit ()))");
+  assert.equal(JSON.parse(fs.files.get("/workspace/contract.uplc.map")).version, 3);
+  assert.deepEqual(mod.metrics.at(-1), { flat: 42, cpu: 12345, mem: 678, estimate: 0 });
+  assert.match(mod.results[0].text, /live CABOL engine/);
+  assert.equal(mod.results[0].code, 0);
+  const compileCall = engine.calls.find(c => c.method === "compile");
+  assert.equal(compileCall.lang, "cabol");
+  assert.equal(compileCall.opts.optLevel, 3);
+
+  await host.handleRequest(JSON.stringify({ ...base, id: 2, verb: "run", argv: ["cabol", "run", "/workspace/contract.cabol"] }));
+  assert.equal(mod.results[1].code, 0);
+  assert.match(mod.results[1].text, /ACCEPT/);
+  assert.match(mod.results[1].text, /cpu 12,345/);
+
+  await host.handleRequest(JSON.stringify({ ...base, id: 3, verb: "check", argv: ["cabol", "check", "/workspace/contract.cabol"] }));
+  assert.equal(mod.results[2].code, 0);
+  assert.match(mod.results[2].text, /check: ok/);
+  assert.match(mod.results[2].text, /main, helper/);
+
+  await host.handleRequest(JSON.stringify({ ...base, id: 4, verb: "test", argv: ["cabal", "test"],
+    cases: 20, seed: 7 }));
+  assert.equal(mod.results[3].code, 0);
+  assert.match(mod.results[3].text, /2 passed, 0 failed/);
+  assert.match(mod.results[3].text, /PASS t1/);
+
+  await host.handleRequest(JSON.stringify({ ...base, id: 5, verb: "cost", argv: ["cabol", "cost", "/workspace/contract.cabol"] }));
+  assert.match(mod.results[4].text, /^flat_bytes=42 cpu=12345 mem=678\n$/);
+  assert.equal(mod.metrics.at(-1).estimate, 0);
+
+  const dap = await host.dapStep({ op: "init", lang: "cabol", source: "x" });
+  assert.equal(dap.session, 9);
+});
+
+test("live direct engine: compile failure formats located diagnostics, writes nothing", async () => {
+  const fs = new FakeFS({ "/workspace/bad.cabol": "BAD\n" });
+  const mod = fakeModule();
+  const host = createCabolToolHost({ FS: fs, module: mod, handle: 3, engine: mockEngine({ failCompile: true }) });
+  await host.handleRequest(JSON.stringify({
+    id: 9, cli: "cabol", verb: "compile", argv: ["cabol", "compile", "/workspace/bad.cabol"],
+    file: "/workspace/bad.cabol", out: "/workspace/bad.uplc",
+  }));
+  assert.equal(mod.results[0].code, 1);
+  assert.match(mod.results[0].text, /bad\.cabol:3:7: error: bad syntax/);
+  assert.equal(fs.files.has("/workspace/bad.uplc"), false);
+  assert.equal(mod.metrics.length, 0);
+});
+
+test("bridge over a mock Worker: ping handshake then correlated RPC", async () => {
+  const worker = new FakeWorker();
+  const bridge = new CabolEngineBridge({ worker, pingTimeoutMs: 500, timeoutMs: 500 });
+  const ping = await bridge.ping();
+  assert.equal(ping.ok, true);
+  const compiled = await bridge.compile("karda", "src", { optLevel: 3 });
+  assert.equal(compiled.ok, true);
+  assert.equal(compiled.flatBytes, 42);
+  assert.equal(worker.sent[0].method, "ping"); // handshake
+  assert.ok(worker.sent.some(r => r.method === "compile"));
+
+  const fs = new FakeFS({ "/workspace/w.karda": "validator: x\n" });
+  const mod = fakeModule();
+  const host = createCabolToolHost({ FS: fs, module: mod, handle: 4, engineBridge: bridge });
+  await host.handleRequest(JSON.stringify({
+    id: 1, cli: "karda", verb: "compile", argv: ["karda", "compile", "/workspace/w.karda"],
+    file: "/workspace/w.karda", out: "/workspace/w.uplc",
+  }));
+  assert.equal(mod.metrics.at(-1).estimate, 0);
+  assert.equal(mod.metrics.at(-1).flat, 42);
+});
+
+test("bridge: silent worker times out bounded and reports unavailable (null, never hangs)", async () => {
+  const silent = { postMessage() {}, addEventListener() {} };
+  const bridge = new CabolEngineBridge({ worker: silent, pingTimeoutMs: 25, timeoutMs: 25 });
+  const started = Date.now();
+  const response = await bridge.compile("cabol", "src");
+  assert.equal(response, null);
+  assert.equal(bridge.isAvailable(), false);
+  assert.ok(Date.now() - started < 2000);
+});
+
+test("pollToolRequest: an in-flight async request is not re-dispatched per frame", async () => {
+  let release;
+  const engine = mockEngine();
+  engine.compile = () => new Promise(resolve => {
+    release = () => resolve({ ok: true, uplc: "(program 1.1.0 (con unit ()))",
+      sourceMap: "{}", flatBytes: 7, diagnostics: [] });
+  });
+  const heap = new Uint8Array(4096);
+  const json = JSON.stringify({ id: 11, verb: "compile", cli: "cabol",
+    argv: ["cabol", "compile", "/workspace/a.cabol"], file: "/workspace/a.cabol", out: "/workspace/a.uplc" });
+  heap.set(new TextEncoder().encode(json), 16);
+  let toolRequestCalls = 0;
+  const results = [];
+  const mod = {
+    HEAPU8: heap, stringToNewUTF8: t => t, _free: () => {},
+    _turbo_c_tool_request: () => { toolRequestCalls++; return 16; },
+    _turbo_c_tool_result: (h, id, code, ptr) => { results.push({ id, code, text: ptr }); return 0; },
+    _turbo_c_set_metrics: () => {},
+  };
+  const host = createCabolToolHost({
+    FS: new FakeFS({ "/workspace/a.cabol": "CONTRACT A\n" }), module: mod, handle: 5, engine });
+  const first = pollToolRequest(host);
+  assert.equal(await pollToolRequest(host), false);
+  assert.equal(toolRequestCalls, 1);
+  while (typeof release !== "function") await new Promise(r => setTimeout(r, 0));
+  release();
+  assert.equal(await first, true);
+  assert.equal(results.length, 1);
+  assert.equal(results[0].id, 11);
 });

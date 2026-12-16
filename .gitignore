@@ -18,3 +18,7 @@ compile_commands.json
 __pycache__/
 *.py[cod]
 .DS_Store
+# Generated live CABOL browser-engine bundle (multi-MB; build in the cabol
+# checkout, serve via CABOL_WASM_WORKER / make www-turbo — never commit).
+web/cabol_browser_worker.bc.js
+www/turbo/cabol_browser_worker.bc.js

@@ -5,11 +5,7 @@ import assert from "node:assert/strict";
 
 const timeoutMs = 20_000;
 const storageKey = "timui.turbo-c.workspace.v1";
-const seededSource = "#include <stdio.h>\n\n" +
-  "int main(void) {\n" +
-  "    puts(\"Hello, world!\");\n" +
-  "    return 0;\n" +
-  "}\n";
+const seededSource = "       IDENTIFICATION DIVISION.\n       CONTRACT-ID. V3-BENCH-VESTING.\n       AUTHOR. \"V3-BENCH\".\n       DATE-WRITTEN. \"2026-12-07\".\n       SCRIPT-PURPOSE. SPENDING.\n      *\n      * Vesting: datum Constr 0 [beneficiary pkh28, deadline int].\n      * Accept iff the beneficiary signed and the validity lower\n      * bound is finite and strictly greater than the deadline.\n      *\n       ENVIRONMENT DIVISION.\n       CONFIGURATION SECTION.\n       COMPILER-TARGET. CARDANO-UPLC-V3.\n      *\n       DATA DIVISION.\n       LINKAGE SECTION.\n       01 SCRIPT-CONTEXT.\n       05 SCRIPT-TRANSACTION.\n          10 FILLER PIC X(1).\n      *\n       05 VESTING-REDEEMER.\n          10 FILLER           PIC X(1).\n       05 SCRIPT-INFO.\n\n       10 VESTING-DATUM.\n          15 BENEFICIARY      PIC X(28).\n          15 DEADLINE         PIC S9(18) COMP-5.\n      *\n       PROCEDURE DIVISION.\n       VALIDATE-VESTING.\n           VALIDATE SIGNATURE OF BENEFICIARY.\n           VALIDATE TIME-RANGE IS AFTER DEADLINE.\n           ACCEPT.\n\n       END CONTRACT V3-BENCH-VESTING.\n";
 
 async function bounded(operation, label) {
   let timer;
@@ -94,7 +90,7 @@ export async function checkTurboReleaseSingle(browser, base) {
       try {
         const record = JSON.parse(raw);
         return record?.version === 1 && Array.isArray(record.files) &&
-          record.files.some(file => file?.path === "new.c" && file.data === expected);
+          record.files.some(file => file?.path === "new.cabol" && file.data === expected);
       } catch { return false; }
     }, { key: storageKey, previous: previousRecord, expected: expectedBase64 },
     { timeout: timeoutMs }), "release F2 exact workspace snapshot");
@@ -103,8 +99,8 @@ export async function checkTurboReleaseSingle(browser, base) {
       "saved release workspace record read");
     const record = JSON.parse(saved);
     assert.equal(record.version, 1, "F2 stores the versioned workspace record");
-    const source = record.files.find(file => file.path === "new.c");
-    assert.ok(source, "saved workspace includes the real C source file");
+    const source = record.files.find(file => file.path === "new.cabol");
+    assert.ok(source, "saved workspace includes the real CABOL source file");
     const decodedSource = Buffer.from(source.data, "base64").toString("utf8");
     assert.equal(decodedSource, expectedSource,
       "release Wasm F2 saves the exact seeded source plus real browser input");

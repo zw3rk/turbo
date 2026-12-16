@@ -59,7 +59,10 @@ typedef enum {
   TURBO_C_JOB_IDLE,
   TURBO_C_JOB_RUNNING,
   TURBO_C_JOB_STOPPING,
-  TURBO_C_JOB_DONE
+  TURBO_C_JOB_DONE,
+  /* JS-hosted tool seam (TURBO_C_NO_HOST + TURBO_C_WEB_TOOL_HOST): the job
+   * waits for turbo_c_job_host_result_ instead of a child process. */
+  TURBO_C_JOB_PENDING_HOST
 } TurboCJobState;
 typedef enum {
   TURBO_C_JOB_EXITED,
@@ -78,6 +81,10 @@ typedef struct {
   char output[TURBO_C_OUTPUT_BYTES + 1u];
   size_t output_len, discarded_bytes;
   int truncated;
+  /* Pending-host request (see TURBO_C_JOB_PENDING_HOST). */
+  uint32_t host_id;
+  char host_request[4096];
+  size_t host_request_len;
 } TurboCJob;
 #define TURBO_C_JOB_INIT ((TurboCJob){.pipe_fd = -1})
 typedef struct {
@@ -228,6 +235,161 @@ static inline void turbo_c_close_fds_(int *fds, size_t count) {
   for (size_t i = 0; i < count; ++i)
     turbo_c_close_fd_(&fds[i]);
 }
+
+#if defined(TURBO_C_NO_HOST) && defined(TURBO_C_WEB_TOOL_HOST)
+/* JS-hosted tool seam: under TURBO_C_NO_HOST with TURBO_C_WEB_TOOL_HOST,
+ * turbo_c_job_start_verb_ records a JSON request instead of spawning and
+ * parks the job in TURBO_C_JOB_PENDING_HOST. The JS host polls the request
+ * (turbo_c_tool_request in turbo_c_web.c), runs the tool, and delivers the
+ * result with turbo_c_job_host_result_. Without TURBO_C_WEB_TOOL_HOST every
+ * spawn keeps returning TURBO_C_UNSUPPORTED, untouched. */
+static inline int turbo_c_json_append_(char *dst, size_t cap, size_t *used,
+                                       const char *text) {
+  int n;
+  if (!dst || !used || !text || *used >= cap)
+    return 0;
+  n = snprintf(dst + *used, cap - *used, "%s", text);
+  if (n < 0 || (size_t)n >= cap - *used)
+    return 0;
+  *used += (size_t)n;
+  return 1;
+}
+static inline int turbo_c_json_escape_append_(char *dst, size_t cap,
+                                              size_t *used, const char *text) {
+  size_t i;
+  if (!text)
+    return 0;
+  for (i = 0; text[i]; ++i) {
+    unsigned char c = (unsigned char)text[i];
+    char piece[8];
+    const char *p = piece;
+    int n;
+    if (c == '"' || c == '\\') {
+      piece[0] = '\\';
+      piece[1] = (char)c;
+      piece[2] = 0;
+    } else if (c < 0x20u) {
+      n = snprintf(piece, sizeof piece, "\\u%04x", (unsigned)c);
+      if (n < 0 || (size_t)n >= sizeof piece)
+        return 0;
+    } else {
+      piece[0] = (char)c;
+      piece[1] = 0;
+    }
+    if (!dst || !used || *used >= cap)
+      return 0;
+    n = snprintf(dst + *used, cap - *used, "%s", p);
+    if (n < 0 || (size_t)n >= cap - *used)
+      return 0;
+    *used += (size_t)n;
+  }
+  return 1;
+}
+static inline TurboCResult
+turbo_c_host_start_(TurboCJob *job, char *const argv[], const char *verb,
+                    const char *source, const char *output,
+                    TurboCJobOptions options, uint64_t now_ms) {
+  static uint32_t next_host_id = 0;
+  TurboCJob value = TURBO_C_JOB_INIT;
+  char id_text[32];
+  size_t used = 0, i;
+  int n;
+  if (!job || !argv || !argv[0] || !argv[0][0] || !source || !source[0] ||
+      !options.timeout_ms || !options.kill_grace_ms || !options.output_limit ||
+      options.output_limit > TURBO_C_OUTPUT_BYTES ||
+      now_ms > UINT64_MAX - options.timeout_ms ||
+      now_ms + options.timeout_ms > UINT64_MAX - options.kill_grace_ms)
+    return TURBO_C_INVALID_ARGUMENT;
+  if (job->state != TURBO_C_JOB_IDLE)
+    return TURBO_C_BUSY;
+  next_host_id = next_host_id == UINT32_MAX ? 1u : next_host_id + 1u;
+  value.host_id = next_host_id;
+  value.options = options;
+  value.deadline_ms = now_ms + options.timeout_ms;
+  value.last_now_ms = now_ms;
+  n = snprintf(id_text, sizeof id_text, "%lu", (unsigned long)value.host_id);
+  if (n < 0 || (size_t)n >= sizeof id_text)
+    return TURBO_C_LIMIT;
+  if (!turbo_c_json_append_(value.host_request, sizeof value.host_request,
+                            &used, "{\"id\":") ||
+      !turbo_c_json_append_(value.host_request, sizeof value.host_request,
+                            &used, id_text) ||
+      !turbo_c_json_append_(value.host_request, sizeof value.host_request,
+                            &used, ",\"cli\":\"") ||
+      !turbo_c_json_escape_append_(value.host_request,
+                                   sizeof value.host_request, &used, argv[0]) ||
+      !turbo_c_json_append_(value.host_request, sizeof value.host_request,
+                            &used, "\",\"verb\":\"") ||
+      !turbo_c_json_escape_append_(
+          value.host_request, sizeof value.host_request, &used,
+          verb && verb[0] ? verb : (output ? "compile" : "run")) ||
+      !turbo_c_json_append_(value.host_request, sizeof value.host_request,
+                            &used, "\",\"argv\":["))
+    return TURBO_C_LIMIT;
+  for (i = 0; argv[i]; ++i) {
+    if ((i && !turbo_c_json_append_(value.host_request,
+                                    sizeof value.host_request, &used, ",")) ||
+        !turbo_c_json_append_(value.host_request, sizeof value.host_request,
+                              &used, "\"") ||
+        !turbo_c_json_escape_append_(
+            value.host_request, sizeof value.host_request, &used, argv[i]) ||
+        !turbo_c_json_append_(value.host_request, sizeof value.host_request,
+                              &used, "\""))
+      return TURBO_C_LIMIT;
+  }
+  if (!turbo_c_json_append_(value.host_request, sizeof value.host_request,
+                            &used, "],\"file\":\"") ||
+      !turbo_c_json_escape_append_(value.host_request,
+                                   sizeof value.host_request, &used, source) ||
+      !turbo_c_json_append_(value.host_request, sizeof value.host_request,
+                            &used, "\",\"out\":") ||
+      (output
+           ? (!turbo_c_json_append_(value.host_request,
+                                    sizeof value.host_request, &used, "\"") ||
+              !turbo_c_json_escape_append_(value.host_request,
+                                           sizeof value.host_request, &used,
+                                           output) ||
+              !turbo_c_json_append_(value.host_request,
+                                    sizeof value.host_request, &used, "\""))
+           : !turbo_c_json_append_(value.host_request,
+                                   sizeof value.host_request, &used, "null")) ||
+      !turbo_c_json_append_(value.host_request, sizeof value.host_request,
+                            &used, "}"))
+    return TURBO_C_LIMIT;
+  value.host_request_len = used;
+  value.state = TURBO_C_JOB_PENDING_HOST;
+  *job = value;
+  return TURBO_C_OK;
+}
+/* Delivers a JS host result: stdout_text (may be NULL for empty output) is
+ * capped at the job output limit with truncation flagged, never overflowed.
+ * A stale id or a job that is not pending refuses without touching it. */
+static inline TurboCResult turbo_c_job_host_result_(TurboCJob *job, uint32_t id,
+                                                    int exit_code,
+                                                    const char *stdout_text) {
+  size_t limit, len;
+  if (!job || job->state != TURBO_C_JOB_PENDING_HOST || job->host_id != id)
+    return TURBO_C_INVALID_ARGUMENT;
+  limit = job->options.output_limit;
+  if (limit > TURBO_C_OUTPUT_BYTES)
+    limit = TURBO_C_OUTPUT_BYTES;
+  len = stdout_text ? strlen(stdout_text) : 0u;
+  if (len > limit) {
+    job->truncated = 1;
+    job->discarded_bytes = len - limit;
+    len = limit;
+  }
+  if (len && stdout_text)
+    memcpy(job->output, stdout_text, len);
+  job->output_len = len;
+  job->output[len] = 0;
+  job->exit_code = exit_code;
+  job->term_signal = 0;
+  job->outcome = TURBO_C_JOB_EXITED;
+  job->state = TURBO_C_JOB_DONE;
+  return TURBO_C_OK;
+}
+#endif
 
 /* Shared nonblocking process-group spawner. Enforces IDLE ownership and full
  * deadline + kill_grace overflow bounds across all adapter entry points. */
@@ -384,7 +546,11 @@ turbo_c_job_start_verb_(TurboCJob *job, const char *cc, const char *flags,
     argv[i++] = (char *)turbo_c_path_operand_(output, output_operand);
   }
   argv[i] = NULL;
+#if defined(TURBO_C_NO_HOST) && defined(TURBO_C_WEB_TOOL_HOST)
+  return turbo_c_host_start_(job, argv, verb, source, output, options, now_ms);
+#else
   return turbo_c_spawn_argv_(job, argv, options, now_ms);
+#endif
 }
 
 static inline TurboCResult
@@ -853,6 +1019,12 @@ static inline TurboCResult turbo_c_job_cancel(TurboCJob *job, uint64_t now_ms) {
   job->last_now_ms = now_ms;
   if (job->state == TURBO_C_JOB_RUNNING)
     turbo_c_stop_(job, TURBO_C_JOB_CANCELLED, now_ms);
+#ifdef TURBO_C_NO_HOST
+  if (job->state == TURBO_C_JOB_PENDING_HOST) {
+    job->state = TURBO_C_JOB_DONE;
+    job->outcome = TURBO_C_JOB_CANCELLED;
+  }
+#endif
   return TURBO_C_OK;
 }
 static inline void turbo_c_drain_(TurboCJob *job) {
@@ -903,6 +1075,16 @@ static inline TurboCResult turbo_c_job_poll(TurboCJob *job, uint64_t now_ms) {
     return TURBO_C_INVALID_ARGUMENT;
   if (job->state == TURBO_C_JOB_DONE)
     return TURBO_C_OK;
+#ifdef TURBO_C_WEB_TOOL_HOST
+  if (job->state == TURBO_C_JOB_PENDING_HOST) {
+    job->last_now_ms = now_ms;
+    if (now_ms >= job->deadline_ms) {
+      job->state = TURBO_C_JOB_DONE;
+      job->outcome = TURBO_C_JOB_TIMED_OUT;
+    }
+    return TURBO_C_OK;
+  }
+#endif
   return TURBO_C_UNSUPPORTED;
 #else
   siginfo_t info;

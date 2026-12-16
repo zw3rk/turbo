@@ -10,6 +10,9 @@ import { openWorkspaceStorage } from "./storage.js?v=20261020.10";
 import { createTerminalLinks } from "./links.js?v=20261023.1";
 import { openSettingsStorage, ED_CONFIG_PATH } from "./settings.js?v=20261020.10";
 import { createWebSession } from "../runtime/session.js?v=20261023.1";
+import { migrateCabolWorkspace, readMeta, applyMetaBreakpoints, readBreakpointsFromC } from "./cabol_workspace.js?v=20261020.10";
+import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest } from "./cabol_tools.js?v=20261020.10";
+import { bundleZipFor, downloadBlob, slugOf } from "./cabol_bundle.js?v=20261020.10";
 
 const screen = document.querySelector("#screen");
 const canvas = document.querySelector("#terminal");
@@ -37,6 +40,10 @@ let settingsStorage;
 let workspaceStatus;
 let settingsStatus;
 let pageHidden = false;
+let migrationDone = false;
+let migrationNote = null;
+let toolHost = null;
+let metaApplied = false;
 const testMode = new URLSearchParams(location.search).get("test") === "1";
 
 const TURBO_PREFS_KEY = "cabol-turbo-prefs-v1";
@@ -80,7 +87,9 @@ function saveTurboPrefs() {
 }
 function editionLabel() { return EDITION_NAMES[activeLang] || "TurboCABOL"; }
 function syncBrands() {
-  document.querySelectorAll(".brand[data-lang]").forEach(button => {
+  document.querySelector("#bundle-export")?.addEventListener("click", () => { void exportBundleFromButton(); });
+
+document.querySelectorAll(".brand[data-lang]").forEach(button => {
     button.setAttribute("aria-pressed", String(button.dataset.lang === activeLang));
   });
   document.title = `turbo.cabol.dev · ${editionLabel()}`;
@@ -108,9 +117,9 @@ function showPersistenceStatus() {
   const settingsWarning = settingsStatus && settingsStatus.kind !== "persistent" && settingsStatus.warning !== false;
   sessionNote.dataset.storageKind = kind;
   sessionNote.classList.toggle("is-warning", kind !== "persistent" || Boolean(settingsWarning));
-  const workspaceMessage = kind === "persistent"
+  const workspaceMessage = (kind === "persistent"
     ? "F2/Save keeps /workspace files in this browser at this address. Other paths are session-only."
-    : `${message} Copy out edits before closing or reloading.`;
+    : `${message} Copy out edits before closing or reloading.`) + (migrationNote ? ` ${migrationNote}` : "");
   sessionNote.textContent = `${workspaceMessage} ${settingsWarning
     ? settingsStatus.message
     : settingsStatus ? settingsStatus.kind === "persistent"
@@ -123,6 +132,10 @@ async function ensureWorkspace(module) {
   const currentEpoch = workspaceEpoch;
   if (!workspacePromise) {
     const epoch = workspaceEpoch;
+    if (!migrationDone) {
+      migrationDone = true;
+      try { migrateCabolWorkspace({ onNote: note => { migrationNote = note; } }); } catch { /* Migration is best-effort before storage opens. */ }
+    }
     workspacePromise = openWorkspaceStorage({
       FS: module.FS, onStatus: showStorageStatus,
       isManagedPath: path => path === ED_CONFIG_PATH,
@@ -189,7 +202,7 @@ async function loadModule({ loadClassicScript }) {
   const moduleInstance = await globalThis.TurboC(wasmBinary
     ? { wasmBinary }
     : { locateFile: file => assetURL(file) });
-  for (const name of ["_turbo_c_start", "_turbo_c_start_ex", "_turbo_c_get_check_mode", "_turbo_c_set_metrics", "_turbo_c_frame", "_turbo_c_input", "_turbo_c_resize", "_turbo_c_snapshot", "_turbo_c_stop", "_malloc", "_free", "stringToNewUTF8"]) {
+  for (const name of ["_turbo_c_start", "_turbo_c_start_ex", "_turbo_c_get_check_mode", "_turbo_c_set_metrics", "_turbo_c_tool_request", "_turbo_c_tool_result", "_turbo_c_set_breakpoints", "_turbo_c_get_breakpoints", "_turbo_c_frame", "_turbo_c_input", "_turbo_c_resize", "_turbo_c_snapshot", "_turbo_c_stop", "_malloc", "_free", "stringToNewUTF8"]) {
     if (typeof moduleInstance[name] !== "function") throw new Error(`The preview module is missing ${name}.`);
   }
   if (!moduleInstance.FS) throw new Error("The preview module is missing local file support. Rebuild the preview and reload.");
@@ -210,6 +223,54 @@ async function getInputFactory() {
   return inputFactoryPromise;
 }
 
+function pollTools() {
+  try {
+    if (!metaApplied && session.module && session.handle) {
+      metaApplied = true;
+      applyMetaBreakpoints(session.module, session.handle, readMeta());
+      // Checked-mode may have been restored by the sidecar; the C session
+      // remains authoritative and publish() syncs prefs from it below.
+    }
+    if (!toolHost && session.module && session.handle && session.module.FS) {
+      toolHost = createCabolToolHost({ FS: session.module.FS, module: session.module, handle: session.handle });
+    }
+    if (toolHost) void pollToolRequest(toolHost);
+  } catch { /* Tool polling must not break frame publication. */ }
+}
+
+async function exportBundleFromButton() {
+  try {
+    const module = session.module;
+    if (!module?.FS || !session.handle) { report("Bundle export unavailable until the preview starts."); return; }
+    const meta = readMeta();
+    let name = meta?.active ? meta.active.split("/").pop() : null;
+    if (!name) {
+      const names = module.FS.readdir("/workspace").filter(n => /\.(cabol|pascard|abas|clog|karda)$/.test(n));
+      name = names[0];
+    }
+    if (!name) { report("Bundle export: no contract file in /workspace yet."); return; }
+    const source = module.FS.readFile(`/workspace/${name}`, { encoding: "utf8" });
+    const req = { cli: "cabol", verb: "export", argv: checkUnchecked ? ["cabol", "compile", "--unchecked=x"] : ["cabol", "compile"], file: `/workspace/${name}` };
+    const lang = langOfRequest(req), template = templateOfRequest(req);
+    const mode = checkUnchecked ? "unchecked" : "checked";
+    const made = compileModel(req, source);
+    const m = metricsFor({ lang, template, source, mode });
+    const slug = slugOf(name);
+    let uplcText = made.uplc.text, provenance = made.uplc.provenance, deployable = made.uplc.deployable, reference = made.uplc.reference;
+    try {
+      uplcText = module.FS.readFile(`/workspace/${slug}.uplc`, { encoding: "utf8" });
+      provenance = "reference-build"; deployable = true;
+    } catch { /* Use the in-memory model text. */ }
+    const bundle = await bundleZipFor({
+      name, lang, template, source, uplcText, provenance, deployable, reference,
+      metrics: m, mode, breakpoints: readBreakpointsFromC(module, session.handle),
+      pristine: made.pristine,
+    });
+    downloadBlob(bundle.zipName, bundle.zip);
+    report(`Exported ${bundle.zipName}`);
+  } catch (error) { report(`Bundle export failed: ${error?.message || String(error)}`); }
+}
+
 function publish(frame) {
   snapshotGeneration = frame.generation;
   try {
@@ -220,6 +281,7 @@ function publish(frame) {
     }
   } catch { /* A missing probe export must not break frame publication. */ }
   if (testMode) testFrame = frame;
+  pollTools();
   renderer.accept(frame);
   links?.accept(frame);
   screen.classList.add("is-running");
@@ -310,6 +372,8 @@ session = createWebSession({
     exports: {
       start: "_turbo_c_start", start_ex: "_turbo_c_start_ex",
       get_check_mode: "_turbo_c_get_check_mode", set_metrics: "_turbo_c_set_metrics",
+      tool_request: "_turbo_c_tool_request", tool_result: "_turbo_c_tool_result",
+      set_breakpoints: "_turbo_c_set_breakpoints", get_breakpoints: "_turbo_c_get_breakpoints",
       string_to_utf8: "stringToNewUTF8",
       frame: "_turbo_c_frame", input: "_turbo_c_input",
       resize: "_turbo_c_resize", snapshot: "_turbo_c_snapshot", stop: "_turbo_c_stop",
@@ -342,12 +406,16 @@ session = createWebSession({
     show("Preview unavailable", message || "The preview stopped unexpectedly.", { canRestart: true });
   },
   onStop: () => {
+    toolHost = null;
+    metaApplied = false;
     composingInput = false;
     links?.clear();
     testFrame = null;
   },
   onResizeAccepted: () => links?.clear(),
 });
+
+document.querySelector("#bundle-export")?.addEventListener("click", () => { void exportBundleFromButton(); });
 
 document.querySelectorAll(".brand[data-lang]").forEach(button => {
   button.addEventListener("click", async () => {

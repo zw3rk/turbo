@@ -1,0 +1,14 @@
+Windows Registry Editor Version 5.00
+
+; turbo:// URL scheme registration for the current user (HKCU, no admin).
+; The command runs the native turbo binary with the URL as intent only:
+;   turbo --open-url "<url>"
+; Replace the sample path below with your turbo.exe location, or let
+; install.sh rewrite it. Import with:  reg import turbo-url-handler.reg
+
+[HKEY_CURRENT_USER\Software\Classes\turbo]
+@="URL:Turbo Open Protocol"
+"URL Protocol"=""
+
+[HKEY_CURRENT_USER\Software\Classes\turbo\shell\open\command]
+@="\"C:\\Program Files\\turbo\\turbo.exe\" --open-url \"%1\""

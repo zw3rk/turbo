@@ -6,6 +6,7 @@
 #define TIMUI_BORLAND_SAMPLE_H
 #include "borland_sample_file.h"
 #include "borland_sample_policy.h"
+#include "borland_sample_handoff.h"
 #include "turbo_c_run_adapter.h"
 #include <poll.h>
 
@@ -41,7 +42,9 @@ enum {
   SAMPLE_QUICK_FIX = 25,
   SAMPLE_CHECK_CHECKED = 26,
   SAMPLE_CHECK_UNCHECKED = 27,
-  SAMPLE_CHECK_TOGGLE = 28
+  SAMPLE_CHECK_TOGGLE = 28,
+  SAMPLE_EXPORT_BUNDLE = 29,
+  SAMPLE_HANDOFF_IMPORT = 30
 };
 typedef struct {
   uint64_t id, generation, save_serial;
@@ -318,6 +321,12 @@ typedef struct SampleApp {
   size_t lsp_diag_len;
   uint64_t lsp_diag_rev, lsp_diag_pending_rev, lsp_diag_due_ms;
   bool lsp_diag_mode;
+  /* WASM -> native handoff: startup import state + opt-in bridge queue. */
+  SampleHandoff handoff_start;
+  int handoff_started;
+  int handoff_confirm;
+  SampleBridge bridge;
+  int bridge_open;
   SampleDemo demo;
   int (*pre_end_capture)(struct SampleApp *, TimuiFrame *, void *);
   void *pre_end_capture_userdata;
@@ -1055,7 +1064,12 @@ sample_enabled_(void *userdata,
     return app->modal;
   if (command == SAMPLE_CANCEL)
     return app->job.state == TURBO_C_JOB_RUNNING ||
-           app->job.state == TURBO_C_JOB_STOPPING;
+           app->job.state == TURBO_C_JOB_STOPPING ||
+           app->job.state == TURBO_C_JOB_PENDING_HOST;
+  if (command == SAMPLE_EXPORT_BUNDLE)
+    return !app->modal && app->job.state == TURBO_C_JOB_IDLE;
+  if (command == SAMPLE_HANDOFF_IMPORT)
+    return !app->modal;
   if (command == SAMPLE_CHECK_CHECKED || command == SAMPLE_CHECK_UNCHECKED ||
       command == SAMPLE_CHECK_TOGGLE)
     return !app->modal && sample_check_family_(app);
@@ -1158,6 +1172,47 @@ static int sample_create_in_(SampleApp *app, TimuiRect bounds, bool docked) {
       return 0;
   }
   model.scopes[0].initial_focus = model.value.workspace.focus;
+  if (app->handoff_started) {
+    const SampleHandoff *hs = &app->handoff_start;
+    TimuiBorlandTextSnapshot snap;
+    size_t bi;
+    app->dbg.breakpoint_count =
+        hs->breakpoint_count < 16u ? hs->breakpoint_count : 16u;
+    for (bi = 0; bi < app->dbg.breakpoint_count; ++bi)
+      app->dbg.breakpoints[bi] = hs->breakpoints[bi];
+    if (timui_borland_text_snapshot(file->text, &snap) == TIMUI_BORLAND_OK) {
+      uint32_t want_line =
+          hs->has_cursor && hs->cursor_line ? hs->cursor_line : 1u;
+      uint32_t want_col =
+          hs->has_cursor && hs->cursor_col ? hs->cursor_col : 1u;
+      size_t off = 0, vi;
+      uint32_t line = 1;
+      while (off < snap.length && line < want_line) {
+        if (snap.bytes.ptr[off] == '\n')
+          ++line;
+        ++off;
+      }
+      {
+        uint32_t col = 1;
+        while (off < snap.length && col < want_col &&
+               snap.bytes.ptr[off] != '\n') {
+          ++off;
+          ++col;
+        }
+      }
+      for (vi = 0; vi < model.value.view_count; ++vi) {
+        if (model.views[vi].state.document_id == file->id)
+          model.views[vi].state.cursor = off;
+      }
+    }
+    {
+      int n = snprintf(app->status, sizeof app->status,
+                       "Imported %s from turbo.cabol.dev (bundle %.10s)",
+                       file->path, hs->id);
+      if (n > 0 && (size_t)n < sizeof app->status)
+        app->status_set_ms = timui_now_ms();
+    }
+  }
   options.bounds = bounds;
   options.max_model_bytes = 4u * 1024u * 1024u;
   options.max_proposal_bytes = 16u * 1024u * 1024u;
@@ -1296,6 +1351,19 @@ static void sample_metrics_queue_(SampleApp *app) {
 
 static int sample_job_poll_(SampleApp *app) {
   size_t old = app->tool_len;
+#ifndef TURBO_C_NO_HOST
+  if (app->bridge_open && sample_bridge_poll_(&app->bridge) &&
+      app->bridge.has_pending) {
+    char msg[192];
+    int n = snprintf(msg, sizeof msg,
+                     "Open %s from turbo.cabol.dev? File > Import Handoff "
+                     "twice confirms",
+                     app->bridge.pending.file);
+    app->handoff_confirm = 0;
+    if (n > 0 && (size_t)n < sizeof msg)
+      sample_message_(app, msg, false);
+  }
+#endif
   sample_ed_poll_(app);
   sample_lsp_poll_(app);
   sample_dbg_poll_(app);
@@ -1321,11 +1389,17 @@ static int sample_job_poll_(SampleApp *app) {
       if (app->job.outcome == TURBO_C_JOB_EXITED && !exit_code &&
           sample_metrics_parse_(app->tool_text, app->tool_len, &flat, &cpu,
                                 &mem)) {
+#ifdef TURBO_C_WEB_TOOL_HOST
+        int keep_estimate = app->metrics.valid && app->metrics.estimate;
+#endif
         app->metrics.flat_bytes = flat;
         app->metrics.cpu = cpu;
         app->metrics.mem = mem;
         app->metrics.valid = true;
         app->metrics.estimate = false;
+#ifdef TURBO_C_WEB_TOOL_HOST
+        app->metrics.estimate = keep_estimate;
+#endif
       } else {
         sample_log_message_(app, "cost: metrics unavailable");
       }
@@ -1952,6 +2026,11 @@ static void sample_cleanup_(SampleApp *app) {
     }
   }
 #endif
+#ifndef TURBO_C_NO_HOST
+  if (app->bridge_open)
+    sample_bridge_close_(&app->bridge);
+  app->bridge_open = 0;
+#endif
   sample_run_cleanup_(app);
 #ifndef TURBO_C_NO_HOST
   if (app->run_supported)
@@ -2006,6 +2085,10 @@ static int borland_sample_run_profile(int argc, char **argv,
   const char *lang_name;
   const SampleLanguageProfile *lang_override = NULL;
   const SampleWorkbenchProfile *active_prof;
+  char handoff_path_buf[96], handoff_lang_buf[32];
+  SampleHandoff handoff_meta;
+  int have_handoff = 0;
+  memset(&handoff_meta, 0, sizeof handoff_meta);
   if (!profile)
     profile = &sample_profile_editor_;
   if (borland_sample_parse_args(argc, (const char *const *)argv,
@@ -2013,6 +2096,122 @@ static int borland_sample_run_profile(int argc, char **argv,
                                 &args) != TURBO_C_OK) {
     fprintf(stderr, "Invalid arguments; use --help\n");
     return 1;
+  }
+  if (args.import_path && !strncmp(args.import_path, "https://", 8)) {
+    char id10[16], cmd[TURBO_C_PATH_BYTES];
+    if (sample_handoff_is_bundle_url_(args.import_path, id10, sizeof id10) &&
+        sample_handoff_https_command_(args.import_path, cmd, sizeof cmd)) {
+      printf("%s\n", cmd);
+      return 2;
+    }
+    fprintf(stderr, "turbo: unsupported bundle URL; use "
+                    "https://turbo.cabol.dev/b/<id10>\n");
+    return 2;
+  }
+  if (args.open_url) {
+    SampleOpenUrl url;
+    char *source = NULL;
+    size_t slen = 0;
+    int resolved = 0;
+    if (!sample_handoff_parse_open_url_(args.open_url, &url)) {
+      fprintf(stderr, "turbo: invalid turbo://open URL\n");
+      return 2;
+    }
+#ifndef TURBO_C_NO_HOST
+    if (args.bridge) {
+      static SampleBridge temp_bridge;
+      if (sample_bridge_open_(&temp_bridge, SAMPLE_BRIDGE_PORT)) {
+        (void)sample_bridge_poll_(&temp_bridge);
+        if (temp_bridge.has_pending &&
+            !strncmp(temp_bridge.pending.id, url.bundle, strlen(url.bundle))) {
+          source = (char *)malloc(SAMPLE_HANDOFF_MAX_SOURCE + 1u);
+          if (source &&
+              sample_bridge_take_pending_(&temp_bridge, &handoff_meta, source,
+                                          SAMPLE_HANDOFF_MAX_SOURCE + 1u,
+                                          &slen) &&
+              sample_handoff_write_source_(&handoff_meta, source, slen, 0,
+                                           handoff_path_buf,
+                                           sizeof handoff_path_buf))
+            resolved = 1;
+        }
+        sample_bridge_close_(&temp_bridge);
+      }
+    }
+#endif
+    if (!resolved) {
+      char found[TURBO_C_PATH_BYTES + 1u];
+      if (!sample_handoff_find_download_(NULL, &url, found, sizeof found)) {
+        fprintf(stderr,
+                "turbo: no bundle %s found; start turbo --bridge and send "
+                "it, or download it to ~/Downloads\n",
+                url.bundle);
+        free(source);
+        return 2;
+      }
+      if (!sample_handoff_confirm_(url.file, stdin, stdout)) {
+        printf("turbo: open-url cancelled\n");
+        free(source);
+        return 2;
+      }
+      free(source);
+      source = (char *)malloc(SAMPLE_HANDOFF_MAX_SOURCE + 1u);
+      if (!source || !sample_handoff_import_file_(
+                         found, 0, &handoff_meta, handoff_path_buf,
+                         sizeof handoff_path_buf, source,
+                         SAMPLE_HANDOFF_MAX_SOURCE + 1u, &slen)) {
+        fprintf(stderr, "turbo: import failed: %s\n", found);
+        free(source);
+        return 1;
+      }
+      resolved = 1;
+    }
+    free(source);
+    if (url.has_cursor) {
+      handoff_meta.cursor_line = url.line;
+      handoff_meta.cursor_col = url.col;
+      handoff_meta.has_cursor = 1;
+    }
+    if (url.breakpoint_count) {
+      size_t bi, n = url.breakpoint_count < 16u ? url.breakpoint_count : 16u;
+      for (bi = 0; bi < n; ++bi)
+        handoff_meta.breakpoints[bi] = url.breakpoints[bi];
+      handoff_meta.breakpoint_count = n;
+    }
+    if (url.has_mode) {
+      handoff_meta.check_mode = url.mode;
+      handoff_meta.has_check_mode = 1;
+    }
+    if (!handoff_meta.id[0])
+      (void)sample_handoff_copy_str_(handoff_meta.id, sizeof handoff_meta.id,
+                                     url.bundle);
+    (void)sample_handoff_copy_str_(handoff_lang_buf, sizeof handoff_lang_buf,
+                                   url.lang);
+    have_handoff = 1;
+    (void)resolved;
+  } else if (args.import_path) {
+    char *source = (char *)malloc(SAMPLE_HANDOFF_MAX_SOURCE + 1u);
+    size_t slen = 0;
+    if (!source || !sample_handoff_import_file_(
+                       args.import_path, args.force, &handoff_meta,
+                       handoff_path_buf, sizeof handoff_path_buf, source,
+                       SAMPLE_HANDOFF_MAX_SOURCE + 1u, &slen)) {
+      fprintf(stderr, "turbo: import failed: %s\n", args.import_path);
+      free(source);
+      return 1;
+    }
+    free(source);
+    have_handoff = 1;
+  }
+  if (have_handoff) {
+    args.path = handoff_path_buf;
+    if (!args.lang && handoff_meta.lang[0] &&
+        sample_handoff_copy_str_(handoff_lang_buf, sizeof handoff_lang_buf,
+                                 handoff_meta.lang))
+      args.lang = handoff_lang_buf;
+    if (handoff_meta.has_check_mode) {
+      args.check_mode = handoff_meta.check_mode;
+      args.check_mode_set = 1;
+    }
   }
   lang_name = args.lang ? args.lang : getenv("TIMUI_LANG");
   if (lang_name && lang_name[0])
@@ -2036,6 +2235,11 @@ static int borland_sample_run_profile(int argc, char **argv,
            "remain editable.\n"
            "  --compile-timeout-ms N  --cancel-compile (Turbo demo only)\n"
            "  --checked|--unchecked selects CABOL-family check mode.\n"
+           "  --import=SRC imports a .turbo.zip/-bundle.zip/.turbo.json "
+           "bundle into the cwd (--force overwrites).\n"
+           "  --open-url URL handles turbo://open?... intent.\n"
+           "  --bridge serves the loopback handoff bridge on "
+           "127.0.0.1:47101.\n"
            "  Turbo: %s (default %s) and %s are literal argv, without "
            "shell evaluation.\n"
            "  Ed: TIMUI_ED_MODEL (default opencode/deepseek-v4.1-flash-free), "
@@ -2055,6 +2259,19 @@ static int borland_sample_run_profile(int argc, char **argv,
       args.check_mode ? SAMPLE_CHECK_UNCHECKED : SAMPLE_CHECK_CHECKED;
   if (!args.check_mode_set)
     sample_check_mode_load_(app);
+  if (have_handoff) {
+    app->handoff_start = handoff_meta;
+    app->handoff_started = 1;
+  }
+#ifndef TURBO_C_NO_HOST
+  if (args.bridge) {
+    if (sample_bridge_open_(&app->bridge, SAMPLE_BRIDGE_PORT))
+      app->bridge_open = 1;
+    else
+      fprintf(stderr, "turbo: --bridge could not bind 127.0.0.1:%d\n",
+              SAMPLE_BRIDGE_PORT);
+  }
+#endif
   app->turbo = app->profile->has_toolchain;
   app->job = TURBO_C_JOB_INIT;
   app->run = TURBO_C_RUN_INIT;

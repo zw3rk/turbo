@@ -14,6 +14,16 @@ uintptr_t turbo_c_start_ex(int cols, int rows, const char *lang,
 int turbo_c_get_check_mode(uintptr_t handle);
 void turbo_c_set_metrics(uintptr_t handle, unsigned long flat, double cpu,
                          double mem, int estimate);
+/* JS-hosted tool seam (TURBO_C_WEB_TOOL_HOST builds): returns NULL or the
+ * pending JSON tool request for app->job. turbo_c_tool_result delivers the
+ * host result (0 ok, -1 refused: stale id, no pending job, bad handle). */
+const char *turbo_c_tool_request(uintptr_t handle);
+int turbo_c_tool_result(uintptr_t handle, uint32_t id, int exit_code,
+                        const char *stdout_text);
+/* Breakpoint sidecar sync: set fills dbg.breakpoints (max 16, 0 dropped);
+ * get copies up to cap lines and returns the stored count. */
+void turbo_c_set_breakpoints(uintptr_t handle, const uint32_t *lines, size_t n);
+size_t turbo_c_get_breakpoints(uintptr_t handle, uint32_t *out, size_t cap);
 int turbo_c_frame(uintptr_t session);
 /* Ordinary bytes are queued atomically. Private TCEDIT v1 packets (NUL,
  * TCEDIT, version byte 1) are semantic transactions: full length means

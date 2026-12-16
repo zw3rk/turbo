@@ -470,6 +470,99 @@ static int sample_stack_(SampleApp *app, SampleModel *model,
   }
   return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
 }
+static int sample_export_bundle_(SampleApp *app, SampleModel *model,
+                                 const TimuiBorlandWorkbenchAction *action) {
+  SampleFile *file = sample_file_(app, action->request.document_id,
+                                  action->request.document_generation);
+  if (!file && app->file_count)
+    file = &app->files[0];
+  if (!file)
+    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+#ifdef TURBO_C_NO_HOST
+  {
+    const SampleLanguageProfile *lang = sample_app_language_(app, file->path);
+    TurboCJobOptions options = {app->args.compile_timeout_ms, 80,
+                                TURBO_C_OUTPUT_BYTES};
+    TurboCResult launch = turbo_c_job_start_verb_(
+        &app->job, sample_lang_compiler_(lang), NULL, "export", file->path,
+        NULL, options, timui_now_ms());
+    if (launch == TURBO_C_OK) {
+      app->tool_len = 0;
+      app->tool_text[0] = 0;
+      app->tool_truncated = false;
+      app->compile_finished = false;
+      app->job_was_run = false;
+      app->metrics_pending = false;
+      sample_message_(app, "Exporting artifact bundle...", false);
+    } else {
+      sample_message_(app, "Bundle export refused: tool host unavailable",
+                      true);
+    }
+  }
+#else
+  (void)file;
+  sample_message_(app, "Bundle export runs in the web preview (Bundle .zip)",
+                  false);
+#endif
+  return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
+}
+static int
+sample_handoff_import_cmd_(SampleApp *app, SampleModel *model,
+                           const TimuiBorlandWorkbenchAction *action) {
+#ifndef TURBO_C_NO_HOST
+  if (!app->bridge.has_pending) {
+    sample_message_(app,
+                    "Import Handoff: no queued bridge bundle (turbo "
+                    "--bridge, then POST /v1/open)",
+                    false);
+    return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
+  }
+  if (!app->handoff_confirm) {
+    char msg[192];
+    int n = snprintf(msg, sizeof msg,
+                     "Open %s from turbo.cabol.dev? Repeat to confirm",
+                     app->bridge.pending.file);
+    app->handoff_confirm = 1;
+    if (n > 0 && (size_t)n < sizeof msg)
+      sample_message_(app, msg, false);
+    return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
+  }
+  {
+    SampleHandoff meta = app->bridge.pending;
+    char out_name[96], msg[256];
+    size_t bi;
+    int n;
+    app->handoff_confirm = 0;
+    if (!sample_handoff_write_source_(&meta, app->bridge.pending_source,
+                                      app->bridge.pending_len, 0, out_name,
+                                      sizeof out_name)) {
+      sample_message_(app, "Import Handoff: could not write imported file",
+                      true);
+      return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
+    }
+    app->bridge.has_pending = 0;
+    app->bridge.pending_len = 0;
+    memset(&app->bridge.pending, 0, sizeof app->bridge.pending);
+    app->dbg.breakpoint_count =
+        meta.breakpoint_count < 16u ? meta.breakpoint_count : 16u;
+    for (bi = 0; bi < app->dbg.breakpoint_count; ++bi)
+      app->dbg.breakpoints[bi] = meta.breakpoints[bi];
+    if (meta.has_check_mode)
+      sample_check_set_(app, meta.check_mode ? SAMPLE_CHECK_UNCHECKED
+                                             : SAMPLE_CHECK_CHECKED);
+    n = snprintf(msg, sizeof msg,
+                 "Imported %s from turbo.cabol.dev (bundle %.10s)", out_name,
+                 meta.id);
+    if (n > 0 && (size_t)n < sizeof msg)
+      sample_message_(app, msg, false);
+    return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
+  }
+#else
+  (void)app;
+  sample_message_(app, "Import Handoff is a native (--bridge) command", false);
+  return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
+#endif
+}
 static int sample_check_command_(SampleApp *app, SampleModel *model,
                                  const TimuiBorlandWorkbenchAction *action) {
   uint64_t cmd = action->request.command_id;
@@ -556,7 +649,9 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
                      {SAMPLE_QUICK_FIX, sample_quick_fix_},
                      {SAMPLE_OUTLINE, sample_outline_open_},
                      {SAMPLE_DBG_BREAKPOINT, sample_dbg_breakpoint_toggle_},
-                     {SAMPLE_REOPEN, sample_reopen_}};
+                     {SAMPLE_REOPEN, sample_reopen_},
+                     {SAMPLE_EXPORT_BUNDLE, sample_export_bundle_},
+                     {SAMPLE_HANDOFF_IMPORT, sample_handoff_import_cmd_}};
         for (size_t i = 0; i < sizeof(kCmds) / sizeof(kCmds[0]); ++i)
           if (kCmds[i].id == cmd) {
             ok = kCmds[i].fn(app, &model, &action);

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- turbo:// URL scheme registration for macOS (TURBO_UI_ADAPTATIONS §7.2).
+     Ship inside a tiny .app wrapper whose executable runs:
+       turbo --open-url "$URL"
+     in Terminal. Install with install.sh (non-invasive, user-local). -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>turbo-url-handler</string>
+	<key>CFBundleIdentifier</key>
+	<string>dev.cabol.turbo</string>
+	<key>CFBundleName</key>
+	<string>Turbo</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>dev.cabol.turbo.open</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>turbo</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

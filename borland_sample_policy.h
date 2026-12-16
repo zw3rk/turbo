@@ -15,6 +15,11 @@ typedef struct {
   int demo, ascii, cancel_compile, help, read_only, emacs_keys;
   /* 0 = Checked (defensive), 1 = --unchecked (ledger-trust). */
   int check_mode, check_mode_set;
+  /* WASM -> native handoff (borland_sample_handoff.h). Borrows argv. */
+  const char *import_path;
+  int force;
+  const char *open_url;
+  int bridge;
 } BorlandSampleArgs;
 
 static inline int borland_sample_number_(const char *text, uint64_t limit,
@@ -119,6 +124,27 @@ static inline TurboCResult borland_sample_parse_args(int argc,
       } else if (!strcmp(arg, "--checked")) {
         value.check_mode = 0;
         value.check_mode_set = 1;
+      } else if (!strcmp(arg, "--force")) {
+        value.force = 1;
+      } else if (!strcmp(arg, "--bridge")) {
+        value.bridge = 1;
+      } else if (!strcmp(arg, "--import")) {
+        if (++i >= argc || !argv[i] || !argv[i][0] ||
+            !turbo_c_path_valid_(argv[i]))
+          return TURBO_C_INVALID_ARGUMENT;
+        value.import_path = argv[i];
+      } else if (!strncmp(arg, "--import=", 9)) {
+        if (!arg[9] || !turbo_c_path_valid_(arg + 9))
+          return TURBO_C_INVALID_ARGUMENT;
+        value.import_path = arg + 9;
+      } else if (!strcmp(arg, "--open-url")) {
+        if (++i >= argc || !argv[i] || !argv[i][0])
+          return TURBO_C_INVALID_ARGUMENT;
+        value.open_url = argv[i];
+      } else if (!strncmp(arg, "--open-url=", 11)) {
+        if (!arg[11])
+          return TURBO_C_INVALID_ARGUMENT;
+        value.open_url = arg + 11;
       } else if (!strcmp(arg, "--lang")) {
         if (++i >= argc || !borland_sample_lang_valid_(argv[i]))
           return TURBO_C_INVALID_ARGUMENT;

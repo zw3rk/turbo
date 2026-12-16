@@ -35,7 +35,14 @@ body { background: #000; }
 .brand:hover { color: #000; border-color: #777; }
 .brand[aria-pressed="true"] { background: var(--c); color: #000; border-color: var(--c); }
 .brand:focus-visible { outline: 2px solid #075eff; outline-offset: 1px; }
-.wasm { margin-left: auto; color: #007a1f; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.bundle-export {
+  all: unset; cursor: pointer; padding: 2px 8px; border: 1px solid #333;
+  color: #292a2d; border-radius: 2px; font-size: 12px; font-weight: 600;
+  white-space: nowrap; margin-left: auto;
+}
+.bundle-export:hover { color: #000; border-color: #777; background: #fff; }
+.bundle-export:focus-visible { outline: 2px solid #075eff; outline-offset: 1px; }
+.wasm { color: #007a1f; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .titlebar a { color: #7a5b00; font-size: 12px; text-decoration: none; white-space: nowrap; }
 .titlebar a:hover { text-decoration: underline; }
 .window-controls { justify-self: start; display: flex; align-items: center; gap: 7px; }

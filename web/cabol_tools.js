@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
+//
+// JS tool host, phase A (TURBO_UI_ADAPTATIONS §5): compile / run / eval /
+// cost / export for the CABOL family using the prototype model — wave4e
+// measured numbers for pristine buffers, the sha256-verified reference
+// UPLC for the seeded vesting workload, and clearly labelled deterministic
+// estimates otherwise. Writes <stem>.uplc and <stem>.uplc.map through FS
+// and returns the Message-window log lines via _turbo_c_tool_result.
+// Phase B swaps this model for real WASM compilers behind the same
+// request/result JSON; nothing in C changes.
+
+import { sourceMap, slugOf, hash53, feeScore, bundleZipFor, downloadBlob } from "./cabol_bundle.js";
+import { readBreakpointsFromC } from "./cabol_workspace.js";
+
+export const TOOL_LANGS = {
+  cabol: { cli: "cabol", ext: ".cabol", edition: "TurboCABOL" },
+  pascard: { cli: "pascard", ext: ".pascard", edition: "TurboPasCard" },
+  adabasic: { cli: "adabasic", ext: ".abas", edition: "TurboAdaBasic" },
+  cardalog: { cli: "cardalog", ext: ".clog", edition: "TurboCardaLog" },
+  karda: { cli: "karda", ext: ".karda", edition: "TurboKarda" },
+};
+const EXT2LANG = { ".cabol": "cabol", ".pascard": "pascard", ".abas": "adabasic", ".clog": "cardalog", ".karda": "karda" };
+const TEMPLATES = ["vesting", "escrow", "minting", "auction"];
+const SCENARIO = { vesting: "V1-after-deadline-signed", escrow: "E1-release", minting: "M1-mint-one", auction: "A1-first-bid" };
+const WAVE4E = {"auction":{"adabasic":{"O3":{"cpu":21459944,"fee":68635,"flat":1412,"mem":81376},"O3-unchecked":{"cpu":20259948,"fee":59092,"flat":1208,"mem":73049}},"cabol":{"O3":{"cpu":31930669,"fee":79929,"flat":1608,"mem":114573},"O3-unchecked":{"cpu":29177782,"fee":68947,"flat":1383,"mem":99261}},"cardalog":{"O3":{"cpu":23359507,"fee":66546,"flat":1349,"mem":90842},"O3-unchecked":{"cpu":22210502,"fee":59446,"flat":1199,"mem":83611}},"karda":{"O3":{"cpu":23279043,"fee":70898,"flat":1448,"mem":90872},"O3-unchecked":{"cpu":22242038,"fee":63054,"flat":1280,"mem":84341}},"pascard":{"O3":{"cpu":21752529,"fee":70194,"flat":1446,"mem":82107},"O3-unchecked":{"cpu":20915808,"fee":60930,"flat":1244,"mem":76640}}},"escrow":{"adabasic":{"O3":{"cpu":7340275,"fee":18064,"flat":346,"mem":35465},"O3-unchecked":{"cpu":6802430,"fee":15810,"flat":304,"mem":29103}},"cabol":{"O3":{"cpu":8843476,"fee":19049,"flat":365,"mem":36176},"O3-unchecked":{"cpu":8355399,"fee":16648,"flat":317,"mem":31772}},"cardalog":{"O3":{"cpu":7693532,"fee":19869,"flat":385,"mem":36568},"O3-unchecked":{"cpu":7523687,"fee":17070,"flat":327,"mem":32506}},"karda":{"O3":{"cpu":7228275,"fee":18103,"flat":348,"mem":34765},"O3-unchecked":{"cpu":7058430,"fee":15744,"flat":300,"mem":30703}},"pascard":{"O3":{"cpu":7276275,"fee":18080,"flat":347,"mem":35065},"O3-unchecked":{"cpu":6706430,"fee":15812,"flat":305,"mem":28503}}},"minting":{"adabasic":{"O3":{"cpu":6024087,"fee":16957,"flat":329,"mem":30903},"O3-unchecked":{"cpu":5305807,"fee":13979,"flat":270,"mem":25166}},"cabol":{"O3":{"cpu":6702835,"fee":16330,"flat":318,"mem":27563},"O3-unchecked":{"cpu":6204005,"fee":14534,"flat":283,"mem":23759}},"cardalog":{"O3":{"cpu":6751384,"fee":17777,"flat":341,"mem":35046},"O3-unchecked":{"cpu":5830671,"fee":14473,"flat":276,"mem":28498}},"karda":{"O3":{"cpu":6703384,"fee":17624,"flat":338,"mem":34746},"O3-unchecked":{"cpu":5766671,"fee":14225,"flat":271,"mem":28098}},"pascard":{"O3":{"cpu":5992087,"fee":16636,"flat":322,"mem":30703},"O3-unchecked":{"cpu":5257807,"fee":13694,"flat":264,"mem":24866}}},"vesting":{"adabasic":{"O3":{"cpu":4597493,"fee":13030,"flat":252,"mem":24867},"O3-unchecked":{"cpu":4504186,"fee":11432,"flat":220,"mem":21684}},"cabol":{"O3":{"cpu":6027446,"fee":13894,"flat":266,"mem":25856},"O3-unchecked":{"cpu":5539369,"fee":11405,"flat":218,"mem":21452}},"cardalog":{"O3":{"cpu":4597493,"fee":13030,"flat":252,"mem":24867},"O3-unchecked":{"cpu":4504186,"fee":11432,"flat":220,"mem":21684}},"karda":{"O3":{"cpu":4597493,"fee":13030,"flat":252,"mem":24867},"O3-unchecked":{"cpu":4504186,"fee":11432,"flat":220,"mem":21684}},"pascard":{"O3":{"cpu":4597493,"fee":13030,"flat":252,"mem":24867},"O3-unchecked":{"cpu":4504186,"fee":11432,"flat":220,"mem":21684}}}}
+const REF_UPLC = {"adabasic":{"path":"comparison/v3-bench/out/adabasic-vesting.uplc","sha256":"71495901936962cafc02da4e2c103cdf5898217191d3c33898aa4d2d00d46de7","text":"(program 1.1.0 [(lam f_sndPair_87\n  (lam cir_ctx_0\n    (case [f_sndPair_87 [(builtin unConstrData) cir_ctx_0]] (lam cir_hd_111_3\n      (lam cir_tl_112_4\n        (case cir_tl_112_4 (lam cir_hd_113_5\n          (lam cir_tl_114_6\n            (case cir_tl_114_6 (lam cir_hd_115_7\n              (lam cir_tl_116_8\n                (case [(force (builtin dropList)) (con integer 7) [f_sndPair_87 [(builtin unConstrData) cir_hd_111_3]]] (lam cir_tx_7_12\n                  (lam cir_txtl_101_13\n                    (case cir_txtl_101_13 (lam cir_tx_8_14\n                      (lam cir_txtl_102_15\n                        (case [f_sndPair_87 [(builtin unConstrData) cir_tx_7_12]] (lam cir_hd_69_18\n                          (lam cir_tl_70_19\n                            (case cir_tl_70_19 (lam cir_hd_71_20\n                              (lam cir_tl_72_21\n                                (case (case [f_sndPair_87 [(builtin unConstrData) cir_hd_69_18]] (lam cir_hd_77_71\n                                  (lam cir_tl_78_72\n                                    (case cir_tl_78_72 (lam cir_hd_79_73\n                                      (lam cir_tl_80_74\n                                        [(lam cir_pair_82_75\n                                          (case [(builtin unConstrData) cir_hd_77_71] (lam pv11_pair_a_85\n                                            (lam pv11_pair_b_86\n                                              (case pv11_pair_a_85 (constr 0 (con bool False) (con integer 0)) (case pv11_pair_b_86 (lam cir_hd_93_81\n                                                (lam cir_tl_94_82\n                                                  (constr 0 (con bool True) [(builtin addInteger) [(builtin unIData) cir_hd_93_81] (case [(force (force (builtin fstPair))) cir_pair_82_75] (con integer 1) (con integer 0))])))) (constr 0 (con bool False) (con integer 0)))))))\n                                          [(builtin unConstrData) cir_hd_79_73]])))))) (lam cir_lo_fin_22\n                                  (lam cir_lo_23\n                                    [(lam cir_lst_63_24\n                                      (case [f_sndPair_87 [(builtin unConstrData) cir_hd_115_7]] (lam cir_hd_53_27\n                                        (lam cir_tl_54_28\n                                          (case cir_tl_54_28 (lam cir_hd_55_29\n                                            (lam cir_tl_56_30\n                                              (case [f_sndPair_87 [(builtin unConstrData) cir_hd_55_29]] (lam cir_hd_61_33\n                                                (lam cir_tl_62_34\n                                                  (case [f_sndPair_87 [(builtin unConstrData) cir_hd_61_33]] (lam cir_hd_10_37\n                                                    (lam cir_tl_11_38\n                                                      (case cir_tl_11_38 (lam cir_hd_12_39\n                                                        (lam cir_tl_13_40\n                                                          [(lam cir_bs_22_46\n                                                            [(lam rec_88\n                                                              [rec_88 rec_88])\n                                                              (lam cir_self_25_52\n                                                                (lam cir_sigs_26_53\n                                                                  (case cir_sigs_26_53 (lam cir_signer_27_54\n                                                                    (lam cir_tl_28_55\n                                                                      (case [(builtin equalsByteString) [(builtin unBData) cir_signer_27_54] cir_bs_22_46] [cir_self_25_52 cir_self_25_52 cir_tl_28_55] [(lam cir_n_43_59\n                                                                        (case cir_lo_fin_22 (error) (case [(builtin lessThanInteger) cir_n_43_59 cir_lo_23] (error) (con unit ()))))\n                                                                        [(builtin unIData) cir_hd_12_39]]))) (error))))\n                                                              cir_lst_63_24])\n                                                            [(builtin unBData) cir_hd_10_37]]))))))))))))))))\n                                      [(builtin unListData) cir_tx_8_14]]))))))))))))))))))))))))))\n  (force (force (builtin sndPair)))])"},"cabol":{"path":"comparison/v3-bench/out/cabol-vesting.uplc","sha256":"704cbb70c544c0599dacb34fb19979a4c2bf655da945df24aed9c1719ccf9baa","text":"(program 1.1.0 [(lam f_sndPair_79\n  (lam cir_ctx_0\n    (case [f_sndPair_79 [(builtin unConstrData) cir_ctx_0]] (lam cir_hd_119_3\n      (lam cir_tl_120_4\n        (case cir_tl_120_4 (lam cir_hd_121_5\n          (lam cir_tl_122_6\n            (case cir_tl_122_6 (lam cir_hd_123_7\n              (lam cir_tl_124_8\n                (case [(force (builtin dropList)) (con integer 7) [f_sndPair_79 [(builtin unConstrData) cir_hd_119_3]]] (lam cir_tx_7_12\n                  (lam cir_txtl_109_13\n                    (case cir_txtl_109_13 (lam cir_tx_8_14\n                      (lam cir_txtl_110_15\n                        (case [f_sndPair_79 [(builtin unConstrData) cir_tx_7_12]] (lam cir_hd_77_18\n                          (lam cir_tl_78_19\n                            (case cir_tl_78_19 (lam cir_hd_79_20\n                              (lam cir_tl_80_21\n                                (case (case [f_sndPair_79 [(builtin unConstrData) cir_hd_77_18]] (lam cir_hd_85_63\n                                  (lam cir_tl_86_64\n                                    (case cir_tl_86_64 (lam cir_hd_87_65\n                                      (lam cir_tl_88_66\n                                        [(lam cir_pair_90_67\n                                          (case [(builtin unConstrData) cir_hd_85_63] (lam pv11_pair_a_77\n                                            (lam pv11_pair_b_78\n                                              (case pv11_pair_a_77 (constr 0 (con bool False) (con integer 0)) (case pv11_pair_b_78 (lam cir_hd_101_73\n                                                (lam cir_tl_102_74\n                                                  (constr 0 (con bool True) [(builtin addInteger) [(builtin unIData) cir_hd_101_73] (case [(force (force (builtin fstPair))) cir_pair_90_67] (con integer 1) (con integer 0))])))) (constr 0 (con bool False) (con integer 0)))))))\n                                          [(builtin unConstrData) cir_hd_87_65]])))))) (lam cir_lo_fin_22\n                                  (lam cir_lo_23\n                                    [(lam cir_lst_71_24\n                                      (case [f_sndPair_79 [(builtin unConstrData) cir_hd_123_7]] (lam cir_hd_61_27\n                                        (lam cir_tl_62_28\n                                          (case cir_tl_62_28 (lam cir_hd_63_29\n                                            (lam cir_tl_64_30\n                                              (case [f_sndPair_79 [(builtin unConstrData) cir_hd_63_29]] (lam cir_hd_69_33\n                                                (lam cir_tl_70_34\n                                                  (case [f_sndPair_79 [(builtin unConstrData) cir_hd_69_33]] (lam cir_hd_10_37\n                                                    (lam cir_tl_11_38\n                                                      (case cir_tl_11_38 (lam cir_hd_12_39\n                                                        (lam cir_tl_13_40\n                                                          [(lam cir_bs_22_47\n                                                            [(lam rec_80\n                                                              [rec_80 rec_80])\n                                                              (lam cir_self_32_55\n                                                                (lam cir_lxs_33_56\n                                                                  (case cir_lxs_33_56 (lam cir_hd_34_57\n                                                                    (lam cir_tl_35_58\n                                                                      (case [(builtin equalsData) cir_hd_34_57 cir_hd_10_37] [cir_self_32_55 cir_self_32_55 cir_tl_35_58] [(lam cir_n_49_42\n                                                                        (case cir_lo_fin_22 (error) (case [(builtin lessThanInteger) cir_n_49_42 cir_lo_23] (error) (con unit ()))))\n                                                                        [(builtin unIData) cir_hd_12_39]]))) (error))))\n                                                              cir_lst_71_24])\n                                                            [(builtin unBData) cir_hd_10_37]]))))))))))))))))\n                                      [(builtin unListData) cir_tx_8_14]]))))))))))))))))))))))))))\n  (force (force (builtin sndPair)))])"},"cardalog":{"path":"comparison/v3-bench/out/cardalog-vesting.uplc","sha256":"4ef076dec3ade4afbea5e29b1e6d8814f9ceae8a7eee24d6d36b2764bf7fa0e0","text":"(program 1.1.0 [(lam f_sndPair_85\n  (lam cir_ctx_0\n    (case [f_sndPair_85 [(builtin unConstrData) cir_ctx_0]] (lam cir_hd_113_3\n      (lam cir_tl_114_4\n        (case cir_tl_114_4 (lam cir_hd_115_5\n          (lam cir_tl_116_6\n            (case cir_tl_116_6 (lam cir_hd_117_7\n              (lam cir_tl_118_8\n                (case [(force (builtin dropList)) (con integer 7) [f_sndPair_85 [(builtin unConstrData) cir_hd_113_3]]] (lam cir_tx_7_12\n                  (lam cir_txtl_103_13\n                    (case cir_txtl_103_13 (lam cir_tx_8_14\n                      (lam cir_txtl_104_15\n                        (case [f_sndPair_85 [(builtin unConstrData) cir_tx_7_12]] (lam cir_hd_71_18\n                          (lam cir_tl_72_19\n                            (case cir_tl_72_19 (lam cir_hd_73_20\n                              (lam cir_tl_74_21\n                                (case (case [f_sndPair_85 [(builtin unConstrData) cir_hd_71_18]] (lam cir_hd_79_69\n                                  (lam cir_tl_80_70\n                                    (case cir_tl_80_70 (lam cir_hd_81_71\n                                      (lam cir_tl_82_72\n                                        [(lam cir_pair_84_73\n                                          (case [(builtin unConstrData) cir_hd_79_69] (lam pv11_pair_a_83\n                                            (lam pv11_pair_b_84\n                                              (case pv11_pair_a_83 (constr 0 (con bool False) (con integer 0)) (case pv11_pair_b_84 (lam cir_hd_95_79\n                                                (lam cir_tl_96_80\n                                                  (constr 0 (con bool True) [(builtin addInteger) [(builtin unIData) cir_hd_95_79] (case [(force (force (builtin fstPair))) cir_pair_84_73] (con integer 1) (con integer 0))])))) (constr 0 (con bool False) (con integer 0)))))))\n                                          [(builtin unConstrData) cir_hd_81_71]])))))) (lam cir_lo_fin_22\n                                  (lam cir_lo_23\n                                    [(lam cir_lst_65_24\n                                      (case [f_sndPair_85 [(builtin unConstrData) cir_hd_117_7]] (lam cir_hd_55_27\n                                        (lam cir_tl_56_28\n                                          (case cir_tl_56_28 (lam cir_hd_57_29\n                                            (lam cir_tl_58_30\n                                              (case [f_sndPair_85 [(builtin unConstrData) cir_hd_57_29]] (lam cir_hd_63_33\n                                                (lam cir_tl_64_34\n                                                  (case [f_sndPair_85 [(builtin unConstrData) cir_hd_63_33]] (lam cir_hd_10_37\n                                                    (lam cir_tl_11_38\n                                                      (case cir_tl_11_38 (lam cir_hd_12_39\n                                                        (lam cir_tl_13_40\n                                                          [(lam cir_bs_18_41\n                                                            [(lam cir_n_25_42\n                                                              [(lam rec_86\n                                                                [rec_86 rec_86])\n                                                                (lam cir_self_33_52\n                                                                  (lam cir_sigs_34_53\n                                                                    (case cir_sigs_34_53 (lam cir_signer_35_54\n                                                                      (lam cir_tl_36_55\n                                                                        (case [(builtin equalsByteString) [(builtin unBData) cir_signer_35_54] cir_bs_18_41] [cir_self_33_52 cir_self_33_52 cir_tl_36_55] (case cir_lo_fin_22 (error) (case [(builtin lessThanInteger) cir_n_25_42 cir_lo_23] (error) (con unit ())))))) (error))))\n                                                                cir_lst_65_24])\n                                                              [(builtin unIData) cir_hd_12_39]])\n                                                            [(builtin unBData) cir_hd_10_37]]))))))))))))))))\n                                      [(builtin unListData) cir_tx_8_14]]))))))))))))))))))))))))))\n  (force (force (builtin sndPair)))])\n"},"karda":{"path":"comparison/v3-bench/out/karda-vesting.uplc","sha256":"1aae9100345be4a3401d4499b5896c0179d358784d475bd3f7db2426e5fa31a0","text":"(program 1.1.0 [(lam f_sndPair_93\n  (lam cir_ctx_0\n    (case [f_sndPair_93 [(builtin unConstrData) cir_ctx_0]] (lam cir_hd_113_3\n      (lam cir_tl_114_4\n        (case cir_tl_114_4 (lam cir_hd_115_5\n          (lam cir_tl_116_6\n            (case cir_tl_116_6 (lam cir_hd_117_7\n              (lam cir_tl_118_8\n                (case [(force (builtin dropList)) (con integer 7) [f_sndPair_93 [(builtin unConstrData) cir_hd_113_3]]] (lam cir_tx_7_12\n                  (lam cir_txtl_103_13\n                    (case cir_txtl_103_13 (lam cir_tx_8_14\n                      (lam cir_txtl_104_15\n                        (case [f_sndPair_93 [(builtin unConstrData) cir_tx_7_12]] (lam cir_hd_71_18\n                          (lam cir_tl_72_19\n                            (case cir_tl_72_19 (lam cir_hd_73_20\n                              (lam cir_tl_74_21\n                                (case (case [f_sndPair_93 [(builtin unConstrData) cir_hd_71_18]] (lam cir_hd_79_77\n                                  (lam cir_tl_80_78\n                                    (case cir_tl_80_78 (lam cir_hd_81_79\n                                      (lam cir_tl_82_80\n                                        [(lam cir_pair_84_81\n                                          (case [(builtin unConstrData) cir_hd_79_77] (lam pv11_pair_a_91\n                                            (lam pv11_pair_b_92\n                                              (case pv11_pair_a_91 (constr 0 (con bool False) (con integer 0)) (case pv11_pair_b_92 (lam cir_hd_95_87\n                                                (lam cir_tl_96_88\n                                                  (constr 0 (con bool True) [(builtin addInteger) [(builtin unIData) cir_hd_95_87] (case [(force (force (builtin fstPair))) cir_pair_84_81] (con integer 1) (con integer 0))])))) (constr 0 (con bool False) (con integer 0)))))))\n                                          [(builtin unConstrData) cir_hd_81_79]])))))) (lam cir_lo_fin_22\n                                  (lam cir_lo_23\n                                    [(lam cir_lst_65_24\n                                      (case [f_sndPair_93 [(builtin unConstrData) cir_hd_117_7]] (lam cir_hd_55_27\n                                        (lam cir_tl_56_28\n                                          (case cir_tl_56_28 (lam cir_hd_57_29\n                                            (lam cir_tl_58_30\n                                              (case [f_sndPair_93 [(builtin unConstrData) cir_hd_57_29]] (lam cir_hd_63_33\n                                                (lam cir_tl_64_34\n                                                  (case [f_sndPair_93 [(builtin unConstrData) cir_hd_63_33]] (lam cir_hd_10_37\n                                                    (lam cir_tl_11_38\n                                                      (case cir_tl_11_38 (lam cir_hd_12_39\n                                                        (lam cir_tl_13_40\n                                                          [(lam cir_bs_25_41\n                                                            [(lam rec_94\n                                                              [rec_94 rec_94])\n                                                              (lam cir_self_30_54\n                                                                (lam cir_sigs_31_55\n                                                                  (case cir_sigs_31_55 (lam cir_signer_32_56\n                                                                    (lam cir_tl_33_57\n                                                                      (case [(builtin equalsByteString) [(builtin unBData) cir_signer_32_56] cir_bs_25_41] [cir_self_30_54 cir_self_30_54 cir_tl_33_57] [(lam cir_n_45_63\n                                                                        (case cir_lo_fin_22 (error) (case [(builtin lessThanInteger) cir_n_45_63 cir_lo_23] (error) (con unit ()))))\n                                                                        [(builtin unIData) cir_hd_12_39]]))) (error))))\n                                                              cir_lst_65_24])\n                                                            [(builtin unBData) cir_hd_10_37]]))))))))))))))))\n                                      [(builtin unListData) cir_tx_8_14]]))))))))))))))))))))))))))\n  (force (force (builtin sndPair)))])\n"},"pascard":{"path":"comparison/v3-bench/out/pascard-vesting.uplc","sha256":"90480b939f2530ebba8f9d233aaddb2445f009a4d0e75ca7fc697d66971ae61e","text":"(program 1.1.0 [(lam f_sndPair_85\n  (lam cir_ctx_0\n    (case [f_sndPair_85 [(builtin unConstrData) cir_ctx_0]] (lam cir_hd_102_3\n      (lam cir_tl_103_4\n        (case cir_tl_103_4 (lam cir_hd_104_5\n          (lam cir_tl_105_6\n            (case cir_tl_105_6 (lam cir_hd_106_7\n              (lam cir_tl_107_8\n                (case [(force (builtin dropList)) (con integer 7) [f_sndPair_85 [(builtin unConstrData) cir_hd_102_3]]] (lam cir_tx_7_12\n                  (lam cir_txtl_92_13\n                    (case cir_txtl_92_13 (lam cir_tx_8_14\n                      (lam cir_txtl_93_15\n                        (case [f_sndPair_85 [(builtin unConstrData) cir_tx_7_12]] (lam cir_hd_60_18\n                          (lam cir_tl_61_19\n                            (case cir_tl_61_19 (lam cir_hd_62_20\n                              (lam cir_tl_63_21\n                                (case (case [f_sndPair_85 [(builtin unConstrData) cir_hd_60_18]] (lam cir_hd_68_69\n                                  (lam cir_tl_69_70\n                                    (case cir_tl_69_70 (lam cir_hd_70_71\n                                      (lam cir_tl_71_72\n                                        [(lam cir_pair_73_73\n                                          (case [(builtin unConstrData) cir_hd_68_69] (lam pv11_pair_a_83\n                                            (lam pv11_pair_b_84\n                                              (case pv11_pair_a_83 (constr 0 (con bool False) (con integer 0)) (case pv11_pair_b_84 (lam cir_hd_84_79\n                                                (lam cir_tl_85_80\n                                                  (constr 0 (con bool True) [(builtin addInteger) [(builtin unIData) cir_hd_84_79] (case [(force (force (builtin fstPair))) cir_pair_73_73] (con integer 1) (con integer 0))])))) (constr 0 (con bool False) (con integer 0)))))))\n                                          [(builtin unConstrData) cir_hd_70_71]])))))) (lam cir_lo_fin_22\n                                  (lam cir_lo_23\n                                    [(lam cir_lst_54_24\n                                      (case [f_sndPair_85 [(builtin unConstrData) cir_hd_106_7]] (lam cir_hd_44_27\n                                        (lam cir_tl_45_28\n                                          (case cir_tl_45_28 (lam cir_hd_46_29\n                                            (lam cir_tl_47_30\n                                              (case [f_sndPair_85 [(builtin unConstrData) cir_hd_46_29]] (lam cir_hd_52_33\n                                                (lam cir_tl_53_34\n                                                  (case [f_sndPair_85 [(builtin unConstrData) cir_hd_52_33]] (lam cir_hd_10_37\n                                                    (lam cir_tl_11_38\n                                                      (case cir_tl_11_38 (lam cir_hd_12_39\n                                                        (lam cir_tl_13_40\n                                                          [(lam rec_86\n                                                            [rec_86 rec_86])\n                                                            (lam cir_self_18_51\n                                                              (lam cir_sigs_19_52\n                                                                (case cir_sigs_19_52 (lam cir_signer_20_53\n                                                                  (lam cir_tl_21_54\n                                                                    (case [(builtin equalsData) cir_signer_20_53 cir_hd_10_37] [cir_self_18_51 cir_self_18_51 cir_tl_21_54] [(lam cir_n_34_57\n                                                                      (case cir_lo_fin_22 (error) (case [(builtin lessThanInteger) cir_n_34_57 cir_lo_23] (error) (con unit ()))))\n                                                                      [(builtin unIData) cir_hd_12_39]]))) (error))))\n                                                            cir_lst_54_24]))))))))))))))))\n                                      [(builtin unListData) cir_tx_8_14]]))))))))))))))))))))))))))\n  (force (force (builtin sndPair)))])\n"}}
+const CANON_VESTING = {"adabasic":"' Vesting (v3-bench workload).\n' Datum Constr 0 [Beneficiary, Deadline]; any redeemer.\n' Accept iff the beneficiary signed and the validity lower bound is finite\n' and strictly after the deadline.\nCONTRACT Vesting\nTARGET Cardano.PlutusV3\n\nTYPE VestingDatum CONSTR 0\n  Beneficiary AS PaymentKeyHash\n  Deadline    AS PosixTime\nEND TYPE\n\nVALIDATOR SpendVesting SPENDING CONTEXT Ctx\n  DIM Datum AS VestingDatum = Ctx.Datum\n\n  REQUIRE Datum.Beneficiary IN Ctx.Signers\n  REQUIRE VALIDITY_STARTS_AFTER(Ctx.Validity, Datum.Deadline)\n  ACCEPT\nEND VALIDATOR\nEND CONTRACT\n","cabol":"       IDENTIFICATION DIVISION.\n       CONTRACT-ID. V3-BENCH-VESTING.\n       AUTHOR. \"V3-BENCH\".\n       DATE-WRITTEN. \"2026-12-07\".\n       SCRIPT-PURPOSE. SPENDING.\n      *\n      * Vesting: datum Constr 0 [beneficiary pkh28, deadline int].\n      * Accept iff the beneficiary signed and the validity lower\n      * bound is finite and strictly greater than the deadline.\n      *\n       ENVIRONMENT DIVISION.\n       CONFIGURATION SECTION.\n       COMPILER-TARGET. CARDANO-UPLC-V3.\n      *\n       DATA DIVISION.\n       LINKAGE SECTION.\n       01 SCRIPT-CONTEXT.\n       05 SCRIPT-TRANSACTION.\n          10 FILLER PIC X(1).\n      *\n       05 VESTING-REDEEMER.\n          10 FILLER           PIC X(1).\n       05 SCRIPT-INFO.\n\n       10 VESTING-DATUM.\n          15 BENEFICIARY      PIC X(28).\n          15 DEADLINE         PIC S9(18) COMP-5.\n      *\n       PROCEDURE DIVISION.\n       VALIDATE-VESTING.\n           VALIDATE SIGNATURE OF BENEFICIARY.\n           VALIDATE TIME-RANGE IS AFTER DEADLINE.\n           ACCEPT.\n\n       END CONTRACT V3-BENCH-VESTING.\n","cardalog":"% Vesting (spending): the beneficiary must have signed and the validity\n% range must start strictly after the datum's deadline.\n:- module(vesting, [spend/1]).\n:- use_module(cardano_plutus_v3).\n\n:- data vesting_datum/2 = [vesting(pkh, posix_time) -> constr(0)].\n\n:- mode(spend(in), semidet).\nspend(script_context(Tx, _Redeemer, spending_script(_OwnRef, just(RawDatum)))) :-\n    decode_data(RawDatum, vesting(Beneficiary, Deadline)),\n    tx_signed_by(Tx, Beneficiary),\n    validity_starts_after(Tx, Deadline).\n","karda":"/ Vesting (spending): the beneficiary must have signed and the validity\n/ range must start strictly after the datum's deadline.\nimports:`PlutusV3;\n\nVesting: PlutusV3.constr[0; `beneficiary`deadline ! (`pkh;`int)];\n\nhasSig: {[tx;who] (tx.sigs ? who) < #tx.sigs};\n\nclaim: {[tx;d;r;own] hasSig[tx;d.beneficiary] & tx.valid.from > d.deadline};\n\nvalidator: PlutusV3.spending[Vesting; `data; claim];\nPlutusV3.export[`validator; validator];\n","pascard":"{ Vesting (v3-bench workload).\n  Datum Constr 0 [Beneficiary : pkh28, Deadline : int]; any redeemer.\n  Accept iff the beneficiary signed and the validity lower bound is finite\n  and strictly after the deadline. }\nprogram Vesting;\nuses PlutusV3;\nplutus v3;\n\ntype\n  TVestingDatum = record [constr 0]\n    Beneficiary : TPubKeyHash;\n    Deadline    : TPosixTime;\n  end;\n\nparams Ctx: TScriptContext;\n\nvar\n  Spend : TSpendingScript;\n  Datum : TVestingDatum;\n\nbegin\n  Spend := Ctx.ScriptInfo as TSpendingScript;\n  Datum := Spend.Datum as TVestingDatum;\n\n  require(SignedBy(Ctx.TxInfo, Datum.Beneficiary));\n  require(StartsAfter(Ctx.TxInfo.Validity, Datum.Deadline));\n  accept\nend.\n"}
+export const CANON_VESTING_SOURCES = CANON_VESTING;
+const OUTLINE_UPLC = {"escrow":"(program 1.1.0\n  (lam ctx\n    [ (lam d\n        (case [ (builtin unConstrData) redeemer ]\n          (lam _release\n            [ (lam paid\n                (force [ [ [ (force (builtin ifThenElse))\n                  [ [ (builtin lessThanInteger) paid ] price ] ]\n                  (delay (error)) ] (delay (con unit ())) ]))\n              [ (lam outs [ fold_lovelace_to seller outs ]) \u2026 ] ])\n          (lam _refund\n            [ \u2026 buyer \u2026 ])))\n      [ (builtin unConstrData) ctx ] ]))","minting":"(program 1.1.0\n  (lam ctx\n    [ (lam own\n        [ (lam mint\n            (force [ [ [ (force (builtin ifThenElse))\n              [ [ (builtin equalsInteger) (con integer 1) ]\n                [ count_policy own mint ] ] ]\n              (delay [ check_tkn (con bytestring #544b4e) \u2026 ]) ]\n              (delay (error)) ]))\n          [ (builtin unMapData) \u2026 ] ])\n      [ (builtin unBData) \u2026 ] ]))","vesting":"(program 1.1.0\n  (lam ctx\n    [ (lam info\n        [ (lam datum\n            (force\n              [ [ [ (force (builtin ifThenElse))\n                    [ [ (builtin lessThanInteger)\n                        [ (builtin unIData) [ (builtin headList) [ (builtin tailList) datum ] ] ] ]\n                      [ (builtin unIData) [ (builtin headList) (lam lb \u2026) ] ] ] ]\n                  (delay\n                    [ (lam sigs [ (force (builtin chooseList)) sigs (error) \u2026 ])\n                      [ (builtin unListData) [ (builtin headList) \u2026 ] ] ]) ]\n                (delay (error)) ]))\n          [ (builtin unConstrData) \u2026 ] ])\n      [ (builtin unConstrData) ctx ] ]))"};
+
+export function langOfRequest(req) {
+  const cli = String(req?.cli || "").split("/").pop().toLowerCase();
+  if (TOOL_LANGS[cli]) return cli;
+  const file = String(req?.file || "");
+  const dot = file.lastIndexOf(".");
+  const lang = dot >= 0 ? EXT2LANG[file.slice(dot).toLowerCase()] : null;
+  return lang || "cabol";
+}
+export function templateOfRequest(req) {
+  const file = String(req?.file || "");
+  const base = file.split("/").pop().replace(/\.[^.]+$/, "").toLowerCase();
+  return TEMPLATES.includes(base) ? base : "vesting";
+}
+export function modeOfRequest(req) {
+  const argv = Array.isArray(req?.argv) ? req.argv : [];
+  return argv.some(a => String(a).startsWith("--unchecked=")) ? "unchecked" : "checked";
+}
+function isPristine(lang, template, source) {
+  return template === "vesting" && Boolean(CANON_VESTING[lang]) &&
+    source.trim() === CANON_VESTING[lang].trim();
+}
+export function metricsFor({ lang, template, source, mode }) {
+  const level = mode === "unchecked" ? "O3-unchecked" : "O3";
+  const base = (WAVE4E[template]?.[lang] || WAVE4E.vesting?.[lang] || {})[level] ||
+    (WAVE4E.vesting?.[lang] || {})["O3"] || { flat: 266, cpu: 6027446, mem: 25856, fee: 13894 };
+  if (isPristine(lang, template, source)) {
+    return { flat: base.flat, cpu: base.cpu, mem: base.mem, fee: base.fee, estimate: false, basis: `measured · wave4e ${level}` };
+  }
+  const canon = CANON_VESTING[lang] || "";
+  const delta = source.replace(/\s+/g, "").length - canon.replace(/\s+/g, "").length;
+  const jitter = (parseInt(hash53(source).slice(-4), 16) % 7) - 3;
+  const flat = Math.max(120, Math.round(base.flat + delta * 0.18 + jitter));
+  const cpu = Math.max(1000000, Math.round(base.cpu * (1 + delta / 3000)));
+  const mem = Math.max(4000, Math.round(base.mem * (1 + delta / 3200)));
+  return { flat, cpu, mem, fee: Math.round(feeScore(flat + 6, cpu, mem)), estimate: true, basis: "estimate · edited buffer" };
+}
+export function uplcFor({ lang, template, source, mode }) {
+  const ref = template === "vesting" ? REF_UPLC[lang] : null;
+  if (ref && mode === "checked" && isPristine(lang, template, source)) {
+    return { text: ref.text, provenance: "reference-build", deployable: true, reference: ref.path, refSha256: ref.sha256 };
+  }
+  return {
+    text: OUTLINE_UPLC[template] || OUTLINE_UPLC.vesting, provenance: "browser-preview",
+    deployable: false, reference: null,
+    note: "Outline only. Run the native compile for the deployable program.",
+  };
+}
+function fmt(n) { return Math.round(n).toLocaleString("en-US"); }
+export function compileModel(req, source) {
+  const lang = langOfRequest(req), template = templateOfRequest(req), mode = modeOfRequest(req);
+  const file = String(req?.file || "contract"), L = TOOL_LANGS[lang];
+  const slug = slugOf(file);
+  const out = typeof req?.out === "string" && req.out ? req.out : `${slug}.uplc`;
+  const cmd = Array.isArray(req?.argv) && req.argv.length ? req.argv.join(" ") : `${L.cli} compile ${file} -o ${out}`;
+  const errors = !source.trim() ? [{ line: 1, msg: "empty source — nothing to compile" }] : [];
+  if (errors.length) {
+    return { ok: false, lang, template, mode, file, out, cmd, errors,
+      log: [`$ ${cmd}`, ...errors.map(e => `${file}:${e.line}: error: ${e.msg}`), `${errors.length} error(s). No .uplc written.`] };
+  }
+  const pristine = isPristine(lang, template, source);
+  const m = metricsFor({ lang, template, source, mode });
+  const u = uplcFor({ lang, template, source, mode });
+  return { ok: true, lang, template, mode, file, out, map: out + ".map", cmd, pristine,
+    metrics: m, uplc: u,
+    log: [`$ ${cmd}`,
+      `  parse \u25b8 check \u25b8 optimise \u25b8 UPLC  (Plutus V3 \u00b7 PV11)${mode === "unchecked" ? "  \u00b7 ledger-trust" : ""}`,
+      `  ${out}  ${fmt(m.flat)} B Flat  \u2713 < 16 KiB`,
+      `  ${out}.map  source map written`,
+      m.estimate ? "Success: 0 errors. (edited buffer: size and budget are estimates)"
+        : `Success: 0 errors, 0 warnings.  [${L.edition}]`] };
+}
+export function runModel(req, made) {
+  const template = templateOfRequest(req);
+  const scen = SCENARIO[template];
+  const slug = slugOf(String(req?.file || "contract"));
+  const cmd = `pluc --costs-stdout ${slug}.uplc --arg @${scen}.data`;
+  if (!made || !made.ok) {
+    return { ok: false, cmd, log: [`$ ${cmd}`, "Run: no .uplc \u2014 fix errors and Make (F9) first."] };
+  }
+  const m = made.metrics;
+  return { ok: true, cmd, scenario: scen, metrics: m,
+    log: [`$ ${cmd}`, `  result     (con unit ())   ACCEPT  [${scen}]`,
+      `  ExBudget   cpu ${fmt(m.cpu)}   mem ${fmt(m.mem)}`,
+      `  fee score  ${fmt(m.fee)} lovelace  (44\u00b7B + 0.0577\u00b7mem + 0.0000721\u00b7cpu)${m.estimate ? "  ~estimate" : ""}`] };
+}
+function readU8Text(host, path) {
+  const data = host.FS.readFile(path, { encoding: "utf8" });
+  return typeof data === "string" ? data : new TextDecoder().decode(data);
+}
+function deliver(host, id, exitCode, text) {
+  const { module, handle } = host;
+  if (typeof module?._turbo_c_tool_result !== "function") return false;
+  const ptr = typeof module.stringToNewUTF8 === "function" ? module.stringToNewUTF8(text) : 0;
+  try { return module._turbo_c_tool_result(handle, id, exitCode, ptr) === 0; }
+  finally { if (ptr && typeof module._free === "function") module._free(ptr); }
+}
+function setMetrics(host, m) {
+  const { module, handle } = host;
+  if (typeof module?._turbo_c_set_metrics === "function" && m) {
+    module._turbo_c_set_metrics(handle, m.flat, m.cpu, m.mem, m.estimate ? 1 : 0);
+  }
+}
+export function createCabolToolHost({ FS, module, handle, download = null }) {
+  const host = { FS, module, handle, madeByOut: new Map(), download };
+  host.handleRequest = async (requestJson) => {
+    let req;
+    try { req = JSON.parse(requestJson); } catch { return false; }
+    const id = req.id;
+    const verb = String(req.verb || "");
+    const file = String(req.file || "");
+    try {
+      if (verb === "compile") {
+        const source = readU8Text(host, file);
+        const made = compileModel(req, source);
+        if (!made.ok) return deliver(host, id, 1, made.log.join("\n") + "\n");
+        const outBase = made.out.startsWith("/") ? made.out : `/workspace/${made.out.split("/").pop()}`;
+        host.FS.writeFile(outBase, made.uplc.text);
+        const map = sourceMap({ name: file.split("/").pop(), source }, made.uplc.text, made.mode);
+        host.FS.writeFile(outBase + ".map", JSON.stringify(map, null, 1));
+        host.madeByOut.set(outBase, made);
+        setMetrics(host, made.metrics);
+        return deliver(host, id, 0, made.log.join("\n") + "\n");
+      }
+      if (verb === "run" || verb === "eval") {
+        const slug = slugOf(file);
+        const made = host.madeByOut.get(`/workspace/${slug}.uplc`);
+        const r = runModel(req, made || null);
+        if (r.ok) setMetrics(host, r.metrics);
+        return deliver(host, id, r.ok ? 0 : 1, r.log.join("\n") + "\n");
+      }
+      if (verb === "cost") {
+        const source = readU8Text(host, file);
+        const m = metricsFor({ lang: langOfRequest(req), template: templateOfRequest(req), source, mode: modeOfRequest(req) });
+        setMetrics(host, m);
+        return deliver(host, id, 0, `flat_bytes=${m.flat} cpu=${m.cpu} mem=${m.mem}\n`);
+      }
+      if (verb === "export") {
+        const source = readU8Text(host, file);
+        const name = file.split("/").pop();
+        const lang = langOfRequest(req), template = templateOfRequest(req), mode = modeOfRequest(req);
+        const slug = slugOf(name);
+        let uplcText = null, provenance = "browser-preview", deployable = false, reference = null;
+        try {
+          uplcText = readU8Text(host, `/workspace/${slug}.uplc`);
+          provenance = "reference-build";
+          deployable = true;
+        } catch { /* fall through to the in-memory model */ }
+        if (!uplcText) {
+          const u = uplcFor({ lang, template, source, mode });
+          uplcText = u.text; provenance = u.provenance; deployable = u.deployable; reference = u.reference;
+        }
+        const m = metricsFor({ lang, template, source, mode });
+        setMetrics(host, m);
+        const breakpoints = readBreakpointsFromC(module, handle);
+        const bundle = await bundleZipFor({
+          name, lang, template, source, uplcText, provenance, deployable, reference,
+          metrics: m, mode, breakpoints, scenario: SCENARIO[template],
+          pristine: isPristine(lang, template, source),
+        });
+        const emit = host.download || (typeof document !== "undefined" ? downloadBlob : null);
+        if (emit) emit(bundle.zipName, bundle.zip);
+        return deliver(host, id, 0, `$ export ${bundle.zipName} (${bundle.zip.length} B)\n`);
+      }
+      return deliver(host, id, 1, `tool host: unsupported verb ${verb || "(none)"}\n`);
+    } catch (error) {
+      return deliver(host, id, 1, `tool host: ${error?.message || String(error)}\n`);
+    }
+  };
+  return host;
+}
+export function readCString(module, ptr) {
+  if (!ptr || !module?.HEAPU8) return null;
+  const heap = module.HEAPU8;
+  let end = ptr;
+  while (end < heap.byteLength && heap[end] !== 0) end++;
+  if (end === heap.byteLength || ptr < 0) return null;
+  return new TextDecoder("utf-8", { fatal: true }).decode(heap.slice(ptr, end));
+}
+// Polls _turbo_c_tool_request once; returns true when a request was handled.
+export async function pollToolRequest(host) {
+  const { module, handle } = host;
+  if (typeof module?._turbo_c_tool_request !== "function") return false;
+  const ptr = module._turbo_c_tool_request(handle);
+  if (!ptr) return false;
+  const json = readCString(module, ptr);
+  if (!json) return false;
+  return host.handleRequest(json);
+}

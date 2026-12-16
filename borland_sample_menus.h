@@ -42,6 +42,9 @@ static void sample_menu_config_(const SampleApp *app,
       SAMPLE_ITEM_(SAMPLE_REOPEN),
       SAMPLE_ITEM_(TIMUI_BORLAND_COMMAND_CLOSE),
       SAMPLE_SEP_,
+      SAMPLE_ITEM_(SAMPLE_EXPORT_BUNDLE),
+      SAMPLE_ITEM_(SAMPLE_HANDOFF_IMPORT),
+      SAMPLE_SEP_,
       SAMPLE_ITEM_(SAMPLE_QUIT)};
   static const TimuiBorlandMenuEntry edit[] = {
       SAMPLE_ITEM_(TIMUI_BORLAND_COMMAND_UNDO),
@@ -210,7 +213,13 @@ static void sample_menu_config_(const SampleApp *app,
                       "Trust ledger-guaranteed ScriptContext shape",
                       SAMPLE_NO_KEY_, 'u'),
       SAMPLE_APP_CMD_(SAMPLE_CHECK_TOGGLE, "Toggle check mode",
-                      "Toggle Checked / --unchecked", SAMPLE_NO_KEY_, 'T')};
+                      "Toggle Checked / --unchecked", SAMPLE_NO_KEY_, 'T'),
+      SAMPLE_APP_CMD_(SAMPLE_EXPORT_BUNDLE, "Export Bundle...",
+                      "Download source + .uplc + .uplc.map + manifest.json",
+                      SAMPLE_NO_KEY_, 'B'),
+      SAMPLE_APP_CMD_(SAMPLE_HANDOFF_IMPORT, "Import Handoff",
+                      "Confirm a queued bridge bundle import", SAMPLE_NO_KEY_,
+                      'I')};
 #undef SAMPLE_NO_KEY_
 #undef SAMPLE_APP_CMD_
 #undef SAMPLE_SAVE_CMD_

@@ -465,6 +465,8 @@ static const char *turbo_c_web_job_state_(const TurboCJob *job) {
     return "stopping";
   case TURBO_C_JOB_DONE:
     return "done";
+  case TURBO_C_JOB_PENDING_HOST:
+    return "pending_host";
   }
   return "unknown";
 }
@@ -932,6 +934,65 @@ int turbo_c_get_check_mode(uintptr_t handle) {
   if (!session || session->stopped || !session->app)
     return -1;
   return session->app->check_mode == SAMPLE_CHECK_UNCHECKED ? 1 : 0;
+}
+
+const char *turbo_c_tool_request(uintptr_t handle) {
+  TurboCWebSession *session = turbo_c_web_session_(handle);
+  if (!session || session->stopped || !session->app)
+    return NULL;
+  if (session->app->job.state != TURBO_C_JOB_PENDING_HOST)
+    return NULL;
+  return session->app->job.host_request_len
+             ? session->app->job.host_request
+             : NULL;
+}
+
+int turbo_c_tool_result(uintptr_t handle, uint32_t id, int exit_code,
+                        const char *stdout_text) {
+  TurboCWebSession *session = turbo_c_web_session_(handle);
+#ifdef TURBO_C_WEB_TOOL_HOST
+  if (!session || session->stopped || !session->app)
+    return -1;
+  return turbo_c_job_host_result_(&session->app->job, id, exit_code,
+                                  stdout_text) == TURBO_C_OK
+             ? 0
+             : -1;
+#else
+  (void)session;
+  (void)id;
+  (void)exit_code;
+  (void)stdout_text;
+  return -1;
+#endif
+}
+
+void turbo_c_set_breakpoints(uintptr_t handle, const uint32_t *lines,
+                             size_t n) {
+  TurboCWebSession *session = turbo_c_web_session_(handle);
+  size_t i, count = 0;
+  if (!session || session->stopped || !session->app || (!lines && n))
+    return;
+  for (i = 0; i < n && count < 16u; ++i) {
+    if (lines[i])
+      session->app->dbg.breakpoints[count++] = lines[i];
+  }
+  session->app->dbg.breakpoint_count = count;
+}
+
+size_t turbo_c_get_breakpoints(uintptr_t handle, uint32_t *out, size_t cap) {
+  TurboCWebSession *session = turbo_c_web_session_(handle);
+  size_t count, i;
+  if (!session || session->stopped || !session->app)
+    return 0;
+  count = session->app->dbg.breakpoint_count;
+  if (count > 16u)
+    count = 16u;
+  if (out) {
+    size_t copy = count < cap ? count : cap;
+    for (i = 0; i < copy; ++i)
+      out[i] = (uint32_t)session->app->dbg.breakpoints[i];
+  }
+  return count;
 }
 
 void turbo_c_set_metrics(uintptr_t handle, unsigned long flat, double cpu,

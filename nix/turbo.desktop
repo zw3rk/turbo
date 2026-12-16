@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Turbo
+Comment=Turbo IDE for the CABOL language family (turbo://open handoff)
+Exec=turbo --open-url %u
+Terminal=true
+Categories=Development;IDE;
+MimeType=x-scheme-handler/turbo;
+NoDisplay=true

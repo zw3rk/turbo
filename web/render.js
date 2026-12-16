@@ -14,7 +14,7 @@ import {
 
 const TURBO_BOUNDS = resolveBounds({ minCols: 80, minRows: 22 });
 const TURBO_THEME = { fallbackFg: "#ffff55", fallbackBg: "#0000aa", cursorColor: "#ffff55" };
-const TURBO_FONT = { size: 16, family: '"Menlo", "SFMono-Regular", Consolas, "Liberation Mono", monospace' };
+const TURBO_FONT = { size: 16, family: '"IBM Plex Mono", "Menlo", "SFMono-Regular", Consolas, "Liberation Mono", monospace' };
 
 export const readSnapshot = (module, pointer) => readRuntimeSnapshot(module, pointer, TURBO_BOUNDS);
 

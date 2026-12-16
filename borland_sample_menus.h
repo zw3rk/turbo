@@ -75,10 +75,17 @@ static void sample_menu_config_(const SampleApp *app,
       SAMPLE_ITEM_(SAMPLE_CONFIGURE_ED), SAMPLE_SEP_,
       SAMPLE_ITEM_(SAMPLE_ABOUT)};
   static const TimuiBorlandMenuEntry compile_sys[] = {
-      SAMPLE_ITEM_(SAMPLE_COMPILE),        SAMPLE_ITEM_(SAMPLE_RUN),
-      SAMPLE_ITEM_(SAMPLE_CANCEL),         SAMPLE_SEP_,
-      SAMPLE_ITEM_(SAMPLE_DBG_BREAKPOINT), SAMPLE_ITEM_(SAMPLE_DBG_STEP_OVER),
-      SAMPLE_ITEM_(SAMPLE_DBG_STEP_INTO),  SAMPLE_ITEM_(SAMPLE_DBG_RUN_CURSOR)};
+      SAMPLE_ITEM_(SAMPLE_COMPILE),
+      SAMPLE_ITEM_(SAMPLE_RUN),
+      SAMPLE_ITEM_(SAMPLE_CANCEL),
+      SAMPLE_SEP_,
+      SAMPLE_ITEM_(SAMPLE_CHECK_CHECKED),
+      SAMPLE_ITEM_(SAMPLE_CHECK_UNCHECKED),
+      SAMPLE_SEP_,
+      SAMPLE_ITEM_(SAMPLE_DBG_BREAKPOINT),
+      SAMPLE_ITEM_(SAMPLE_DBG_STEP_OVER),
+      SAMPLE_ITEM_(SAMPLE_DBG_STEP_INTO),
+      SAMPLE_ITEM_(SAMPLE_DBG_RUN_CURSOR)};
 #undef SAMPLE_ITEM_
 #undef SAMPLE_SEP_
   bool is_sys = app && (app->tty_session || app->run_supported);
@@ -195,7 +202,15 @@ static void sample_menu_config_(const SampleApp *app,
                       SAMPLE_SPAN("F12"), 'I'),
       SAMPLE_APP_CMD_(SAMPLE_QUICK_FIX, "Quick Fix",
                       "Apply LSP codeAction quick-fix on line",
-                      SAMPLE_SPAN("Alt-."), 'Q')};
+                      SAMPLE_SPAN("Alt-."), 'Q'),
+      SAMPLE_APP_CMD_(SAMPLE_CHECK_CHECKED, "Checked (defensive)",
+                      "Defensive on-chain guards (default)", SAMPLE_NO_KEY_,
+                      'h'),
+      SAMPLE_APP_CMD_(SAMPLE_CHECK_UNCHECKED, "--unchecked (ledger-trust)",
+                      "Trust ledger-guaranteed ScriptContext shape",
+                      SAMPLE_NO_KEY_, 'u'),
+      SAMPLE_APP_CMD_(SAMPLE_CHECK_TOGGLE, "Toggle check mode",
+                      "Toggle Checked / --unchecked", SAMPLE_NO_KEY_, 'T')};
 #undef SAMPLE_NO_KEY_
 #undef SAMPLE_APP_CMD_
 #undef SAMPLE_SAVE_CMD_

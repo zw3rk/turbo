@@ -42,6 +42,14 @@ def build(root, wasm_dir, output, esbuild):
         if sentinel in text.lower():
             raise ValueError(f"Unsafe HTML raw-text terminator {sentinel!r}")
     html = (web / "index.html").read_text()
+    favicon = web / "favicon.svg"
+    if favicon.is_file():
+        encoded_favicon = base64.b64encode(favicon.read_bytes()).decode("ascii")
+        html = html.replace(
+            'href="favicon.svg"',
+            f'href="data:image/svg+xml;base64,{encoded_favicon}"',
+            1,
+        )
     style_line = next((line for line in html.splitlines() if 'href="./terminal.css?' in line), None)
     script_line = next((line for line in html.splitlines() if 'src="./terminal.js?' in line), None)
     if not style_line or not script_line:

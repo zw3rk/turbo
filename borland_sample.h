@@ -38,7 +38,10 @@ enum {
   SAMPLE_DBG_STEP_INTO,
   SAMPLE_DBG_RUN_CURSOR,
   SAMPLE_CONSOLE = 24,
-  SAMPLE_QUICK_FIX = 25
+  SAMPLE_QUICK_FIX = 25,
+  SAMPLE_CHECK_CHECKED = 26,
+  SAMPLE_CHECK_UNCHECKED = 27,
+  SAMPLE_CHECK_TOGGLE = 28
 };
 typedef struct {
   uint64_t id, generation, save_serial;
@@ -295,6 +298,15 @@ typedef struct SampleApp {
   size_t messages_len;
   const SampleWorkbenchProfile *profile;
   const SampleLanguageProfile *lang_override;
+  int check_mode; /* SAMPLE_CHECK_CHECKED or SAMPLE_CHECK_UNCHECKED. */
+  struct {
+    bool valid, estimate;
+    unsigned long flat_bytes;
+    unsigned long long cpu, mem;
+  } metrics;
+  bool metrics_pending; /* The running app->job job is `<cli> cost`. */
+  bool job_was_run;
+  char cost_path[TURBO_C_PATH_BYTES + 1u];
   SampleEdState ed;
   SampleConsoleState console;
   SampleCompleteState complete;
@@ -1012,6 +1024,19 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
 #include "borland_sample_intelligence.h"
 #include "borland_sample_dock.h"
 
+static inline bool sample_is_family_lang_(const SampleLanguageProfile *lang) {
+  return lang && lang->compile_out_ext &&
+         !strcmp(lang->compile_out_ext, ".uplc");
+}
+
+static inline bool sample_check_family_(const SampleApp *app) {
+  const SampleLanguageProfile *lang = sample_app_language_(
+      app, app && app->file_count ? app->files[0].path : NULL);
+  if (sample_is_family_lang_(lang))
+    return true;
+  return sample_is_family_lang_(sample_app_language_(app, NULL));
+}
+
 static bool
 sample_enabled_(void *userdata,
                 const TimuiBorlandWorkbenchEnabledContext *context) {
@@ -1031,6 +1056,9 @@ sample_enabled_(void *userdata,
   if (command == SAMPLE_CANCEL)
     return app->job.state == TURBO_C_JOB_RUNNING ||
            app->job.state == TURBO_C_JOB_STOPPING;
+  if (command == SAMPLE_CHECK_CHECKED || command == SAMPLE_CHECK_UNCHECKED ||
+      command == SAMPLE_CHECK_TOGGLE)
+    return !app->modal && sample_check_family_(app);
   if (app->modal &&
       (command >= SAMPLE_OPEN || command == TIMUI_BORLAND_COMMAND_SAVE ||
        command == TIMUI_BORLAND_COMMAND_FIND ||
@@ -1167,10 +1195,104 @@ static inline int sample_create_(SampleApp *app, TimuiRect bounds) {
   return sample_create_in_(app, bounds, false);
 }
 
+/* Check mode (TURBO_UI_ADAPTATIONS §3): family languages (.uplc output)
+ * only. Unchecked appends exactly one --unchecked=<nine classes> token
+ * after the language flags tokens; Checked leaves argv unchanged. */
+static const char sample_unchecked_token_[] =
+    "--unchecked=ledger-context,fault-guards,purpose,payload-shape,"
+    "purpose-tag,scriptinfo-payload,txinfo-arity,txoutref-walk,field-kinds";
+
+/* Returns cflags unchanged, or eff holding cflags + the unchecked token.
+ * Returns NULL only when the combined flags do not fit eff (bounds-checked
+ * snprintf; callers refuse with "Flags too long"). No shell is involved:
+ * turbo_c_job_start_verb_ tokenises the result. */
+static inline const char *
+sample_effective_flags_(const SampleApp *app, const SampleLanguageProfile *lang,
+                        const char *cflags, char *eff, size_t cap) {
+  int n;
+  if (!eff || !cap)
+    return NULL;
+  if (!app || app->check_mode != SAMPLE_CHECK_UNCHECKED ||
+      !sample_is_family_lang_(lang))
+    return cflags;
+  n = snprintf(eff, cap, "%s%s%s", cflags ? cflags : "",
+               cflags && cflags[0] ? " " : "", sample_unchecked_token_);
+  if (n < 0 || (size_t)n >= cap)
+    return NULL;
+  return eff;
+}
+
+/* Parse `<cli> cost` stdout: flat_bytes=, cpu=, mem= via strtoull. Pure
+ * parser (no app state): returns 1 only when all three values were found. */
+static inline int sample_metrics_parse_(const char *text, size_t len,
+                                        unsigned long *flat,
+                                        unsigned long long *cpu,
+                                        unsigned long long *mem) {
+  static const char *const kKeys[3] = {"flat_bytes=", "cpu=", "mem="};
+  unsigned long long values[3] = {0, 0, 0};
+  char buf[TURBO_C_OUTPUT_BYTES + 1u];
+  size_t n = len < TURBO_C_OUTPUT_BYTES ? len : TURBO_C_OUTPUT_BYTES;
+  size_t i;
+  if (!text || !flat || !cpu || !mem)
+    return 0;
+  memcpy(buf, text, n);
+  buf[n] = '\0';
+  for (i = 0; i < 3u; ++i) {
+    const char *hit = strstr(buf, kKeys[i]);
+    char *end = NULL;
+    unsigned long long v;
+    if (!hit)
+      return 0;
+    hit += strlen(kKeys[i]);
+    if (!*hit)
+      return 0;
+    v = strtoull(hit, &end, 10);
+    if (end == hit)
+      return 0;
+    values[i] = v;
+  }
+  *flat = (unsigned long)values[0];
+  *cpu = values[1];
+  *mem = values[2];
+  return 1;
+}
+
 /* Effects and demo helpers use the public facade/model above; no editor input
  * math or per-event edit batches are assembled by the application. */
 #include "borland_sample_effects.h"
 #include "borland_sample_demo.h"
+
+/* After a family Make exits 0, queue `<cli> cost [flags] FILE` into the
+ * just-released compile job slot. Verb-without-output shape places FILE
+ * before flags (`<cli> cost FILE [flags]`), matching the run verbs. */
+static void sample_metrics_queue_(SampleApp *app) {
+  const SampleLanguageProfile *lang;
+  const char *effective;
+  char eff[TURBO_C_PATH_BYTES];
+  TurboCJobOptions options = {app->args.compile_timeout_ms, 80,
+                              TURBO_C_OUTPUT_BYTES};
+  if (!app->cost_path[0])
+    return;
+  lang = sample_app_language_(app, app->cost_path);
+  if (!sample_is_family_lang_(lang))
+    return;
+  effective = sample_effective_flags_(app, lang, sample_lang_cflags_(lang), eff,
+                                      sizeof eff);
+  if (!effective) {
+    sample_log_message_(app, "cost: flags too long");
+    return;
+  }
+  if (turbo_c_job_start_verb_(&app->job, sample_lang_compiler_(lang), effective,
+                              "cost", app->cost_path, NULL, options,
+                              timui_now_ms()) == TURBO_C_OK) {
+    app->metrics_pending = true;
+    app->tool_len = 0;
+    app->tool_text[0] = 0;
+    app->tool_truncated = false;
+  } else {
+    sample_log_message_(app, "cost: could not start metrics job");
+  }
+}
 
 static int sample_job_poll_(SampleApp *app) {
   size_t old = app->tool_len;
@@ -1190,42 +1312,65 @@ static int sample_job_poll_(SampleApp *app) {
   if (old != app->tool_len)
     timui_request_redraw(app->ui);
   if (app->job.state == TURBO_C_JOB_DONE) {
-    app->compile_finished = true;
-    app->compile_outcome = app->job.outcome;
-    app->compile_exit =
-        app->job.term_signal ? 128 + app->job.term_signal : app->job.exit_code;
-    if (app->run_phase == SAMPLE_RUN_BUILDING) {
-      if (app->compile_outcome == TURBO_C_JOB_EXITED && !app->compile_exit)
-        app->run_phase = SAMPLE_RUN_READY;
-      else {
-        char message[128];
-        const char *msg =
-            app->compile_outcome == TURBO_C_JOB_CANCELLED
-                ? "Run build cancelled"
-            : app->compile_outcome == TURBO_C_JOB_TIMED_OUT
-                ? "Run build timed out"
-            : app->compile_outcome == TURBO_C_JOB_IO_FAILED
-                ? "Run build I/O failure"
-                : (snprintf(message, sizeof message, "Run build failed: %d",
-                            app->compile_exit),
-                   message);
-        sample_msg_and_log_(app, msg,
-                            app->compile_outcome != TURBO_C_JOB_CANCELLED);
-        if (app->run_supported)
-          app->dock_bottom = true;
-        sample_run_artifact_remove_(app);
-        app->run_phase = SAMPLE_RUN_IDLE;
+    bool was_cost = app->metrics_pending;
+    if (was_cost) {
+      unsigned long flat = 0;
+      unsigned long long cpu = 0, mem = 0;
+      int exit_code = app->job.term_signal ? 128 + app->job.term_signal
+                                           : app->job.exit_code;
+      if (app->job.outcome == TURBO_C_JOB_EXITED && !exit_code &&
+          sample_metrics_parse_(app->tool_text, app->tool_len, &flat, &cpu,
+                                &mem)) {
+        app->metrics.flat_bytes = flat;
+        app->metrics.cpu = cpu;
+        app->metrics.mem = mem;
+        app->metrics.valid = true;
+        app->metrics.estimate = false;
+      } else {
+        sample_log_message_(app, "cost: metrics unavailable");
       }
-    } else if (!app->error[0] &&
-               (!app->status[0] ||
-                !strcmp(app->status, "Saved exact requested snapshot"))) {
-      char title[sizeof app->tool_title];
-      if (sample_tool_title_(app, title, sizeof title))
-        sample_message_(app, title, false);
+      app->metrics_pending = false;
+    } else {
+      app->compile_finished = true;
+      app->compile_outcome = app->job.outcome;
+      app->compile_exit = app->job.term_signal ? 128 + app->job.term_signal
+                                               : app->job.exit_code;
+      if (app->run_phase == SAMPLE_RUN_BUILDING) {
+        if (app->compile_outcome == TURBO_C_JOB_EXITED && !app->compile_exit)
+          app->run_phase = SAMPLE_RUN_READY;
+        else {
+          char message[128];
+          const char *msg =
+              app->compile_outcome == TURBO_C_JOB_CANCELLED
+                  ? "Run build cancelled"
+              : app->compile_outcome == TURBO_C_JOB_TIMED_OUT
+                  ? "Run build timed out"
+              : app->compile_outcome == TURBO_C_JOB_IO_FAILED
+                  ? "Run build I/O failure"
+                  : (snprintf(message, sizeof message, "Run build failed: %d",
+                              app->compile_exit),
+                     message);
+          sample_msg_and_log_(app, msg,
+                              app->compile_outcome != TURBO_C_JOB_CANCELLED);
+          if (app->run_supported)
+            app->dock_bottom = true;
+          sample_run_artifact_remove_(app);
+          app->run_phase = SAMPLE_RUN_IDLE;
+        }
+      } else if (!app->error[0] &&
+                 (!app->status[0] ||
+                  !strcmp(app->status, "Saved exact requested snapshot"))) {
+        char title[sizeof app->tool_title];
+        if (sample_tool_title_(app, title, sizeof title))
+          sample_message_(app, title, false);
+      }
     }
     if (turbo_c_job_release(&app->job) != TURBO_C_OK)
       return 0;
     timui_request_redraw(app->ui);
+    if (!was_cost && !app->job_was_run &&
+        app->compile_outcome == TURBO_C_JOB_EXITED && !app->compile_exit)
+      sample_metrics_queue_(app);
   }
   return sample_tool_sync_(app);
 }
@@ -1270,6 +1415,84 @@ static int sample_command_help_(SampleApp *app, TimuiFrame *frame,
   (void)timui_text_block(frame, rect, spans, at, options);
   return 1;
 }
+/* Right-slot status text for family languages (§2):
+ * `Flat <N> B | CPU <M> | Mem <K> | [Checked]`, with `—` while metrics are
+ * invalid and a `~` value prefix for estimates. Returns display-cell
+ * length (0 when not a family language) and the check segment offset. */
+static size_t sample_status_right_text_(const SampleApp *app, char *buf,
+                                        size_t cap, size_t *check_off,
+                                        size_t *check_len) {
+  const char *check_text = app && app->check_mode == SAMPLE_CHECK_UNCHECKED
+                               ? "[--unchecked]"
+                               : "[Checked]";
+  const char *tilde = "";
+  size_t cells = 0, i;
+  int n;
+  if (!app || !buf || !cap || !sample_check_family_(app))
+    return 0;
+  if (app->metrics.valid) {
+    tilde = app->metrics.estimate ? "~" : "";
+    n = snprintf(buf, cap,
+                 "Flat %s%lu B \342\224\202 CPU %s%llu \342\224\202 Mem "
+                 "%s%llu \342\224\202 %s",
+                 tilde, app->metrics.flat_bytes, tilde, app->metrics.cpu, tilde,
+                 app->metrics.mem, check_text);
+  } else {
+    n = snprintf(buf, cap,
+                 "Flat \342\200\224 \342\224\202 CPU \342\200\224 \342\224\202 "
+                 "Mem \342\200\224 \342\224\202 %s",
+                 check_text);
+  }
+  if (n < 0 || (size_t)n >= cap)
+    return 0;
+  for (i = 0; i < (size_t)n; ++i)
+    if (((unsigned char)buf[i] & 0xc0u) != 0x80u)
+      ++cells;
+  if (check_off)
+    *check_off = cells - strlen(check_text);
+  if (check_len)
+    *check_len = strlen(check_text);
+  return cells;
+}
+
+static void sample_status_click_handle_(SampleApp *app, TimuiFrame *frame) {
+  const TimuiRoutedEvent *events = NULL;
+  size_t count = 0, i, right_len, check_off = 0, check_len = 0;
+  char right[160];
+  TimuiRect root;
+  int status_y, check_x;
+  if (!app || app->modal || !sample_check_family_(app))
+    return;
+  if (timui_frame_events(frame, &events, &count) != TIMUI_OK || !events ||
+      !count)
+    return;
+  right_len = sample_status_right_text_(app, right, sizeof right, &check_off,
+                                        &check_len);
+  if (!right_len)
+    return;
+  root = timui_root(frame);
+  if (root.w < 1 || root.h < 1)
+    return;
+  status_y = root.y + root.h - (app->run_supported || root.h < 4 ? 1 : 2);
+  check_x = root.x + root.w - (int)right_len + (int)check_off;
+  for (i = 0; i < count; ++i) {
+    TimuiEvent ev;
+    if (events[i].claimed)
+      continue;
+    ev = events[i].event;
+    if (ev.kind == TIMUI_EVENT_MOUSE && ev.as.mouse.pressed &&
+        !ev.as.mouse.motion && ev.as.mouse.button == 0 &&
+        ev.as.mouse.y == status_y && ev.as.mouse.x >= check_x &&
+        ev.as.mouse.x < check_x + (int)check_len) {
+      (void)timui_frame_event_claim(frame, events[i].token);
+      sample_check_set_(app, app->check_mode == SAMPLE_CHECK_UNCHECKED
+                                 ? SAMPLE_CHECK_CHECKED
+                                 : SAMPLE_CHECK_UNCHECKED);
+      return;
+    }
+  }
+}
+
 static void sample_paint_chrome_extras_(SampleApp *app,
                                         TimuiCellBuffer *buffer) {
   SampleModel model;
@@ -1369,6 +1592,14 @@ static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root) {
     int help_ok = 1;
     char diag_buf[512];
     bool diag_err = false;
+    /* Family right slot (§2): left text clips to w - len - 1 so the two
+     * never overlap. Empty for C profiles (footers byte-identical). */
+    char right_text[160];
+    size_t right_len = sample_status_right_text_(app, right_text,
+                                                 sizeof right_text, NULL, NULL);
+    TimuiRect left_rect = status;
+    if (right_len && status.w > (int)right_len + 1)
+      left_rect.w = status.w - (int)right_len - 1;
     if (!app->status[0] &&
         sample_cursor_line_diag_(app, diag_buf, sizeof diag_buf, &diag_err)) {
       if (strstr(diag_buf, "(fix available)") != NULL) {
@@ -1377,7 +1608,7 @@ static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root) {
           memcpy(diag_buf + dl, " [Alt-. Quick Fix]", 19u);
       }
       size_t starts[4], lens[4];
-      size_t max_w = status.w > 2 ? (size_t)(status.w - 1) : 1u;
+      size_t max_w = left_rect.w > 2 ? (size_t)(left_rect.w - 1) : 1u;
       size_t nlines = sample_ed_wrap_lines_(diag_buf, strlen(diag_buf), max_w,
                                             starts, lens, 4);
       if (nlines == 0)
@@ -1385,7 +1616,7 @@ static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root) {
       if ((int)nlines > status.y - root.y + 1)
         nlines = (size_t)(status.y - root.y + 1);
       TimuiRect drect = TIMUI_RECT(status.x, status.y - (int)nlines + 1,
-                                   status.w, (int)nlines);
+                                   left_rect.w, (int)nlines);
       timui_draw_fill(buffer, drect, status_style.style);
       timui_push_clip(frame, drect);
       for (size_t r = 0; r < nlines; ++r)
@@ -1397,13 +1628,33 @@ static int sample_paint_(SampleApp *app, TimuiFrame *frame, TimuiRect root) {
     } else {
       timui_draw_fill(buffer, status, status_style.style);
       timui_push_clip(frame, status);
+      timui_push_clip(frame, left_rect);
       if (app->status[0])
         timui_draw_text(buffer, status.x, status.y,
                         (TimuiStr){app->status, strlen(app->status)},
                         status_style.style);
       else
-        help_ok = sample_command_help_(app, frame, status, status_style.style);
+        help_ok =
+            sample_command_help_(app, frame, left_rect, status_style.style);
       timui_pop_clip(frame);
+      timui_pop_clip(frame);
+    }
+    if (right_len && status.w > (int)right_len) {
+      int rx = status.x + status.w - (int)right_len;
+      size_t text_len = strlen(right_text);
+      if (app->check_mode == SAMPLE_CHECK_UNCHECKED) {
+        size_t check_len = strlen("[--unchecked]");
+        timui_draw_text(buffer, rx, status.y,
+                        (TimuiStr){right_text, text_len - check_len},
+                        status_style.style);
+        timui_draw_text(
+            buffer, rx + (int)(right_len - check_len), status.y,
+            (TimuiStr){right_text + text_len - check_len, check_len},
+            (TimuiStyle){0xffffffu, 0xaa0000u, status_style.style.attrs});
+      } else {
+        timui_draw_text(buffer, rx, status.y, (TimuiStr){right_text, text_len},
+                        status_style.style);
+      }
     }
     if (!help_ok)
       return 0;
@@ -1508,6 +1759,7 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
     else if (!proposal) {
       if (!app->modal) {
         sample_console_handle_(app, frame);
+        sample_status_click_handle_(app, frame);
         sample_ed_input_handle_(app, frame);
         sample_complete_handle_(app, frame);
       } else if (app->about_visible || app->outline.visible)
@@ -1783,6 +2035,7 @@ static int borland_sample_run_profile(int argc, char **argv,
            "  --read-only disables file edits, Save and Compile; app dialogs "
            "remain editable.\n"
            "  --compile-timeout-ms N  --cancel-compile (Turbo demo only)\n"
+           "  --checked|--unchecked selects CABOL-family check mode.\n"
            "  Turbo: %s (default %s) and %s are literal argv, without "
            "shell evaluation.\n"
            "  Ed: TIMUI_ED_MODEL (default opencode/deepseek-v4.1-flash-free), "
@@ -1798,6 +2051,10 @@ static int borland_sample_run_profile(int argc, char **argv,
   app->args = args;
   app->lang_override = lang_override;
   app->profile = active_prof;
+  app->check_mode =
+      args.check_mode ? SAMPLE_CHECK_UNCHECKED : SAMPLE_CHECK_CHECKED;
+  if (!args.check_mode_set)
+    sample_check_mode_load_(app);
   app->turbo = app->profile->has_toolchain;
   app->job = TURBO_C_JOB_INIT;
   app->run = TURBO_C_RUN_INIT;

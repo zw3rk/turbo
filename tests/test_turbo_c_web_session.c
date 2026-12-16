@@ -382,6 +382,40 @@ static void check_snapshot(void) {
   turbo_c_stop(handle);
 }
 
+/* Branded edition start (§1): TurboKarda resolves its profile, seeds
+ * new.karda with the vesting template, and carries the --unchecked flag;
+ * "cobol" is refused exactly like --lang cobol. Caller runs this on a
+ * fresh workspace (no seed marker), mirroring a first visit. */
+static void check_branded(void) {
+  uintptr_t handle;
+  TurboCWebSession *session;
+  char text[2048];
+  FILE *file;
+  assert(turbo_c_start_ex(80, 22, "cobol", 0u) == 0);
+  assert(turbo_c_get_check_mode((uintptr_t)0) == -1);
+  handle = turbo_c_start_ex(80, 22, "TurboKarda", 1u);
+  assert(handle != 0);
+  session = turbo_c_web_session_(handle);
+  assert(session->app->profile == &sample_profile_karda_);
+  assert(session->app->lang_override == &sample_language_karda_);
+  assert(session->app->args.path == sample_profile_karda_.default_filename);
+  assert(session->app->check_mode == SAMPLE_CHECK_UNCHECKED);
+  assert(turbo_c_get_check_mode(handle) == 1);
+  assert(turbo_c_frame(handle) == 0);
+  assert(file_text(session->app, text, sizeof text) > 0u);
+  assert(strstr(text, "PlutusV3") != NULL);
+  assert(strstr(text, "validator") != NULL);
+  file = fopen("new.karda", "rb");
+  assert(file != NULL);
+  assert(fclose(file) == 0);
+  turbo_c_set_metrics(handle, 1208ul, 20300000.0, 73049.0, 1);
+  assert(session->app->metrics.valid && session->app->metrics.estimate);
+  assert(session->app->metrics.flat_bytes == 1208ul);
+  assert(session->app->metrics.cpu == 20300000ull);
+  assert(session->app->metrics.mem == 73049ull);
+  turbo_c_stop(handle);
+}
+
 int main(void) {
   char old_cwd[4096];
   char temp_dir[] = "/tmp/turbo-c-web-session-XXXXXX";
@@ -424,6 +458,9 @@ int main(void) {
   start_and_check("", 0u);
   file = fopen("new.c", "rb");
   assert(file == NULL && errno == ENOENT);
+  assert(remove(turbo_c_web_seed_marker_) == 0);
+  check_branded();
+  assert(remove("new.karda") == 0);
   assert(remove(turbo_c_web_seed_marker_) == 0);
   assert(chdir(old_cwd) == 0);
   assert(rmdir(temp_dir) == 0);

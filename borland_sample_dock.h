@@ -56,7 +56,11 @@ sample_checked_(void *userdata,
   const SampleApp *app = (const SampleApp *)userdata;
   return (context->command_id == SAMPLE_DOCK_LEFT && app->dock_left) ||
          (context->command_id == SAMPLE_DOCK_RIGHT && app->dock_right) ||
-         (context->command_id == SAMPLE_DOCK_BOTTOM && app->dock_bottom);
+         (context->command_id == SAMPLE_DOCK_BOTTOM && app->dock_bottom) ||
+         (context->command_id == SAMPLE_CHECK_CHECKED &&
+          app->check_mode == SAMPLE_CHECK_CHECKED) ||
+         (context->command_id == SAMPLE_CHECK_UNCHECKED &&
+          app->check_mode == SAMPLE_CHECK_UNCHECKED);
 }
 static bool sample_dock_command_(uint64_t command) {
   return command == SAMPLE_DOCK_LEFT || command == SAMPLE_DOCK_RIGHT ||
@@ -865,6 +869,66 @@ static void sample_ed_config_load_(SampleApp *app) {
       app->ed.show_borders = (buf[8] == '1' || buf[8] == 't' || buf[8] == 'y');
   }
   fclose(fp);
+}
+
+/* Check-mode persistence lives in its own file next to ed.conf, never
+ * inside the strict 4-field Ed settings record (web/settings.js). */
+static FILE *sample_check_mode_open_(const char *mode) {
+  const char *home = getenv("HOME");
+  char dir[512], file[512];
+  int n;
+  if (!home || !home[0])
+    return NULL;
+  if (mode && mode[0] == 'w') {
+    (void)snprintf(dir, sizeof dir, "%s/.config", home);
+    (void)mkdir(dir, 0755);
+    (void)snprintf(dir, sizeof dir, "%s/.config/timui", home);
+    (void)mkdir(dir, 0755);
+  }
+  n = snprintf(file, sizeof file, "%s/.config/timui/check_mode.conf", home);
+  if (n < 0 || (size_t)n >= sizeof file)
+    return NULL;
+  return fopen(file, mode);
+}
+
+static void sample_check_mode_save_(const SampleApp *app) {
+  FILE *fp = sample_check_mode_open_("w");
+  if (!fp)
+    return;
+  (void)fprintf(fp, "check_mode=%s\n",
+                app->check_mode == SAMPLE_CHECK_UNCHECKED ? "unchecked"
+                                                          : "checked");
+  (void)fclose(fp);
+}
+
+static void sample_check_mode_load_(SampleApp *app) {
+  FILE *fp = sample_check_mode_open_("r");
+  char buf[128];
+  if (!fp)
+    return;
+  while (fgets(buf, sizeof buf, fp)) {
+    buf[strcspn(buf, "\r\n")] = '\0';
+    if (!strcmp(buf, "check_mode=unchecked"))
+      app->check_mode = SAMPLE_CHECK_UNCHECKED;
+    else if (!strcmp(buf, "check_mode=checked"))
+      app->check_mode = SAMPLE_CHECK_CHECKED;
+  }
+  (void)fclose(fp);
+}
+
+static void sample_check_set_(SampleApp *app, int mode) {
+  if (!app)
+    return;
+  app->check_mode = mode == SAMPLE_CHECK_UNCHECKED ? SAMPLE_CHECK_UNCHECKED
+                                                   : SAMPLE_CHECK_CHECKED;
+  sample_check_mode_save_(app);
+  sample_message_(app,
+                  app->check_mode == SAMPLE_CHECK_UNCHECKED
+                      ? "Check mode: --unchecked (ledger-trust)"
+                      : "Check mode: Checked (defensive)",
+                  false);
+  if (app->ui)
+    timui_request_redraw(app->ui);
 }
 
 static const char *sample_ed_provider_for_endpoint_(const char *ep) {

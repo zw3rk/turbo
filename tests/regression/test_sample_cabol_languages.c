@@ -605,6 +605,132 @@ static void cabol_pascard_run_order_(const char *fake) {
   assert(unlink(src) == 0 && unlink(record) == 0);
 }
 
+/* Check mode (§3) + metrics parsing (§2): --unchecked appends exactly one
+ * --unchecked=<nine classes> token after the PASCARDFLAGS tokens in real
+ * fake-compiler argv; Checked leaves argv unchanged. The pure metrics
+ * parser reads flat_bytes=/cpu=/mem= and refuses incomplete output. */
+static void cabol_check_mode_and_metrics_(const char *fake) {
+  static const char kToken[] =
+      "--unchecked=ledger-context,fault-guards,purpose,payload-shape,"
+      "purpose-tag,scriptinfo-payload,txinfo-arity,txoutref-walk,field-kinds";
+  const SampleLanguageProfile *lang = sample_language_by_name_("pascard");
+  char src[128], out[160], record[128], cc_env[512];
+  char eff[TURBO_C_PATH_BYTES];
+  char lines[32][512];
+  size_t count, i, occurrences;
+  const char *cflags, *effective;
+  TurboCJob job = TURBO_C_JOB_INIT;
+  TurboCJobOptions options = {8000, 80, TURBO_C_OUTPUT_BYTES};
+  unsigned long flat = 0;
+  unsigned long long cpu = 0, mem = 0;
+  char right[160];
+  assert(lang && sample_is_family_lang_(lang));
+  (void)snprintf(src, sizeof src, "/tmp/timui-cabol-check-%ld.pascard",
+                 (long)getpid());
+  (void)snprintf(record, sizeof record, "/tmp/timui-cabol-checkrec-%ld.txt",
+                 (long)getpid());
+  (void)snprintf(cc_env, sizeof cc_env, "%s --record %s", fake, record);
+  cabol_write_file_(src, "program Demo;\nbegin\nend.\n");
+  assert(sample_compile_output_path_(lang, src, out, sizeof out));
+  assert(setenv("PASCARD", cc_env, 1) == 0);
+  assert(setenv("PASCARDFLAGS", "--tx-signer alice", 1) == 0);
+  cflags = sample_lang_cflags_(lang);
+  assert(cflags && !strcmp(cflags, "--tx-signer alice"));
+
+  /* Unchecked: one token, appended after the flags tokens. */
+  g_app->check_mode = SAMPLE_CHECK_UNCHECKED;
+  effective = sample_effective_flags_(g_app, lang, cflags, eff, sizeof eff);
+  assert(effective == eff);
+  assert(!strcmp(eff,
+                 "--tx-signer alice "
+                 "--unchecked=ledger-context,fault-guards,purpose,"
+                 "payload-shape,purpose-tag,scriptinfo-payload,txinfo-arity,"
+                 "txoutref-walk,field-kinds"));
+  occurrences = 0;
+  for (i = 0; eff[i]; ++i)
+    if (!strncmp(eff + i, "--unchecked=", 12u))
+      ++occurrences;
+  assert(occurrences == 1u);
+  {
+    char tiny[8];
+    assert(sample_effective_flags_(g_app, lang, cflags, tiny, sizeof tiny) ==
+           NULL);
+  }
+  assert(turbo_c_job_start_verb_(&job, sample_lang_compiler_(lang), effective,
+                                 lang->compile_verb, src, out, options,
+                                 timui_now_ms()) == TURBO_C_OK);
+  cabol_run_job_(&job);
+  count = cabol_record_lines_(record, lines, 32);
+  assert(count >= 4u);
+  for (i = 0; i + 1u < count; ++i)
+    if (!strcmp(lines[i], "alice"))
+      break;
+  assert(i + 1u < count && !strcmp(lines[i + 1u], kToken));
+
+  /* Checked: flags pass through unchanged, argv byte-identical shape. */
+  g_app->check_mode = SAMPLE_CHECK_CHECKED;
+  effective = sample_effective_flags_(g_app, lang, cflags, eff, sizeof eff);
+  assert(effective == cflags);
+  assert(turbo_c_job_start_verb_(&job, sample_lang_compiler_(lang), effective,
+                                 lang->compile_verb, src, out, options,
+                                 timui_now_ms()) == TURBO_C_OK);
+  cabol_run_job_(&job);
+  count = cabol_record_lines_(record, lines, 32);
+  assert(count >= 3u);
+  assert(!cabol_line_eq_(lines, count, kToken));
+
+  /* CLI flags parse into BorlandSampleArgs. */
+  {
+    BorlandSampleArgs args;
+    const char *const argv_unchecked[] = {"prog", "--unchecked",
+                                          "Demo.pascard"};
+    const char *const argv_checked[] = {"prog", "--checked", "Demo.pascard"};
+    assert(borland_sample_parse_args(3, argv_unchecked, "new.c", &args) ==
+           TURBO_C_OK);
+    assert(args.check_mode == 1 && args.check_mode_set);
+    assert(borland_sample_parse_args(3, argv_checked, "new.c", &args) ==
+           TURBO_C_OK);
+    assert(args.check_mode == 0 && args.check_mode_set);
+  }
+
+  /* Metrics parser: complete output parses, incomplete refuses. */
+  {
+    static const char good[] = "flat_bytes=1208\ncpu=20300000 mem=73049\n";
+    static const char short_out[] = "flat_bytes=1208 cpu=20300000\n";
+    assert(sample_metrics_parse_(good, sizeof good - 1u, &flat, &cpu, &mem) ==
+           1);
+    assert(flat == 1208ul && cpu == 20300000ull && mem == 73049ull);
+    assert(sample_metrics_parse_(short_out, sizeof short_out - 1u, &flat, &cpu,
+                                 &mem) == 0);
+  }
+
+  /* Status right slot follows check mode + metrics state. */
+  g_app->lang_override = lang;
+  g_app->metrics.valid = false;
+  assert(sample_status_right_text_(g_app, right, sizeof right, NULL, NULL) >
+         0u);
+  assert(strstr(right, "[Checked]") != NULL);
+  g_app->metrics.valid = true;
+  g_app->metrics.estimate = true;
+  g_app->metrics.flat_bytes = 1208ul;
+  g_app->metrics.cpu = 20300000ull;
+  g_app->metrics.mem = 73049ull;
+  g_app->check_mode = SAMPLE_CHECK_UNCHECKED;
+  assert(sample_status_right_text_(g_app, right, sizeof right, NULL, NULL) >
+         0u);
+  assert(strstr(right, "~1208") != NULL);
+  assert(strstr(right, "[--unchecked]") != NULL);
+  g_app->lang_override = NULL;
+  g_app->metrics.valid = false;
+  g_app->metrics.estimate = false;
+  g_app->check_mode = SAMPLE_CHECK_CHECKED;
+
+  unsetenv("PASCARD");
+  unsetenv("PASCARDFLAGS");
+  (void)unlink(out);
+  assert(unlink(src) == 0 && unlink(record) == 0);
+}
+
 int main(int argc, char **argv) {
   static const FamilyCase kCases[] = {
       {"TurboCABOL", "TurboCABOL", "cabol", "CABOL", "CABOLFLAGS", "CABOL_LSP",
@@ -645,6 +771,7 @@ int main(int argc, char **argv) {
   cabol_argv0_dispatch_();
   cabol_ctrlf9_all_run_();
   cabol_pascard_run_order_(argv[1]);
+  cabol_check_mode_and_metrics_(argv[1]);
   for (i = 0; i < sizeof kCases / sizeof kCases[0]; ++i)
     cabol_family_case_(&kCases[i], argv[1], i);
   sample_cleanup_(g_app);

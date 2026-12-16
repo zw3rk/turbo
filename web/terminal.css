@@ -3,13 +3,13 @@
 :root {
   color-scheme: dark;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  background: #252629;
+  background: #000;
   color: #f5f5f7;
 }
 
 * { box-sizing: border-box; }
 html, body { min-height: 100%; margin: 0; }
-body { background: radial-gradient(ellipse at 50% 35%, #3b3c40, #222326 72%); }
+body { background: #000; }
 .page { min-height: 100vh; display: grid; place-items: center; padding: 48px; }
 .window {
   width: calc(100vw - 96px);
@@ -20,13 +20,24 @@ body { background: radial-gradient(ellipse at 50% 35%, #3b3c40, #222326 72%); }
   background: #0000aa; box-shadow: 0 24px 70px #0009, 0 2px 5px #0007;
 }
 .titlebar {
-  flex: 0 0 28px; display: grid; grid-template-columns: 1fr auto 1fr;
-  grid-template-rows: minmax(0, 1fr);
-  align-items: center; padding: 0 10px; color: #292a2d;
+  flex: 0 0 34px; display: flex; align-items: center; gap: 10px;
+  padding: 0 10px; color: #292a2d;
   background: linear-gradient(#ececee, #d6d6d9); border-bottom: 1px solid #aaa;
   user-select: none;
 }
-.titlebar h1 { margin: 0; font-size: 12px; font-weight: 600; line-height: 1; }
+.brands { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.brands::-webkit-scrollbar { display: none; }
+.brand {
+  all: unset; cursor: pointer; padding: 2px 8px; border: 1px solid #333;
+  color: #666; border-radius: 2px; font-size: 12px; white-space: nowrap;
+}
+.brand b { font-weight: 700; }
+.brand:hover { color: #000; border-color: #777; }
+.brand[aria-pressed="true"] { background: var(--c); color: #000; border-color: var(--c); }
+.brand:focus-visible { outline: 2px solid #075eff; outline-offset: 1px; }
+.wasm { margin-left: auto; color: #007a1f; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.titlebar a { color: #7a5b00; font-size: 12px; text-decoration: none; white-space: nowrap; }
+.titlebar a:hover { text-decoration: underline; }
 .window-controls { justify-self: start; display: flex; align-items: center; gap: 7px; }
 .traffic-lights { display: flex; gap: 7px; }
 .light { width: 12px; height: 12px; border: 1px solid #0002; border-radius: 50%; }
@@ -84,7 +95,7 @@ canvas { display: block; background: #0000aa; image-rendering: auto; }
 }
 .window.is-maximized .titlebar {
   position: absolute; z-index: 3; inset: 0 0 auto; transform: translateY(-100%);
-  height: 28px; min-height: 28px;
+  height: 34px; min-height: 34px;
   transition: transform 140ms ease-out;
   box-shadow: none;
 }

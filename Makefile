@@ -57,7 +57,7 @@ TIMUI_REQUIRE = test -n "$$TIMUI_SRC" || { printf '%s\n' \
   'or pass `make TIMUI_SRC=/path/to/timui.h <target>` for development.' >&2; exit 1; }
 
 TIMUI_APP_HEADERS := $(wildcard borland_sample*.h) turbo_c_adapter.h turbo_c_run_adapter.h
-APP_WEB_SOURCES   := $(wildcard $(WEBDIR)/*.js) $(WEBDIR)/index.html $(WEBDIR)/terminal.css
+APP_WEB_SOURCES   := $(wildcard $(WEBDIR)/*.js) $(WEBDIR)/index.html $(WEBDIR)/terminal.css $(WEBDIR)/favicon.svg
 RUNTIME_SRC_DIR   := $(WEBDIR)/runtime
 FMT_SRCS          := $(wildcard *.h) $(wildcard $(TSTDIR)/*.c) $(wildcard $(TSTDIR)/*.h) \
                      $(wildcard $(TSTDIR)/regression/*.c) \
@@ -99,8 +99,8 @@ TURBO_WEB_FLAGS := -std=c11 -Wall -Wextra -Wpedantic -Werror=vla \
   -Wno-unused-function $(TIMUI_INCLUDE) -I. $(TURBO_WEB_DEFS) --no-entry \
   -sENVIRONMENT=web -sMODULARIZE=1 -sEXPORT_NAME=TurboC \
   -sALLOW_MEMORY_GROWTH=1 -sEXIT_RUNTIME=0 -sSTACK_SIZE=1048576 -sFORCE_FILESYSTEM=1 \
-  '-sEXPORTED_FUNCTIONS=["_turbo_c_start","_turbo_c_frame","_turbo_c_input","_turbo_c_resize","_turbo_c_snapshot","_turbo_c_stop","_malloc","_free"]' \
-  '-sEXPORTED_RUNTIME_METHODS=["FS","HEAPU8","HEAPU32"]'
+  '-sEXPORTED_FUNCTIONS=["_turbo_c_start","_turbo_c_start_ex","_turbo_c_get_check_mode","_turbo_c_set_metrics","_turbo_c_frame","_turbo_c_input","_turbo_c_resize","_turbo_c_snapshot","_turbo_c_stop","_malloc","_free"]' \
+  '-sEXPORTED_RUNTIME_METHODS=["FS","HEAPU8","HEAPU32","stringToNewUTF8"]'
 
 .PHONY: help build run-turbo-c release-headers runtime-refresh fmt fmt-check check check-app-native \
   check-app-san check-turbo-c-web-js www-turbo www-turbo-debug www-turbo-static www-runtime \
@@ -1026,7 +1026,7 @@ check-borland-sample-source-capacity-sanitizers: $(TSTDIR)/regression/test_sampl
 
 www-turbo-static: $(APP_WEB_SOURCES) ## Copy the app's browser shell into the served tree www/turbo
 	@mkdir -p $(WWWDIR)/turbo
-	@cp $(WEBDIR)/*.js $(WEBDIR)/index.html $(WEBDIR)/terminal.css $(WWWDIR)/turbo/
+	@cp $(WEBDIR)/*.js $(WEBDIR)/index.html $(WEBDIR)/terminal.css $(WEBDIR)/favicon.svg $(WWWDIR)/turbo/
 www-runtime: $(wildcard $(RUNTIME_SRC_DIR)/*.js) ## Copy the vendored runtime into the served tree www/runtime
 	@mkdir -p $(WWWDIR)/runtime
 	@cp $(RUNTIME_SRC_DIR)/*.js $(WWWDIR)/runtime/
@@ -1057,7 +1057,8 @@ www-turbo-debug: www-runtime turbo_c_web.c $(TURBO_WEB_WASM_DEPS) ## Build the p
 	@mkdir -p $(TURBO_WEB_DIR)/debug
 	@timeout 180 $(EMCC) $(TURBO_WEB_FLAGS) -O1 -g -DTURBO_C_WEB_TESTING \
 	  -sASSERTIONS=2 -sSTACK_OVERFLOW_CHECK=2 \
-	  '-sEXPORTED_FUNCTIONS=["_turbo_c_start","_turbo_c_frame","_turbo_c_input","_turbo_c_resize","_turbo_c_snapshot","_turbo_c_stop","_turbo_c_probe","_malloc","_free"]' \
+	  '-sEXPORTED_FUNCTIONS=["_turbo_c_start","_turbo_c_start_ex","_turbo_c_get_check_mode","_turbo_c_set_metrics","_turbo_c_frame","_turbo_c_input","_turbo_c_resize","_turbo_c_snapshot","_turbo_c_stop","_turbo_c_probe","_malloc","_free"]' \
+	  '-sEXPORTED_RUNTIME_METHODS=["FS","HEAPU8","HEAPU32","stringToNewUTF8"]' \
 	  turbo_c_web.c -o $(TURBO_WEB_DIR)/debug/turbo_c.js
 www-turbo-single: www-turbo tools/build_turbo_single.py ## Package the preview as one self-contained www/turbo/standalone.html
 	@timeout 120 python3 tools/build_turbo_single.py --wasm-dir $(TURBO_WEB_DIR)/release --output www/turbo/standalone.html

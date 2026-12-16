@@ -39,6 +39,53 @@ let settingsStatus;
 let pageHidden = false;
 const testMode = new URLSearchParams(location.search).get("test") === "1";
 
+const TURBO_PREFS_KEY = "cabol-turbo-prefs-v1";
+const EDITION_NAMES = {
+  c: "Turbo C", cabol: "TurboCABOL", pascard: "TurboPasCard",
+  adabasic: "TurboAdaBasic", cardalog: "TurboCardaLog", karda: "TurboKarda",
+};
+const EDITION_ALIASES = {
+  c: "c", c11: "c", cabol: "cabol", turbocabol: "cabol",
+  pascard: "pascard", turbopascard: "pascard",
+  adabasic: "adabasic", abas: "adabasic", turboadabasic: "adabasic",
+  cardalog: "cardalog", clog: "cardalog", turbocardalog: "cardalog",
+  karda: "karda", turbokarda: "karda",
+};
+function normalizeLang(value) {
+  if (typeof value !== "string") return null;
+  return EDITION_ALIASES[value.trim().toLowerCase()] || null;
+}
+function readTurboPrefs() {
+  try {
+    const raw = globalThis.localStorage?.getItem(TURBO_PREFS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch { return {}; }
+}
+const turboPrefs = readTurboPrefs();
+// Existing browser tests drive ?test=1 against the C edition; only real
+// visits default to the branded CABOL edition.
+let activeLang = testMode ? "c"
+  : normalizeLang(new URLSearchParams(location.search).get("lang"))
+    || normalizeLang(turboPrefs.activeLang) || "cabol";
+let checkUnchecked = turboPrefs.checkMode === "unchecked";
+function saveTurboPrefs() {
+  try {
+    globalThis.localStorage?.setItem(TURBO_PREFS_KEY, JSON.stringify({
+      version: 1, activeLang,
+      checkMode: checkUnchecked ? "unchecked" : "checked", theme: "borland",
+    }));
+  } catch { /* Preferences are best-effort in private sessions. */ }
+}
+function editionLabel() { return EDITION_NAMES[activeLang] || "TurboCABOL"; }
+function syncBrands() {
+  document.querySelectorAll(".brand[data-lang]").forEach(button => {
+    button.setAttribute("aria-pressed", String(button.dataset.lang === activeLang));
+  });
+  document.title = `turbo.cabol.dev · ${editionLabel()}`;
+}
+
 function assetURL(file) {
   const url = new URL(file, import.meta.url);
   url.searchParams.set("v", assetRevision);
@@ -142,7 +189,7 @@ async function loadModule({ loadClassicScript }) {
   const moduleInstance = await globalThis.TurboC(wasmBinary
     ? { wasmBinary }
     : { locateFile: file => assetURL(file) });
-  for (const name of ["_turbo_c_start", "_turbo_c_frame", "_turbo_c_input", "_turbo_c_resize", "_turbo_c_snapshot", "_turbo_c_stop", "_malloc", "_free"]) {
+  for (const name of ["_turbo_c_start", "_turbo_c_start_ex", "_turbo_c_get_check_mode", "_turbo_c_set_metrics", "_turbo_c_frame", "_turbo_c_input", "_turbo_c_resize", "_turbo_c_snapshot", "_turbo_c_stop", "_malloc", "_free", "stringToNewUTF8"]) {
     if (typeof moduleInstance[name] !== "function") throw new Error(`The preview module is missing ${name}.`);
   }
   if (!moduleInstance.FS) throw new Error("The preview module is missing local file support. Rebuild the preview and reload.");
@@ -165,6 +212,13 @@ async function getInputFactory() {
 
 function publish(frame) {
   snapshotGeneration = frame.generation;
+  try {
+    const mode = session.module?._turbo_c_get_check_mode?.(session.handle);
+    if (mode === 0 || mode === 1) {
+      const unchecked = mode === 1;
+      if (unchecked !== checkUnchecked) { checkUnchecked = unchecked; saveTurboPrefs(); }
+    }
+  } catch { /* A missing probe export must not break frame publication. */ }
   if (testMode) testFrame = frame;
   renderer.accept(frame);
   links?.accept(frame);
@@ -178,7 +232,7 @@ function applyResize(cols, rows, complete) {
 }
 
 async function start() {
-  show("Loading preview…", "Starting the local Turbo C session.");
+  show("Loading preview…", `Starting the local ${editionLabel()} session.`);
   try {
     renderer ||= createTerminalRenderer({ canvas, screen, textarea, report, onResize: (cols, rows, done) => applyResize(cols, rows, done) });
     links ||= createTerminalLinks({ screen, canvas, renderer });
@@ -197,6 +251,8 @@ function exposeTestProbe() {
     running: { enumerable: true, get: () => session.running },
     pendingBytes: { enumerable: true, get: () => session.pendingBytes },
     geometry: { enumerable: true, get: () => renderer?.acceptedSize ?? null },
+    lang: { enumerable: true, get: () => activeLang },
+    checkMode: { enumerable: true, get: () => checkUnchecked ? "unchecked" : "checked" },
     snapshotGeneration: { enumerable: true, get: () => session.snapshotGeneration },
     cursor: { enumerable: true, get: () => {
       if (!testFrame || !session.ready || !renderer.mappingReady) return null;
@@ -233,7 +289,7 @@ function syncWindowState() {
   if (active) expandButton.setAttribute("aria-keyshortcuts", "Escape");
   else expandButton.removeAttribute("aria-keyshortcuts");
   expandButton.title = active ? "Restore editor (Escape)" : "Expand editor";
-  windowElement.setAttribute("aria-label", active ? "Turbo C editor expanded in browser" : "Turbo C web preview");
+  windowElement.setAttribute("aria-label", active ? `${editionLabel()} editor expanded in browser` : `${editionLabel()} web preview`);
   renderer?.remeasure();
 }
 
@@ -252,12 +308,20 @@ function restoreWindow() {
 session = createWebSession({
   app: {
     exports: {
-      start: "_turbo_c_start", frame: "_turbo_c_frame", input: "_turbo_c_input",
+      start: "_turbo_c_start", start_ex: "_turbo_c_start_ex",
+      get_check_mode: "_turbo_c_get_check_mode", set_metrics: "_turbo_c_set_metrics",
+      string_to_utf8: "stringToNewUTF8",
+      frame: "_turbo_c_frame", input: "_turbo_c_input",
       resize: "_turbo_c_resize", snapshot: "_turbo_c_snapshot", stop: "_turbo_c_stop",
       malloc: "_malloc", free: "_free",
     },
     load: loadModule,
-    open: (module, cols, rows) => module._turbo_c_start(cols, rows),
+    open: (module, cols, rows) => {
+      const langPtr = module.stringToNewUTF8(activeLang);
+      try {
+        return module._turbo_c_start_ex(cols, rows, langPtr, checkUnchecked ? 1 : 0);
+      } finally { module._free(langPtr); }
+    },
   },
   renderer: () => renderer,
   createInput: async ({ sendBytes }) => {
@@ -272,7 +336,7 @@ session = createWebSession({
   report,
   onFrame: publish,
   onClosed: () => {
-    show("Preview closed", "The Turbo C session ended.", { canRestart: true, closed: true });
+    show("Preview closed", `The ${editionLabel()} session ended.`, { canRestart: true, closed: true });
   },
   onError: (message) => {
     show("Preview unavailable", message || "The preview stopped unexpectedly.", { canRestart: true });
@@ -284,6 +348,20 @@ session = createWebSession({
   },
   onResizeAccepted: () => links?.clear(),
 });
+
+document.querySelectorAll(".brand[data-lang]").forEach(button => {
+  button.addEventListener("click", async () => {
+    const lang = normalizeLang(button.dataset.lang);
+    if (!lang || lang === activeLang) return;
+    activeLang = lang;
+    saveTurboPrefs();
+    syncBrands();
+    try { await workspaceStorage?.flush?.(); } catch { /* Restart proceeds. */ }
+    session.dispose();
+    void start();
+  });
+});
+syncBrands();
 
 expandButton.addEventListener("click", () => {
   if (setWindowExpanded(!windowElement.classList.contains("is-maximized")) && session.running) textarea.focus();
@@ -304,7 +382,7 @@ windowElement.addEventListener("pointermove", event => {
   const revealed = windowElement.classList.contains("titlebar-at-edge");
   // Reveal only at the screen edge; once exposed, keep the controls visible
   // across their full height so the pointer can reach them comfortably.
-  windowElement.classList.toggle("titlebar-at-edge", event.clientY <= 2 || (revealed && event.clientY <= 28));
+  windowElement.classList.toggle("titlebar-at-edge", event.clientY <= 2 || (revealed && event.clientY <= 34));
 });
 windowElement.addEventListener("pointerleave", () => windowElement.classList.remove("titlebar-at-edge"));
 syncWindowState();

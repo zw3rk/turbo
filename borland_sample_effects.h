@@ -346,7 +346,17 @@ static int sample_save_(SampleApp *app,
     const SampleLanguageProfile *lang = sample_app_language_(app, file->path);
     const char *cc = sample_lang_compiler_(lang);
     const char *cflags = sample_lang_cflags_(lang);
+    char eff_flags[TURBO_C_PATH_BYTES];
     bool family = lang && lang->compile_verb != NULL;
+    {
+      const char *effective = sample_effective_flags_(
+          app, lang, cflags, eff_flags, sizeof eff_flags);
+      if (!effective) {
+        sample_message_(app, "Flags too long", true);
+        return 1;
+      }
+      cflags = effective;
+    }
     if (family && run && !lang->run_verb) {
       char message[128];
       sample_run_unavailable_message_(lang, message, sizeof message);
@@ -406,6 +416,9 @@ static int sample_save_(SampleApp *app,
     app->tool_text[0] = 0;
     app->tool_truncated = false;
     app->compile_finished = false;
+    app->job_was_run = run;
+    app->metrics_pending = false;
+    (void)sample_copy_str_(app->cost_path, sizeof app->cost_path, file->path);
     if (run && !family)
       app->run_phase = SAMPLE_RUN_BUILDING;
     if (app->run_supported) {
@@ -457,6 +470,21 @@ static int sample_stack_(SampleApp *app, SampleModel *model,
   }
   return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
 }
+static int sample_check_command_(SampleApp *app, SampleModel *model,
+                                 const TimuiBorlandWorkbenchAction *action) {
+  uint64_t cmd = action->request.command_id;
+  if (!sample_check_family_(app))
+    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  if (cmd == SAMPLE_CHECK_CHECKED)
+    sample_check_set_(app, SAMPLE_CHECK_CHECKED);
+  else if (cmd == SAMPLE_CHECK_UNCHECKED)
+    sample_check_set_(app, SAMPLE_CHECK_UNCHECKED);
+  else
+    sample_check_set_(app, app->check_mode == SAMPLE_CHECK_UNCHECKED
+                               ? SAMPLE_CHECK_CHECKED
+                               : SAMPLE_CHECK_UNCHECKED);
+  return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
+}
 static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
   TimuiBorlandWorkbenchOwnedAction *owned = NULL;
   while (timui_borland_workbench_outbox_pop(box, &owned) == TIMUI_BORLAND_OK) {
@@ -487,6 +515,9 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
         ok = 0;
       else if (sample_dock_command_(cmd))
         ok = sample_dock_toggle_(app, &model, &action);
+      else if (cmd == SAMPLE_CHECK_CHECKED || cmd == SAMPLE_CHECK_UNCHECKED ||
+               cmd == SAMPLE_CHECK_TOGGLE)
+        ok = sample_check_command_(app, &model, &action);
       else if (cmd == SAMPLE_OPEN_ACCEPT) {
         if (app->about_visible)
           ok = sample_close_(app, &model, &action);

@@ -64,6 +64,84 @@ static const char turbo_c_web_hello_[] = "#include <stdio.h>\n\n"
                                          "}\n";
 static const char turbo_c_web_seed_marker_[] = ".timui-turbo-c-seeded";
 
+/* CABOL-family vesting templates (v3-bench workload, as in the
+ * cabol.dev prototype's CABOL_SNIPPETS.vesting). Seeded as the branded
+ * profile's default file on a fresh workspace only. */
+static const char turbo_c_web_vesting_cabol_[] =
+    "       IDENTIFICATION DIVISION.\n       CONTRACT-ID. "
+    "V3-BENCH-VESTING.\n       AUTHOR. \"V3-BENCH\".\n       DATE-WRITTEN. "
+    "\"2026-12-07\".\n       SCRIPT-PURPOSE. SPENDING.\n      *\n      * "
+    "Vesting: datum Constr 0 [beneficiary pkh28, deadline int].\n      * "
+    "Accept iff the beneficiary signed and the validity lower\n      * bound "
+    "is finite and strictly greater than the deadline.\n      *\n       "
+    "ENVIRONMENT DIVISION.\n       CONFIGURATION SECTION.\n       "
+    "COMPILER-TARGET. CARDANO-UPLC-V3.\n      *\n       DATA DIVISION.\n       "
+    "LINKAGE SECTION.\n       01 SCRIPT-CONTEXT.\n       05 "
+    "SCRIPT-TRANSACTION.\n          10 FILLER PIC X(1).\n      *\n       05 "
+    "VESTING-REDEEMER.\n          10 FILLER           PIC X(1).\n       05 "
+    "SCRIPT-INFO.\n\n       10 VESTING-DATUM.\n          15 BENEFICIARY      "
+    "PIC X(28).\n          15 DEADLINE         PIC S9(18) COMP-5.\n      *\n       "
+    "PROCEDURE DIVISION.\n       VALIDATE-VESTING.\n           VALIDATE "
+    "SIGNATURE OF BENEFICIARY.\n           VALIDATE TIME-RANGE IS AFTER "
+    "DEADLINE.\n           ACCEPT.\n\n       END CONTRACT "
+    "V3-BENCH-VESTING.\n";
+static const char turbo_c_web_vesting_pascard_[] =
+    "{ Vesting (v3-bench workload).\n  Datum Constr 0 [Beneficiary : "
+    "pkh28, Deadline : int]; any redeemer.\n  Accept iff the beneficiary "
+    "signed and the validity lower bound is finite\n  and strictly after "
+    "the deadline. }\nprogram Vesting;\nuses PlutusV3;\nplutus v3;\n\ntype\n  "
+    "TVestingDatum = record [constr 0]\n    Beneficiary : TPubKeyHash;\n    "
+    "Deadline    : TPosixTime;\n  end;\n\nparams Ctx: TScriptContext;\n\nvar\n  "
+    "Spend : TSpendingScript;\n  Datum : TVestingDatum;\n\nbegin\n  Spend := "
+    "Ctx.ScriptInfo as TSpendingScript;\n  Datum := Spend.Datum as "
+    "TVestingDatum;\n\n  require(SignedBy(Ctx.TxInfo, Datum.Beneficiary));\n  "
+    "require(StartsAfter(Ctx.TxInfo.Validity, Datum.Deadline));\n  accept\nend.\n";
+static const char turbo_c_web_vesting_adabasic_[] =
+    "' Vesting (v3-bench workload).\n' Datum Constr 0 [Beneficiary, "
+    "Deadline]; any redeemer.\n' Accept iff the beneficiary signed and the "
+    "validity lower bound is finite\n' and strictly after the deadline.\nCONTRACT "
+    "Vesting\nTARGET Cardano.PlutusV3\n\nTYPE VestingDatum CONSTR 0\n  "
+    "Beneficiary AS PaymentKeyHash\n  Deadline    AS PosixTime\nEND TYPE\n\nVALIDATOR "
+    "SpendVesting SPENDING CONTEXT Ctx\n  DIM Datum AS VestingDatum = "
+    "Ctx.Datum\n\n  REQUIRE Datum.Beneficiary IN Ctx.Signers\n  REQUIRE "
+    "VALIDITY_STARTS_AFTER(Ctx.Validity, Datum.Deadline)\n  ACCEPT\nEND "
+    "VALIDATOR\nEND CONTRACT\n";
+static const char turbo_c_web_vesting_cardalog_[] =
+    "% Vesting (spending): the beneficiary must have signed and the validity\n"
+    "% range must start strictly after the datum's deadline.\n:- "
+    "module(vesting, [spend/1]).\n:- use_module(cardano_plutus_v3).\n\n:- data "
+    "vesting_datum/2 = [vesting(pkh, posix_time) -> constr(0)].\n\n:- "
+    "mode(spend(in), semidet).\nspend(script_context(Tx, _Redeemer, "
+    "spending_script(_OwnRef, just(RawDatum)))) :-\n    decode_data(RawDatum, "
+    "vesting(Beneficiary, Deadline)),\n    tx_signed_by(Tx, Beneficiary),\n    "
+    "validity_starts_after(Tx, Deadline).\n";
+static const char turbo_c_web_vesting_karda_[] =
+    "/ Vesting (spending): the beneficiary must have signed and the validity\n"
+    "/ range must start strictly after the datum's deadline.\nimports:`PlutusV3;\n\n"
+    "Vesting: PlutusV3.constr[0; `beneficiary`deadline ! (`pkh;`int)];\n\n"
+    "hasSig: {[tx;who] (tx.sigs ? who) < #tx.sigs};\n\nclaim: {[tx;d;r;own] "
+    "hasSig[tx;d.beneficiary] & tx.valid.from > d.deadline};\n\nvalidator: "
+    "PlutusV3.spending[Vesting; `data; claim];\nPlutusV3.export[`validator; "
+    "validator];\n";
+
+static const char *turbo_c_web_template_for_(const SampleLanguageProfile *lang,
+                                             size_t *len) {
+  const char *text = turbo_c_web_hello_;
+  if (lang == &sample_language_cabol_)
+    text = turbo_c_web_vesting_cabol_;
+  else if (lang == &sample_language_pascard_)
+    text = turbo_c_web_vesting_pascard_;
+  else if (lang == &sample_language_adabasic_)
+    text = turbo_c_web_vesting_adabasic_;
+  else if (lang == &sample_language_cardalog_)
+    text = turbo_c_web_vesting_cardalog_;
+  else if (lang == &sample_language_karda_)
+    text = turbo_c_web_vesting_karda_;
+  if (len)
+    *len = strlen(text);
+  return text;
+}
+
 /* One acknowledged native editing run against an app-owned raw buffer
  * (console, Ed input or Ed config field). Fixed storage avoids allocation
  * after a semantic commit, so acceptance always has an owned postimage.
@@ -134,9 +212,14 @@ static int turbo_c_web_flush_(TimuiTransport *transport) {
 
 static void turbo_c_web_close_(TimuiTransport *transport) { (void)transport; }
 
-static int turbo_c_web_seed_fs_(void) {
+static int turbo_c_web_seed_fs_(const SampleWorkbenchProfile *profile) {
   FILE *marker, *file;
   int saved_errno;
+  const char *target =
+      profile && profile->default_filename ? profile->default_filename : "new.c";
+  const SampleLanguageProfile *lang = profile ? profile->default_language : NULL;
+  const char *text = turbo_c_web_template_for_(lang, NULL);
+  size_t text_len = strlen(text);
   marker = fopen(turbo_c_web_seed_marker_, "rb");
   if (marker) {
     if (fclose(marker) != 0)
@@ -146,26 +229,25 @@ static int turbo_c_web_seed_fs_(void) {
   if (errno != ENOENT)
     return 0;
 
-  file = fopen("new.c", "rb");
+  file = fopen(target, "rb");
   if (file) {
     if (fclose(file) != 0)
       return 0;
   } else {
     if (errno != ENOENT)
       return 0;
-    file = fopen("new.c", "wb");
+    file = fopen(target, "wb");
     if (!file)
       return 0;
     {
-      int ok = fwrite(turbo_c_web_hello_, 1u, sizeof turbo_c_web_hello_ - 1u,
-                      file) == sizeof turbo_c_web_hello_ - 1u;
+      int ok = fwrite(text, 1u, text_len, file) == text_len;
       if (fflush(file) != 0)
         ok = 0;
       if (fclose(file) != 0)
         ok = 0;
       if (!ok) {
         saved_errno = errno;
-        (void)remove("new.c");
+        (void)remove(target);
         errno = saved_errno;
         return 0;
       }
@@ -553,7 +635,13 @@ static void turbo_c_web_release_(TurboCWebSession *session) {
 }
 
 uintptr_t turbo_c_start(int cols, int rows) {
+  return turbo_c_start_ex(cols, rows, NULL, 0u);
+}
+
+uintptr_t turbo_c_start_ex(int cols, int rows, const char *lang,
+                           unsigned flags) {
   static const char *const argv[] = {"turbo_c_web"};
+  const SampleLanguageProfile *lang_override = NULL;
   const SampleWorkbenchProfile *profile = &sample_profile_turbo_c_;
   TurboCWebSession *session = NULL;
   SampleApp *app = NULL;
@@ -562,6 +650,12 @@ uintptr_t turbo_c_start(int cols, int rows) {
   TimuiBorlandResult br;
   if (!turbo_c_web_geometry_(cols, rows))
     return (uintptr_t)0;
+  if (lang && lang[0]) {
+    lang_override = sample_language_by_name_(lang);
+    if (!lang_override)
+      return (uintptr_t)0; /* Unknown alias: refuse, as --lang does. */
+    profile = sample_workbench_profile_for_lang_(profile, lang_override);
+  }
 #if defined(__wasm32__)
   _Static_assert(sizeof(void *) == 4u, "Turbo C web ABI requires wasm32");
 #endif
@@ -603,11 +697,13 @@ uintptr_t turbo_c_start(int cols, int rows) {
   if (borland_sample_parse_args(1, argv, profile->default_filename,
                                 &app->args) != TURBO_C_OK)
     goto failed;
-  app->lang_override = NULL;
+  app->lang_override = lang_override;
+  app->check_mode =
+      (flags & 1u) ? SAMPLE_CHECK_UNCHECKED : SAMPLE_CHECK_CHECKED;
   app->turbo = profile->has_toolchain;
   app->tty_session = true;
   app->run_supported = true;
-  if (!turbo_c_web_seed_fs_())
+  if (!turbo_c_web_seed_fs_(profile))
     goto failed;
   br = timui_borland_context_init(&app->context, NULL);
   if (br != TIMUI_BORLAND_OK)
@@ -829,4 +925,25 @@ int turbo_c_web_snapshot_test_pack(uintptr_t handle, TimuiCellBuffer *buffer,
 
 void turbo_c_stop(uintptr_t handle) {
   turbo_c_web_release_(turbo_c_web_session_(handle));
+}
+
+int turbo_c_get_check_mode(uintptr_t handle) {
+  TurboCWebSession *session = turbo_c_web_session_(handle);
+  if (!session || session->stopped || !session->app)
+    return -1;
+  return session->app->check_mode == SAMPLE_CHECK_UNCHECKED ? 1 : 0;
+}
+
+void turbo_c_set_metrics(uintptr_t handle, unsigned long flat, double cpu,
+                         double mem, int estimate) {
+  TurboCWebSession *session = turbo_c_web_session_(handle);
+  if (!session || session->stopped || !session->app)
+    return;
+  session->app->metrics.flat_bytes = flat;
+  session->app->metrics.cpu =
+      cpu > 0.0 ? (unsigned long long)cpu : 0ull;
+  session->app->metrics.mem =
+      mem > 0.0 ? (unsigned long long)mem : 0ull;
+  session->app->metrics.estimate = estimate != 0;
+  session->app->metrics.valid = true;
 }

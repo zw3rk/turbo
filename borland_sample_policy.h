@@ -13,6 +13,8 @@ typedef struct {
   const char *lang;
   uint64_t frames, compile_timeout_ms;
   int demo, ascii, cancel_compile, help, read_only, emacs_keys;
+  /* 0 = Checked (defensive), 1 = --unchecked (ledger-trust). */
+  int check_mode, check_mode_set;
 } BorlandSampleArgs;
 
 static inline int borland_sample_number_(const char *text, uint64_t limit,
@@ -111,7 +113,13 @@ static inline TurboCResult borland_sample_parse_args(int argc,
           return TURBO_C_INVALID_ARGUMENT;
       } else if (!strcmp(arg, "--cancel-compile"))
         value.cancel_compile = 1;
-      else if (!strcmp(arg, "--lang")) {
+      else if (!strcmp(arg, "--unchecked")) {
+        value.check_mode = 1;
+        value.check_mode_set = 1;
+      } else if (!strcmp(arg, "--checked")) {
+        value.check_mode = 0;
+        value.check_mode_set = 1;
+      } else if (!strcmp(arg, "--lang")) {
         if (++i >= argc || !borland_sample_lang_valid_(argv[i]))
           return TURBO_C_INVALID_ARGUMENT;
         value.lang = argv[i];

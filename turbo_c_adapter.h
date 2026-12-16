@@ -340,29 +340,61 @@ turbo_c_spawn_python_(TurboCJob *job, const char *script,
 }
 
 /* Returns immediately after spawn; stdout/stderr share one captured stream.
- * No borrowed argument or filename is retained after this call. */
+ * No borrowed argument or filename is retained after this call. Argv shapes:
+ * - verb + output (compile verbs): `<tool> <verb> [flags...] FILE -o OUT`
+ *   (verb inserted right after the tool tokens' first word);
+ * - verb without output (run verbs, e.g. `<cli> run FILE [flags...]` for
+ *   all five CABOL-family CLIs): `<tool> <verb> FILE [flags...]` — FILE
+ *   precedes flags uniformly (CABOL v0.4.0 accepts either order);
+ * - verb NULL (legacy C): `<tool> [flags...] FILE -o OUT`, exact. */
+static inline TurboCResult
+turbo_c_job_start_verb_(TurboCJob *job, const char *cc, const char *flags,
+                        const char *verb, const char *source,
+                        const char *output, TurboCJobOptions options,
+                        uint64_t now_ms) {
+  TurboCCommand command;
+  TurboCResult r;
+  char *argv[TURBO_C_ARGC_MAX + 5u];
+  char source_operand[TURBO_C_PATH_BYTES + 3u];
+  char output_operand[TURBO_C_PATH_BYTES + 3u];
+  size_t i = 0, j;
+  bool run_verb = verb != NULL && output == NULL;
+  if (!job || !turbo_c_path_valid_(source) ||
+      (output && !turbo_c_path_valid_(output)) || (verb && !verb[0]))
+    return TURBO_C_INVALID_ARGUMENT;
+  r = turbo_c_command_parse(cc, NULL, &command);
+  if (r != TURBO_C_OK)
+    return r;
+  r = turbo_c_tokens_(flags, &command);
+  if (r != TURBO_C_OK)
+    return r;
+  if (command.argc + 3u > TURBO_C_ARGC_MAX + 4u)
+    return TURBO_C_LIMIT;
+  argv[i++] = command.bytes + command.offsets[0];
+  if (verb)
+    argv[i++] = (char *)verb;
+  if (run_verb)
+    argv[i++] = (char *)turbo_c_path_operand_(source, source_operand);
+  for (j = 1; j < command.argc; ++j)
+    argv[i++] = command.bytes + command.offsets[j];
+  if (!run_verb)
+    argv[i++] = (char *)turbo_c_path_operand_(source, source_operand);
+  if (output) {
+    argv[i++] = (char *)"-o";
+    argv[i++] = (char *)turbo_c_path_operand_(output, output_operand);
+  }
+  argv[i] = NULL;
+  return turbo_c_spawn_argv_(job, argv, options, now_ms);
+}
+
 static inline TurboCResult
 turbo_c_job_start(TurboCJob *job, const char *cc, const char *flags,
                   const char *source, const char *output,
                   TurboCJobOptions options, uint64_t now_ms) {
-  TurboCCommand command;
-  TurboCResult r;
-  char *argv[TURBO_C_ARGC_MAX + 4u];
-  char source_operand[TURBO_C_PATH_BYTES + 3u];
-  char output_operand[TURBO_C_PATH_BYTES + 3u];
-  size_t i;
-  if (!job || !turbo_c_path_valid_(source) || !turbo_c_path_valid_(output))
+  if (!output)
     return TURBO_C_INVALID_ARGUMENT;
-  r = turbo_c_command_parse(cc, flags, &command);
-  if (r != TURBO_C_OK)
-    return r;
-  for (i = 0; i < command.argc; ++i)
-    argv[i] = command.bytes + command.offsets[i];
-  argv[i++] = (char *)turbo_c_path_operand_(source, source_operand);
-  argv[i++] = (char *)"-o";
-  argv[i++] = (char *)turbo_c_path_operand_(output, output_operand);
-  argv[i] = NULL;
-  return turbo_c_spawn_argv_(job, argv, options, now_ms);
+  return turbo_c_job_start_verb_(job, cc, flags, NULL, source, output, options,
+                                 now_ms);
 }
 
 /* Spawns OpenCode CLI without mutating the parent IDE environment or creating
@@ -630,7 +662,10 @@ turbo_c_debug_step_start(TurboCJob *job, const char *source_path,
  * filter lives in this presentation layer because the adapter owns the server
  * invocation; a repo-level .clangd cannot be assumed on user machines and
  * would also mask genuine empty-TU diagnostics while editing. Both print
- * loops below apply the same predicate.
+ * loops below apply the same predicate. Non-clangd servers (e.g. CABOL's
+ * cabol-lsp, language id "cabol") are spawned bare with no C fallback flags
+ * and no cc diagnostics: both C-only paths key strictly on the clangd
+ * basename / "c" language id, so other servers never fall into them.
  */
 static inline TurboCResult turbo_c_lsp_query_start_lang_buf_(
     TurboCJob *job, const char *lsp_bin, const char *lang_id, const char *mode,

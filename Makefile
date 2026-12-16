@@ -166,6 +166,9 @@ $(BLDDIR)/turbo_c: turbo_c.c $(TIMUI_APP_HEADERS) $(TIMUI_HEADERS)
 	@mkdir -p $(@D)
 	@$(CC) $(CFLAGS) $(TIMUI_INCLUDE) -I. turbo_c.c -o $@
 build: $(BLDDIR)/turbo_c ## Build the native IDE executable
+.PHONY: build-cabol-editions
+build-cabol-editions: $(BLDDIR)/turbo_c ## Symlink branded CABOL-family editions (turbo_cabol, turbo_pascard, turbo_adabasic, turbo_cardalog, turbo_karda) to turbo_c
+	@for name in turbo_cabol turbo_pascard turbo_adabasic turbo_cardalog turbo_karda; do ln -sf turbo_c $(BLDDIR)/$$name; done
 run-turbo-c: $(BLDDIR)/turbo_c ## Run the C IDE (BORLAND_ARGS=flags/path)
 	@./$(BLDDIR)/turbo_c $(BORLAND_ARGS)
 check-help: $(BLDDIR)/turbo_c ## Run the IDE's --help control
@@ -266,6 +269,14 @@ check-borland-sample-policy: borland_sample_policy.h turbo_c_adapter.h $(TSTDIR)
 	@timeout 30 $(BLDDIR)/borland/samples/test_sample_policy
 	@timeout 120 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) $(TSTDIR)/test_sample_policy.c -o $(BLDDIR)/borland/samples/test_sample_policy_c11
 	@timeout 30 $(BLDDIR)/borland/samples/test_sample_policy_c11
+.PHONY: check-borland-sample-policy check-borland-sample-cabol-languages
+check-borland-sample-cabol-languages: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/regression/test_sample_cabol_languages.c $(TSTDIR)/sample_native_fixture.h $(TSTDIR)/sample_fake_compiler.c ## Check branded TurboCABOL/TurboPasCard/TurboAdaBasic/TurboCardaLog/TurboKarda profiles, highlighting, outlines and compile/run argv
+	@mkdir -p $(BLDDIR)/borland/cabol-languages
+	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $(TSTDIR)/sample_fake_compiler.c -o $(BLDDIR)/borland/cabol-languages/sample_fake_compiler
+	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_sample_cabol_languages.c -o $(BLDDIR)/borland/cabol-languages/test_c99
+	@timeout 60 $(BLDDIR)/borland/cabol-languages/test_c99 $(BLDDIR)/borland/cabol-languages/sample_fake_compiler
+	@timeout 120 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_sample_cabol_languages.c -o $(BLDDIR)/borland/cabol-languages/test_c11
+	@timeout 60 $(BLDDIR)/borland/cabol-languages/test_c11 $(BLDDIR)/borland/cabol-languages/sample_fake_compiler
 check-borland-sample-file: borland_sample_file.h turbo_c_adapter.h $(TSTDIR)/test_sample_file.c ## Check exact bounded sample file reads and unsupported path refusals
 	@mkdir -p $(BLDDIR)/borland/samples
 	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $(TSTDIR)/test_sample_file.c -o $(BLDDIR)/borland/samples/test_sample_file
@@ -860,7 +871,7 @@ check-borland-ui-pty-startup-resize: $(UI_PTY_STARTUP_SOURCES) ## Check typed io
 check: check-help check-app-native check-ui check-turbo-c-web-js ## Run the standalone application gates (native C/PTY, moved ui machinery + JS unit tests)
 check-app-native: check-borland-turbo-c check-turbo-c-web-native check-turbo-help-docks \
   check-borland-sample-barriers check-borland-sample-transactions check-borland-sample-config \
-  check-borland-sample-policy check-borland-sample-file check-borland-samples \
+  check-borland-sample-policy check-borland-sample-cabol-languages check-borland-sample-file check-borland-samples \
   check-borland-sample-search check-borland-sample-save-as check-borland-sample-demo-cancel \
   check-borland-sample-demo-views check-borland-sample-compiler-window check-borland-sample-compiler-sync \
   check-borland-sample-classic-keys check-borland-sample-classic-keys-c11 check-borland-sample-menu-bar \

@@ -343,22 +343,44 @@ static int sample_save_(SampleApp *app,
     TurboCResult launch = TURBO_C_INVALID_ARGUMENT;
     TurboCJobOptions options = {app->args.compile_timeout_ms, 80,
                                 TURBO_C_OUTPUT_BYTES};
-    if (run) {
+    const SampleLanguageProfile *lang = sample_app_language_(app, file->path);
+    const char *cc = sample_lang_compiler_(lang);
+    const char *cflags = sample_lang_cflags_(lang);
+    bool family = lang && lang->compile_verb != NULL;
+    if (family && run && !lang->run_verb) {
+      char message[128];
+      sample_run_unavailable_message_(lang, message, sizeof message);
+      sample_message_(app, message, false);
+      return 1;
+    }
+    if (run && !family) {
       if (!sample_run_artifact_(app)) {
         sample_message_(app, "Run refused: cannot create build directory",
                         true);
         return 1;
       }
       executable = app->run_executable;
-    } else {
-      n = snprintf(output, sizeof output, "%s.out", file->path);
     }
-    const SampleLanguageProfile *lang = sample_app_language_(app, file->path);
-    const char *cc = sample_lang_compiler_(lang);
-    const char *cflags = sample_lang_cflags_(lang);
-    if (n >= 0 && (size_t)n < sizeof output)
-      launch = turbo_c_job_start(&app->job, cc, cflags, file->path, executable,
-                                 options, timui_now_ms());
+    if (family && run) {
+      /* Output is textual CLI output in the tool window, never an
+       * executable handoff: no -o operand and no X_OK artifact check.
+       * Run verbs take FILE before flags (`<cli> run FILE [flags]` for
+       * all five CABOL-family languages); see turbo_c_job_start_verb_. */
+      launch =
+          turbo_c_job_start_verb_(&app->job, cc, cflags, lang->run_verb,
+                                  file->path, NULL, options, timui_now_ms());
+    } else if (family) {
+      if (sample_compile_output_path_(lang, file->path, output, sizeof output))
+        launch = turbo_c_job_start_verb_(&app->job, cc, cflags,
+                                         lang->compile_verb, file->path, output,
+                                         options, timui_now_ms());
+    } else {
+      if (!run)
+        n = snprintf(output, sizeof output, "%s.out", file->path);
+      if (n >= 0 && (size_t)n < sizeof output)
+        launch = turbo_c_job_start(&app->job, cc, cflags, file->path,
+                                   executable, options, timui_now_ms());
+    }
     if (launch != TURBO_C_OK) {
       if (run)
         sample_run_artifact_remove_(app);
@@ -384,7 +406,7 @@ static int sample_save_(SampleApp *app,
     app->tool_text[0] = 0;
     app->tool_truncated = false;
     app->compile_finished = false;
-    if (run)
+    if (run && !family)
       app->run_phase = SAMPLE_RUN_BUILDING;
     if (app->run_supported) {
       SampleModel model;

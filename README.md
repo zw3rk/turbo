@@ -17,6 +17,59 @@ transactions — no private library symbols anywhere in the app.
 
 Entry point: `nix develop -c make help`.
 
+## CABOL-family languages & branded editions
+
+Alongside C11, Haskell, Chez Scheme, and Prolog, Turbo carries first-class
+profiles for all five CABOL-family smart-contract languages from the
+[cabol](https://github.com/zw3rk/cabol) project, each with a dedicated
+Borland-style branded edition:
+
+| Language | File | `--lang` | Edition (`make build-cabol-editions`) | CLI |
+|---|---|---|---|---|
+| CABOL | `.cabol` | `cabol` | `TurboCABOL` (`build/turbo_cabol`) | `cabol` |
+| PasCard | `.pascard` | `pascard` | `TurboPasCard` (`build/turbo_pascard`) | `pascard` |
+| AdaBasic | `.abas` | `adabasic` | `TurboAdaBasic` (`build/turbo_adabasic`) | `adabasic` |
+| CardaLog | `.clog` | `cardalog` | `TurboCardaLog` (`build/turbo_cardalog`) | `cardalog` |
+| Karda | `.karda` | `karda` | `TurboKarda` (`build/turbo_karda`) | `karda` |
+
+Branded aliases (`TurboCABOL`, `turbocabol`, `TurboPasCard`, …, plus
+`abas`/`clog`) work with `--lang` and `TIMUI_LANG`; `--lang cobol` stays
+rejected. Invoking a branded symlink dispatches on `argv[0]` to that
+edition (title bar, About dialog, and Help carry the exact branded name).
+Syntax highlighting, outlines, and builtin docs follow each language's
+committed lexer in the cabol repository — including CABOL `*>` and
+column-`*` comments, PasCard `(* … *)`/`{$…}` directives, AdaBasic
+`'`/`REM` comments with no SQL/`GOTO` highlighting (its lexer refuses
+those words), CardaLog variables and `:-` directives, and Karda's pure
+APL/K3 verbs/adverbs where the banned SQL/q words (`select`, `from`,
+`where`, …) always stay plain.
+
+**Compile / Run / Check (CABOL v0.4.0 uniform CLI).** All five binaries
+(`cabol`, `pascard`, `adabasic`, `cardalog`, `karda`) share one subcommand
+vocabulary — `compile`, `check`, `run` (alias `eval`), and `cost` — with
+flags accepted before or after `FILE`. Turbo uses that uniform surface
+for every edition: F9 (Make) runs
+`<cli> compile [flags…] FILE -o <stem>.uplc` as literal argv, and Ctrl-F9
+runs `<cli> run FILE [flags…]` into the tool-output window (no executable
+handoff, no `X_OK` check) for all five languages. The C path is unchanged.
+Compiler binaries and flags are env-overridable: `CABOL`/`CABOLFLAGS`
+(`cabol`), `PASCARD`/`PASCARDFLAGS` (`pascard`),
+`ADABASIC`/`ADABASICFLAGS` (`adabasic`),
+`CARDALOG`/`CARDALOGFLAGS` (`cardalog`), `KARDA`/`KARDAFLAGS` (`karda`).
+
+**LSP / DAP (CABOL v0.4.0).** All five languages share the unified
+`cabol-lsp` server (`lsp_server_bin = "cabol-lsp"`), with language ids
+`cabol`, `pascard`, `adabasic`, `cardalog`, and `karda` matching the
+server's frontend dispatch. Resolution is per-language env first
+(`CABOL_LSP`, `PASCARD_LSP`, `ADABASIC_LSP`, `CARDALOG_LSP`, `KARDA_LSP`),
+then the shared `CABOL_LSP` fallback, then the static `cabol-lsp` bin;
+when no server binary resolves, completion falls back to local
+outline/keyword/builtin docs with no errors. Debugging shares the
+`cabol-dap` adapter the same way (`dap_adapter_bin = "cabol-dap"`,
+per-language `*_DAP` env, then the shared `CABOL_DAP` fallback, resolved
+by `sample_lang_dap_adapter_()`), while every family profile keeps
+`debugger_bin = NULL` so the legacy C `lldb` debug path is unaffected.
+
 ## Pinned dependency
 
 The timui.h library is a flake input pinned to one exact revision;

@@ -40,9 +40,23 @@ static inline int borland_sample_number_(const char *text, uint64_t limit,
 #define BORLAND_SAMPLE_LANG_SCHEME_ALIASES                                     \
   "scheme", "chez", "ss", "scm", "Scheme"
 #define BORLAND_SAMPLE_LANG_PROLOG_ALIASES "prolog", "pl", "Prolog"
+#define BORLAND_SAMPLE_LANG_CABOL_ALIASES                                      \
+  "cabol", "CABOL", "Cabol", "turbocabol", "TurboCABOL"
+#define BORLAND_SAMPLE_LANG_PASCARD_ALIASES                                    \
+  "pascard", "PASCARD", "PasCard", "turbopascard", "TurboPasCard"
+#define BORLAND_SAMPLE_LANG_ADABASIC_ALIASES                                   \
+  "adabasic", "ADABASIC", "AdaBasic", "abas", "turboadabasic", "TurboAdaBasic"
+#define BORLAND_SAMPLE_LANG_CARDALOG_ALIASES                                   \
+  "cardalog", "CARDALOG", "CardaLog", "clog", "turbocardalog", "TurboCardaLog"
+#define BORLAND_SAMPLE_LANG_KARDA_ALIASES                                      \
+  "karda", "KARDA", "Karda", "turbokarda", "TurboKarda"
+/* Deliberately no "cobol" alias: --lang cobol stays rejected. */
 #define BORLAND_SAMPLE_ALL_LANG_ALIASES                                        \
   BORLAND_SAMPLE_LANG_C11_ALIASES, BORLAND_SAMPLE_LANG_HASKELL_ALIASES,        \
-      BORLAND_SAMPLE_LANG_SCHEME_ALIASES, BORLAND_SAMPLE_LANG_PROLOG_ALIASES
+      BORLAND_SAMPLE_LANG_SCHEME_ALIASES, BORLAND_SAMPLE_LANG_PROLOG_ALIASES,  \
+      BORLAND_SAMPLE_LANG_CABOL_ALIASES, BORLAND_SAMPLE_LANG_PASCARD_ALIASES,  \
+      BORLAND_SAMPLE_LANG_ADABASIC_ALIASES,                                    \
+      BORLAND_SAMPLE_LANG_CARDALOG_ALIASES, BORLAND_SAMPLE_LANG_KARDA_ALIASES
 
 /* Validates --lang / TIMUI_LANG identifiers against built-in profiles. */
 static inline int borland_sample_lang_valid_(const char *lang) {

@@ -77,6 +77,49 @@ static inline bool sample_kw_match_(const char *s, size_t len,
   return false;
 }
 
+/* ASCII case-insensitive keyword match for the CABOL-family lexers
+ * (their keywords are case-insensitive in the committed cabol sources);
+ * existing C/Haskell/Scheme/Prolog profiles keep exact-case matching. */
+static inline bool sample_kw_imatch_(const char *s, size_t len,
+                                     const char *const *kw, size_t count) {
+  size_t i, j;
+  if (!s || !len || !kw)
+    return false;
+  for (i = 0; i < count; ++i) {
+    if (!kw[i] || strlen(kw[i]) != len)
+      continue;
+    for (j = 0; j < len; ++j) {
+      char a = s[j], b = kw[i][j];
+      if (a >= 'a' && a <= 'z')
+        a = (char)(a - 'a' + 'A');
+      if (b >= 'a' && b <= 'z')
+        b = (char)(b - 'a' + 'A');
+      if (a != b)
+        break;
+    }
+    if (j == len)
+      return true;
+  }
+  return false;
+}
+
+static inline bool sample_imatch_at_(const char *line, size_t len, size_t pos,
+                                     const char *word) {
+  size_t wl = strlen(word), j;
+  if (pos + wl > len)
+    return false;
+  for (j = 0; j < wl; ++j) {
+    char a = line[pos + j], b = word[j];
+    if (a >= 'a' && a <= 'z')
+      a = (char)(a - 'a' + 'A');
+    if (b >= 'a' && b <= 'z')
+      b = (char)(b - 'a' + 'A');
+    if (a != b)
+      return false;
+  }
+  return true;
+}
+
 #define SAMPLE_KW_MATCH_(s, len, table)                                        \
   sample_kw_match_((s), (len), (table), SAMPLE_ARRAY_LEN_(table))
 
@@ -232,7 +275,8 @@ static inline bool sample_scan_block_comment_(const SampleLineIter *it,
 }
 
 #define SAMPLE_LANG_PROFILE_(name, lid, lsp, cenv, cbin, cf, dbg, ext, alias,  \
-                             istart, ichar, tok, outl, docs, kw, irc)          \
+                             istart, ichar, tok, outl, docs, kw, irc, cverb,   \
+                             cout, rverb, kverb, lenv, dapenv, dapbin)         \
   {(name),                                                                     \
    (lid),                                                                      \
    (lsp),                                                                      \
@@ -250,7 +294,14 @@ static inline bool sample_scan_block_comment_(const SampleLineIter *it,
    SAMPLE_ARRAY_LEN_(docs),                                                    \
    (kw),                                                                       \
    SAMPLE_ARRAY_LEN_(kw),                                                      \
-   (irc)}
+   (irc),                                                                      \
+   (cverb),                                                                    \
+   (cout),                                                                     \
+   (rverb),                                                                    \
+   (kverb),                                                                    \
+   (lenv),                                                                     \
+   (dapenv),                                                                   \
+   (dapbin)}
 
 /* =========================================================================
  * 1. C11 PROFILE
@@ -408,7 +459,8 @@ static const SampleLanguageProfile sample_language_c11_ = SAMPLE_LANG_PROFILE_(
     "C11", "c", "clangd", "CC", "cc", "CFLAGS", "lldb", sample_c11_extensions_,
     sample_c11_aliases_, sample_intel_is_ident_start_,
     sample_intel_is_ident_char_, timui_borland_syntax_c, sample_outline_parse_,
-    sample_std_docs_, sample_c11_keywords_, "#c11");
+    sample_std_docs_, sample_c11_keywords_, "#c11", NULL, NULL, NULL, NULL,
+    NULL, NULL, NULL);
 
 /* =========================================================================
  * 2. HASKELL PROFILE
@@ -512,7 +564,8 @@ static const SampleLanguageProfile sample_language_haskell_ =
         "GHCFLAGS", NULL, sample_haskell_extensions_, sample_haskell_aliases_,
         sample_intel_is_ident_start_, sample_haskell_is_ident_char_,
         timui_borland_syntax_haskell, sample_haskell_outline_parse_,
-        sample_haskell_docs_, sample_haskell_keywords_, "#haskell");
+        sample_haskell_docs_, sample_haskell_keywords_, "#haskell", NULL, NULL,
+        NULL, NULL, NULL, NULL, NULL);
 
 /* =========================================================================
  * 3. CHEZ SCHEME PROFILE
@@ -772,7 +825,8 @@ static const SampleLanguageProfile sample_language_scheme_ =
         "SCHEMEFLAGS", NULL, sample_scheme_extensions_, sample_scheme_aliases_,
         sample_scheme_is_ident_start_, sample_scheme_is_ident_char_,
         sample_syntax_scheme_, sample_scheme_outline_parse_,
-        sample_scheme_docs_, sample_scheme_keywords_, "#scheme");
+        sample_scheme_docs_, sample_scheme_keywords_, "#scheme", NULL, NULL,
+        NULL, NULL, NULL, NULL, NULL);
 
 /* =========================================================================
  * 4. PROLOG PROFILE
@@ -899,10 +953,1070 @@ static const SampleLanguageProfile sample_language_prolog_ =
                          sample_prolog_aliases_, sample_intel_is_ident_start_,
                          sample_intel_is_ident_char_, sample_syntax_prolog_,
                          sample_prolog_outline_parse_, sample_prolog_docs_,
-                         sample_prolog_keywords_, "#prolog");
+                         sample_prolog_keywords_, "#prolog", NULL, NULL, NULL,
+                         NULL, NULL, NULL, NULL);
 
 /* =========================================================================
- * 5. WORKBENCH PROFILES & LANGUAGE RESOLVER
+ * 5. CABOL-FAMILY PROFILES (CABOL, PasCard, AdaBasic, CardaLog, Karda)
+ * Keywords/structure verified against the committed lexer sources in the
+ * cabol repository at HEAD (src/parser/lexer.mll, src/pascard/pascard_lex.ml,
+ * src/adabasic/basic_lex.ml + syntax.ml, src/cardalog/cardalog_lex.ml +
+ * cardalog_vocab.ml, src/karda/karda_lex.ml).
+ * ========================================================================= */
+
+/* Token-scan engine for the family lexers: whitespace is skipped between
+ * tokens while tracking "first non-blank on its line" and "preceded by
+ * whitespace/start", which CABOL (`*`/`/` line comments) and Karda
+ * (spaced `/` comment vs attached `/` adverb) both need. A step returns
+ * the next offset (> off) with an optional role, or off to leave one
+ * plain character. `state` is a caller word reset by the wrapper. */
+typedef size_t (*SampleLexStepExFn)(const char *p, size_t len, size_t off,
+                                    bool first_nonblank, bool preceded_by_ws,
+                                    void *state, TimuiBorlandSyntaxRole *role);
+
+static size_t sample_lex_engine_(const TimuiBorlandTextSnapshot *s,
+                                 TimuiBorlandDecoration *spans,
+                                 SampleLexStepExFn step, void *state) {
+  const char *p = s->bytes.ptr;
+  size_t len = s->length, off = 0, count = 0;
+  bool first_nonblank = true, preceded_by_ws = true;
+  while (off < len) {
+    unsigned char c = (unsigned char)p[off];
+    size_t begin, next;
+    TimuiBorlandSyntaxRole role = TIMUI_BORLAND_SYNTAX_PLAIN;
+    if (c == '\n') {
+      ++off;
+      first_nonblank = true;
+      preceded_by_ws = true;
+      continue;
+    }
+    if (c == ' ' || c == '\t' || c == '\r') {
+      ++off;
+      preceded_by_ws = true;
+      continue;
+    }
+    begin = off;
+    next = step(p, len, off, first_nonblank, preceded_by_ws, state, &role);
+    off = next > off ? next : off + 1u;
+    first_nonblank = false;
+    preceded_by_ws = false;
+    if (role != TIMUI_BORLAND_SYNTAX_PLAIN && begin < off) {
+      if (spans) {
+        spans[count] = (TimuiBorlandDecoration){s->document_id,
+                                                s->generation,
+                                                s->revision,
+                                                begin,
+                                                off,
+                                                TIMUI_BORLAND_DECORATION_SYNTAX,
+                                                role,
+                                                0};
+      }
+      ++count;
+    }
+  }
+  return count;
+}
+
+static TimuiBorlandResult
+sample_syntax_engine_(const TimuiBorlandTextSnapshot *snap,
+                      TimuiBorlandScratch *scratch,
+                      const TimuiBorlandDecoration **out_spans,
+                      size_t *out_count, SampleLexStepExFn step) {
+  size_t count;
+  int state = 0;
+  TimuiBorlandDecoration *spans = NULL;
+  if (!snap || !scratch || !out_spans || !out_count || !step)
+    return TIMUI_BORLAND_INVALID_ARGUMENT;
+  if (snap->length == 0 || !snap->bytes.ptr) {
+    *out_spans = NULL;
+    *out_count = 0;
+    return TIMUI_BORLAND_OK;
+  }
+  count = sample_lex_engine_(snap, NULL, step, &state);
+  if (count > 0) {
+    spans = (TimuiBorlandDecoration *)timui_borland_scratch_alloc(
+        scratch, count * sizeof(*spans), sizeof(uint64_t));
+    if (!spans)
+      return TIMUI_BORLAND_LIMIT;
+    state = 0;
+    (void)sample_lex_engine_(snap, spans, step, &state);
+  }
+  *out_spans = spans;
+  *out_count = count;
+  return TIMUI_BORLAND_OK;
+}
+
+static inline size_t sample_scan_eol_(const char *p, size_t len, size_t off) {
+  while (off < len && p[off] != '\n' && p[off] != '\r')
+    ++off;
+  return off;
+}
+
+static inline size_t sample_scan_block2_(const char *p, size_t len, size_t off,
+                                         const char *close2) {
+  off += 2u;
+  while (off < len) {
+    if (p[off] == close2[0] && off + 1u < len && p[off + 1u] == close2[1])
+      return off + 2u;
+    ++off;
+  }
+  return off;
+}
+
+/* Quoted scan with doubled-quote escapes (PasCard '', AdaBasic "",
+ * CardaLog ''/"") plus backslash escapes. */
+static inline size_t sample_scan_quoted2_(const char *p, size_t len, size_t off,
+                                          char quote) {
+  ++off;
+  while (off < len) {
+    if (p[off] == '\\' && off + 1u < len) {
+      off += 2u;
+      continue;
+    }
+    if (p[off] == quote) {
+      if (off + 1u < len && p[off + 1u] == quote) {
+        off += 2u;
+        continue;
+      }
+      return off + 1u;
+    }
+    ++off;
+  }
+  return off;
+}
+
+/* Quoted scan without backslash escapes (PasCard '...'/"..." lex_string and
+ * AdaBasic "..." treat backslashes literally, so a trailing '\' never
+ * escapes the closing quote). `doubled` enables the doubled-quote escape
+ * (PasCard '' inside '...', AdaBasic "" inside "..."). */
+static inline size_t sample_scan_quoted_nobs_(const char *p, size_t len,
+                                              size_t off, char quote,
+                                              bool doubled) {
+  ++off;
+  while (off < len) {
+    if (p[off] == quote) {
+      if (doubled && off + 1u < len && p[off + 1u] == quote) {
+        off += 2u;
+        continue;
+      }
+      return off + 1u;
+    }
+    ++off;
+  }
+  return off;
+}
+
+/* 5a. CABOL ------------------------------------------------------------ */
+static const char *const sample_cabol_extensions_[] = {".cabol", NULL};
+static const char *const sample_cabol_aliases_[] = {
+    BORLAND_SAMPLE_LANG_CABOL_ALIASES, NULL};
+
+static bool sample_cabol_is_ident_start_(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+static bool sample_cabol_is_ident_char_(char c) {
+  return sample_cabol_is_ident_start_(c) || (c >= '0' && c <= '9') ||
+         c == '_' || c == '-';
+}
+
+/* COBOL-85 keyword set from the committed CABOL lexer (uppercase tokens,
+ * matched case-insensitively); hyphenated identifiers per lexer.mll. */
+static const char *const sample_cabol_keywords_[] = {"IDENTIFICATION",
+                                                     "DIVISION",
+                                                     "CONTRACT-ID",
+                                                     "AUTHOR",
+                                                     "VERSION",
+                                                     "DATE-WRITTEN",
+                                                     "CONTRACT-HASH",
+                                                     "MINTING-POLICY-OF",
+                                                     "SCRIPT-PURPOSE",
+                                                     "SPENDING",
+                                                     "MINTING",
+                                                     "CERTIFYING",
+                                                     "REWARDING",
+                                                     "VOTING",
+                                                     "PROPOSING",
+                                                     "ENVIRONMENT",
+                                                     "CONFIGURATION",
+                                                     "SECTION",
+                                                     "COMPILER-TARGET",
+                                                     "SPECIAL-NAMES",
+                                                     "DECIMAL-POINT",
+                                                     "IS",
+                                                     "COMMA",
+                                                     "ON-CHAIN-IO",
+                                                     "REFERENCE-SCRIPT-CONTROL",
+                                                     "REFERENCE-INPUT-CONTROL",
+                                                     "SELECT",
+                                                     "ASSIGN",
+                                                     "TO",
+                                                     "SCRIPT-HASH",
+                                                     "KEY-HASH",
+                                                     "UTXO-REFERENCE",
+                                                     "REFERENCE-INPUT",
+                                                     "TX-INPUT",
+                                                     "DATA",
+                                                     "DATA-FIELD",
+                                                     "WORKING-STORAGE",
+                                                     "LEDGER-STORAGE",
+                                                     "WITNESS-STORAGE",
+                                                     "LINKAGE",
+                                                     "PICTURE",
+                                                     "PIC",
+                                                     "USAGE",
+                                                     "DISPLAY",
+                                                     "COMP-5",
+                                                     "BINARY",
+                                                     "OCTET-VECTOR",
+                                                     "COMPUTATIONAL-X",
+                                                     "ZK-FIELD-ELEMENT",
+                                                     "STAKE-CREDENTIAL",
+                                                     "REWARD-ADDRESS",
+                                                     "OCCURS",
+                                                     "TIMES",
+                                                     "INDEXED",
+                                                     "BY",
+                                                     "VALUE",
+                                                     "ZERO",
+                                                     "ZEROS",
+                                                     "ZEROES",
+                                                     "SPACE",
+                                                     "SPACES",
+                                                     "LOW-VALUE",
+                                                     "LOW-VALUES",
+                                                     "REDEFINES",
+                                                     "FIELD-INDEX",
+                                                     "VERIFICATION",
+                                                     "BLASTER",
+                                                     "THEOREM",
+                                                     "END-THEOREM",
+                                                     "ASSUME",
+                                                     "PARAMETER",
+                                                     "SCRIPT",
+                                                     "ACCEPTS",
+                                                     "THEN",
+                                                     "TRANSACTION",
+                                                     "PROCEDURE",
+                                                     "ENTRY-POINT",
+                                                     "IF",
+                                                     "ELSE",
+                                                     "ELSIF",
+                                                     "END-IF",
+                                                     "EVALUATE",
+                                                     "WHEN",
+                                                     "OTHER",
+                                                     "END-EVALUATE",
+                                                     "PERFORM",
+                                                     "VARYING",
+                                                     "FROM",
+                                                     "UNTIL",
+                                                     "END-PERFORM",
+                                                     "MAP-OF",
+                                                     "BYTESTRING",
+                                                     "INTEGER",
+                                                     "MATCHING",
+                                                     "CONSTR",
+                                                     "CONSTR-TAG",
+                                                     "EACH",
+                                                     "END-FOR",
+                                                     "EXIT",
+                                                     "EXIT-CIRCUIT",
+                                                     "CONTINUE",
+                                                     "CYCLE",
+                                                     "TEST",
+                                                     "MOVE",
+                                                     "CORRESPONDING",
+                                                     "CORR",
+                                                     "ADD",
+                                                     "SUBTRACT",
+                                                     "STRING",
+                                                     "UNSTRING",
+                                                     "DELIMITED",
+                                                     "INTO",
+                                                     "END-STRING",
+                                                     "END-UNSTRING",
+                                                     "SIZE",
+                                                     "POINTER",
+                                                     "SET",
+                                                     "COMPUTE",
+                                                     "INSPECT",
+                                                     "TALLYING",
+                                                     "LENGTH",
+                                                     "LENGTH-OF",
+                                                     "REPLACING",
+                                                     "LEADING",
+                                                     "FIRST",
+                                                     "FOR",
+                                                     "ANY",
+                                                     "ASSET",
+                                                     "OF",
+                                                     "VALIDATE",
+                                                     "SIGNATURE",
+                                                     "SIGNATURES",
+                                                     "TIME-RANGE",
+                                                     "AFTER",
+                                                     "BEFORE",
+                                                     "ASSERT",
+                                                     "CONTINUING",
+                                                     "OUTPUT",
+                                                     "COUNT",
+                                                     "HAS-VALUE",
+                                                     "HAS-DATUM",
+                                                     "WITH",
+                                                     "MATCHES",
+                                                     "MINTED-VALUE",
+                                                     "REJECT",
+                                                     "REJECT-TRANSACTION",
+                                                     "CODE",
+                                                     "GOBACK",
+                                                     "GO-BACK",
+                                                     "ACCEPT",
+                                                     "CALL",
+                                                     "USING",
+                                                     "RETURNING",
+                                                     "BECAUSE",
+                                                     "END",
+                                                     "CONTRACT",
+                                                     "NOT",
+                                                     "CONTAINS",
+                                                     "CONTAINING",
+                                                     "EQUAL",
+                                                     "LESS",
+                                                     "GREATER",
+                                                     "THAN",
+                                                     "IN",
+                                                     "AND",
+                                                     "OR",
+                                                     "TRUE",
+                                                     "FALSE",
+                                                     "FUNCTION",
+                                                     "ALL",
+                                                     "DISCLOSE",
+                                                     "DISCLOSURE",
+                                                     "THRU",
+                                                     "THROUGH",
+                                                     "WHERE",
+                                                     "ON",
+                                                     "ERROR",
+                                                     "END-ADD",
+                                                     "END-SUBTRACT",
+                                                     "END-COMPUTE",
+                                                     "MOD",
+                                                     "SEARCH",
+                                                     "END-SEARCH",
+                                                     "AT",
+                                                     "DATUM-FIELD",
+                                                     "LEAST",
+                                                     "TOTAL-QUANTITY",
+                                                     "ASSET-COUNT",
+                                                     "FILLER",
+                                                     "STOP",
+                                                     "RUN"};
+
+static bool sample_cabol_is_pic_char_(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+         (c >= '0' && c <= '9') || c == '(' || c == ')' || c == '+' ||
+         c == '-' || c == ',' || c == '$' || c == '*';
+}
+
+static size_t sample_cabol_lex_step_(const char *p, size_t len, size_t off,
+                                     bool first_nonblank, bool preceded_by_ws,
+                                     void *state,
+                                     TimuiBorlandSyntaxRole *role) {
+  unsigned char c = (unsigned char)p[off];
+  int *pic_pending = (int *)state;
+  (void)preceded_by_ws;
+  if (pic_pending && *pic_pending) {
+    *pic_pending = 0;
+    if (sample_cabol_is_pic_char_((char)c)) {
+      size_t end = off;
+      while (end < len) {
+        if (sample_cabol_is_pic_char_(p[end])) {
+          ++end;
+          continue;
+        }
+        if (p[end] == '.' && end + 1u < len &&
+            sample_cabol_is_pic_char_(p[end + 1u])) {
+          ++end;
+          continue;
+        }
+        break;
+      }
+      *role = TIMUI_BORLAND_SYNTAX_TYPE;
+      return end;
+    }
+  }
+  if (c == '*' && off + 1u < len && p[off + 1u] == '>') {
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return sample_scan_eol_(p, len, off);
+  }
+  /* lexer.mll: '/' is always DIVIDE, never a comment; only '*>' (anywhere)
+   * and '*' as first non-blank on a line start comments. */
+  if (first_nonblank && c == '*') {
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return sample_scan_eol_(p, len, off);
+  }
+  if ((c == 'x' || c == 'X') && off + 1u < len &&
+      (p[off + 1u] == '"' || p[off + 1u] == '\'')) {
+    *role = TIMUI_BORLAND_SYNTAX_STRING;
+    return sample_lex_quoted_(p, len, off + 1u, p[off + 1u]);
+  }
+  if (c == '"' || c == '\'') {
+    *role = TIMUI_BORLAND_SYNTAX_STRING;
+    return sample_lex_quoted_(p, len, off, (char)c);
+  }
+  if (c >= '0' && c <= '9') {
+    *role = TIMUI_BORLAND_SYNTAX_NUMBER;
+    return sample_lex_number_(p, len, off, "._");
+  }
+  if (sample_cabol_is_ident_start_((char)c)) {
+    size_t end =
+        sample_scan_ident_(p, len, off + 1u, sample_cabol_is_ident_char_);
+    if (sample_kw_imatch_(p + off, end - off, sample_cabol_keywords_,
+                          SAMPLE_ARRAY_LEN_(sample_cabol_keywords_))) {
+      *role = TIMUI_BORLAND_SYNTAX_KEYWORD;
+      if (pic_pending && (sample_imatch_at_(p + off, end - off, 0, "PIC") ||
+                          sample_imatch_at_(p + off, end - off, 0, "PICTURE")))
+        *pic_pending = 1;
+    }
+    return end;
+  }
+  return off;
+}
+
+static TimuiBorlandResult sample_syntax_cabol_(
+    const TimuiBorlandContext *ctx, const TimuiBorlandTextSnapshot *snap,
+    TimuiBorlandScratch *scratch, const TimuiBorlandDecoration **out_spans,
+    size_t *out_count) {
+  (void)ctx;
+  return sample_syntax_engine_(snap, scratch, out_spans, out_count,
+                               sample_cabol_lex_step_);
+}
+
+static size_t sample_cabol_outline_parse_(const TimuiBorlandTextSnapshot *snap,
+                                          SampleSymbol *out, size_t cap) {
+  size_t count = 0;
+  SampleLineIter it = {snap, 0, 0, 0, 0, 0, NULL};
+  while (sample_line_next_(&it, out, count, cap)) {
+    size_t p = it.indent, end;
+    if (p >= it.len)
+      continue;
+    if (it.line[p] == '*')
+      continue;
+    if (!sample_cabol_is_ident_start_(it.line[p]))
+      continue;
+    end = sample_scan_ident_(it.line, it.len, p + 1u,
+                             sample_cabol_is_ident_char_);
+    /* <NAME> DIVISION */
+    {
+      size_t q = sample_skip_ws_(it.line, it.len, end);
+      if (sample_imatch_at_(it.line, it.len, q, "DIVISION") &&
+          (q + 8u >= it.len || it.line[q + 8u] == ' ' ||
+           it.line[q + 8u] == '\t' || it.line[q + 8u] == '.')) {
+        sample_symbol_push_at_(out, &count, cap, &it, p, q + 8u - p, p,
+                               SAMPLE_SYM_HEADER);
+        continue;
+      }
+      /* <NAME> SECTION */
+      if (sample_imatch_at_(it.line, it.len, q, "SECTION") &&
+          (q + 7u >= it.len || it.line[q + 7u] == ' ' ||
+           it.line[q + 7u] == '\t' || it.line[q + 7u] == '.')) {
+        sample_symbol_push_at_(out, &count, cap, &it, p, end - p, p,
+                               SAMPLE_SYM_STRUCT);
+        continue;
+      }
+    }
+    /* Paragraph: NAME. alone on its line (optionally *> comment). */
+    if (end < it.len && it.line[end] == '.') {
+      size_t q = sample_skip_ws_(it.line, it.len, end + 1u);
+      if (q >= it.len ||
+          (it.line[q] == '*' && q + 1u < it.len && it.line[q + 1u] == '>') ||
+          it.line[q] == '*') {
+        if (!sample_symbol_is_dup_(out, count, it.line + p, end - p))
+          sample_symbol_push_at_(out, &count, cap, &it, p, end - p, p,
+                                 SAMPLE_SYM_FUNCTION);
+      }
+    }
+  }
+  return count;
+}
+
+static const SampleStdDoc sample_cabol_docs_[] = {
+    {"MOVE", "MOVE source TO target — Assign a value"},
+    {"COMPUTE", "COMPUTE target = expression — Arithmetic assignment"},
+    {"PERFORM", "PERFORM paragraph [THRU end-paragraph] — Invoke paragraphs"},
+    {"IF", "IF condition THEN ... END-IF — Conditional statement"},
+    {"EVALUATE", "EVALUATE subject WHEN ... END-EVALUATE — Case statement"},
+    {"CALL", "CALL \"name\" USING ... RETURNING ... — Invoke a subroutine"},
+    {"ACCEPT", "ACCEPT identifier — Read caller input"},
+    {"CONTRACT-ID", "CONTRACT-ID name — Contract identity header"}};
+
+/* Generic "<KEYWORD> <name>" outline for PasCard/AdaBasic headers. */
+static size_t sample_kw_outline_parse_(const TimuiBorlandTextSnapshot *snap,
+                                       SampleSymbol *out, size_t cap,
+                                       const SampleKwKind *table,
+                                       size_t table_len, bool (*is_start)(char),
+                                       bool (*is_char)(char)) {
+  size_t count = 0;
+  SampleLineIter it = {snap, 0, 0, 0, 0, 0, NULL};
+  while (sample_line_next_(&it, out, count, cap)) {
+    size_t p = it.indent, k;
+    if (p >= it.len)
+      continue;
+    for (k = 0; k < table_len; ++k) {
+      size_t kl = strlen(table[k].kw), q;
+      if (!sample_imatch_at_(it.line, it.len, p, table[k].kw))
+        continue;
+      q = p + kl;
+      if (q < it.len && it.line[q] != ' ' && it.line[q] != '\t' &&
+          it.line[q] != '(')
+        continue;
+      q = sample_skip_ws_(it.line, it.len, q);
+      sample_symbol_push_ident_(out, &count, cap, &it, q, p, table[k].kind,
+                                is_start, is_char);
+      break;
+    }
+  }
+  return count;
+}
+
+/* 5b. PasCard ---------------------------------------------------------- */
+static const char *const sample_pascard_extensions_[] = {".pascard", NULL};
+static const char *const sample_pascard_aliases_[] = {
+    BORLAND_SAMPLE_LANG_PASCARD_ALIASES, NULL};
+
+/* Wirthian Pascal keywords from the committed PasCard lexer. */
+static const char *const sample_pascard_keywords_[] = {
+    "program", "uses",      "plutus",
+    "params",  "var",       "begin",
+    "end",     "require",   "accept",
+    "reject",  "as",        "type",
+    "record",  "array",     "of",
+    "const",   "if",        "then",
+    "else",    "and",       "or",
+    "not",     "function",  "procedure",
+    "unit",    "interface", "implementation",
+    "purpose", "with",      "do",
+    "variant", "case",      "constr",
+    "list",    "primitive"};
+
+static size_t sample_pascard_lex_step_(const char *p, size_t len, size_t off,
+                                       bool first_nonblank, bool preceded_by_ws,
+                                       void *state,
+                                       TimuiBorlandSyntaxRole *role) {
+  unsigned char c = (unsigned char)p[off];
+  (void)first_nonblank;
+  (void)preceded_by_ws;
+  (void)state;
+  if (c == '/' && off + 1u < len && p[off + 1u] == '/') {
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return sample_scan_eol_(p, len, off);
+  }
+  if (c == '#') {
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return sample_scan_eol_(p, len, off);
+  }
+  if (c == '{' && off + 1u < len && p[off + 1u] == '$') {
+    size_t end = off + 2u;
+    while (end < len && p[end] != '}')
+      ++end;
+    if (end < len)
+      ++end;
+    *role = TIMUI_BORLAND_SYNTAX_PREPROC;
+    return end;
+  }
+  if (c == '{') {
+    size_t end = off + 1u;
+    while (end < len && p[end] != '}')
+      ++end;
+    if (end < len)
+      ++end;
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return end;
+  }
+  if (c == '(' && off + 1u < len && p[off + 1u] == '*') {
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return sample_scan_block2_(p, len, off, "*)");
+  }
+  if (c == '\'') {
+    *role = TIMUI_BORLAND_SYNTAX_STRING;
+    return sample_scan_quoted_nobs_(p, len, off, '\'', true);
+  }
+  if (c == '"') {
+    *role = TIMUI_BORLAND_SYNTAX_STRING;
+    return sample_scan_quoted_nobs_(p, len, off, '"', false);
+  }
+  if (c >= '0' && c <= '9') {
+    *role = TIMUI_BORLAND_SYNTAX_NUMBER;
+    return sample_lex_number_(p, len, off + 1u, "");
+  }
+  if (sample_intel_is_ident_start_((char)c)) {
+    size_t end =
+        sample_scan_ident_utf8_(p, len, off + 1u, sample_intel_is_ident_char_);
+    if (sample_kw_imatch_(p + off, end - off, sample_pascard_keywords_,
+                          SAMPLE_ARRAY_LEN_(sample_pascard_keywords_)))
+      *role = TIMUI_BORLAND_SYNTAX_KEYWORD;
+    return end;
+  }
+  return off;
+}
+
+static TimuiBorlandResult sample_syntax_pascard_(
+    const TimuiBorlandContext *ctx, const TimuiBorlandTextSnapshot *snap,
+    TimuiBorlandScratch *scratch, const TimuiBorlandDecoration **out_spans,
+    size_t *out_count) {
+  (void)ctx;
+  return sample_syntax_engine_(snap, scratch, out_spans, out_count,
+                               sample_pascard_lex_step_);
+}
+
+/* PasCard comment state carried across outline lines: 0 = code,
+ * 1 = inside {...}, 2 = inside (*...*). `//` and `#` end the line. */
+static bool sample_pascard_comment_scan_(const SampleLineIter *it, int *state) {
+  bool indent_commented = false;
+  size_t i = 0;
+  while (i < it->len) {
+    char c = it->line[i];
+    if (i == it->indent)
+      indent_commented = *state != 0;
+    if (*state == 1) {
+      if (c == '}')
+        *state = 0;
+      ++i;
+      continue;
+    }
+    if (*state == 2) {
+      if (c == '*' && i + 1u < it->len && it->line[i + 1u] == ')') {
+        *state = 0;
+        i += 2u;
+        continue;
+      }
+      ++i;
+      continue;
+    }
+    if ((c == '/' && i + 1u < it->len && it->line[i + 1u] == '/') || c == '#')
+      break;
+    if (c == '{') {
+      *state = 1;
+      ++i;
+      continue;
+    }
+    if (c == '(' && i + 1u < it->len && it->line[i + 1u] == '*') {
+      *state = 2;
+      i += 2u;
+      continue;
+    }
+    if (c == '\'') {
+      i = sample_scan_quoted_nobs_(it->line, it->len, i, '\'', true);
+      continue;
+    }
+    if (c == '"') {
+      i = sample_scan_quoted_nobs_(it->line, it->len, i, '"', false);
+      continue;
+    }
+    ++i;
+  }
+  return indent_commented;
+}
+
+static size_t
+sample_pascard_outline_parse_(const TimuiBorlandTextSnapshot *snap,
+                              SampleSymbol *out, size_t cap) {
+  static const SampleKwKind kPasCardDefs[] = {
+      {"program", SAMPLE_SYM_HEADER},
+      {"unit", SAMPLE_SYM_HEADER},
+      {"function", SAMPLE_SYM_FUNCTION},
+      {"procedure", SAMPLE_SYM_FUNCTION}};
+  size_t count = 0;
+  int comment_state = 0;
+  SampleLineIter it = {snap, 0, 0, 0, 0, 0, NULL};
+  while (sample_line_next_(&it, out, count, cap)) {
+    size_t p = it.indent, k;
+    bool commented = sample_pascard_comment_scan_(&it, &comment_state);
+    if (commented || p >= it.len)
+      continue;
+    for (k = 0; k < SAMPLE_ARRAY_LEN_(kPasCardDefs); ++k) {
+      size_t kl = strlen(kPasCardDefs[k].kw), q;
+      if (!sample_imatch_at_(it.line, it.len, p, kPasCardDefs[k].kw))
+        continue;
+      q = p + kl;
+      if (q < it.len && it.line[q] != ' ' && it.line[q] != '\t' &&
+          it.line[q] != '(')
+        continue;
+      q = sample_skip_ws_(it.line, it.len, q);
+      sample_symbol_push_ident_(
+          out, &count, cap, &it, q, p, kPasCardDefs[k].kind,
+          sample_intel_is_ident_start_, sample_intel_is_ident_char_);
+      break;
+    }
+  }
+  return count;
+}
+
+static const SampleStdDoc sample_pascard_docs_[] = {
+    {"require", "require condition — Assert a precondition"},
+    {"accept", "accept — Accept the transaction"},
+    {"reject", "reject — Reject the transaction"},
+    {"plutus", "plutus — Plutus builtin namespace"},
+    {"constr", "constr(tag, fields) — Construct Plutus data"}};
+
+/* 5c. AdaBasic --------------------------------------------------------- */
+static const char *const sample_adabasic_extensions_[] = {".abas", NULL};
+static const char *const sample_adabasic_aliases_[] = {
+    BORLAND_SAMPLE_LANG_ADABASIC_ALIASES, NULL};
+
+/* Structured QuickBASIC/Classic VB reserved words from the committed
+ * AdaBasic syntax tables. SQL/LINQ words (FROM/WHERE/JOIN/GROUP/ORDER/
+ * HAVING) and GOTO/GOSUB are deliberately absent: the AdaBasic lexer
+ * refuses them, and SELECT is present only as SELECT CASE. */
+static const char *const sample_adabasic_keywords_[] = {
+    "program",     "contract", "target", "validator", "parameter", "dim",
+    "let",         "const",    "if",     "then",      "else",      "elseif",
+    "end",         "select",   "case",   "for",       "each",      "in",
+    "transaction", "outputs",  "up",     "sum",       "into",      "next",
+    "function",    "sub",      "return", "require",   "accept",    "reject",
+    "as",          "to",       "step",   "purpose",   "type",      "is",
+    "enum",        "record",   "constr", "list",      "of",        "max",
+    "context",     "with",     "match",  "when",      "true",      "false",
+    "and",         "or",       "not",    "option",    "call",      "mod"};
+
+static size_t sample_adabasic_lex_step_(const char *p, size_t len, size_t off,
+                                        bool first_nonblank,
+                                        bool preceded_by_ws, void *state,
+                                        TimuiBorlandSyntaxRole *role) {
+  unsigned char c = (unsigned char)p[off];
+  (void)preceded_by_ws;
+  (void)state;
+  if (c == '\'') {
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return sample_scan_eol_(p, len, off);
+  }
+  if (first_nonblank && sample_imatch_at_(p, len, off, "REM") &&
+      (off + 3u >= len || p[off + 3u] == ' ' || p[off + 3u] == '\t' ||
+       p[off + 3u] == '\n' || p[off + 3u] == '\r')) {
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return sample_scan_eol_(p, len, off);
+  }
+  if (c == '"') {
+    *role = TIMUI_BORLAND_SYNTAX_STRING;
+    return sample_scan_quoted_nobs_(p, len, off, '"', true);
+  }
+  if (c >= '0' && c <= '9') {
+    *role = TIMUI_BORLAND_SYNTAX_NUMBER;
+    return sample_lex_number_(p, len, off + 1u, "");
+  }
+  if (sample_intel_is_ident_start_((char)c)) {
+    size_t end =
+        sample_scan_ident_utf8_(p, len, off + 1u, sample_intel_is_ident_char_);
+    if (sample_kw_imatch_(p + off, end - off, sample_adabasic_keywords_,
+                          SAMPLE_ARRAY_LEN_(sample_adabasic_keywords_)))
+      *role = TIMUI_BORLAND_SYNTAX_KEYWORD;
+    return end;
+  }
+  return off;
+}
+
+static TimuiBorlandResult sample_syntax_adabasic_(
+    const TimuiBorlandContext *ctx, const TimuiBorlandTextSnapshot *snap,
+    TimuiBorlandScratch *scratch, const TimuiBorlandDecoration **out_spans,
+    size_t *out_count) {
+  (void)ctx;
+  return sample_syntax_engine_(snap, scratch, out_spans, out_count,
+                               sample_adabasic_lex_step_);
+}
+
+static size_t
+sample_adabasic_outline_parse_(const TimuiBorlandTextSnapshot *snap,
+                               SampleSymbol *out, size_t cap) {
+  static const SampleKwKind kAdaBasicDefs[] = {
+      {"contract", SAMPLE_SYM_HEADER},   {"validator", SAMPLE_SYM_HEADER},
+      {"function", SAMPLE_SYM_FUNCTION}, {"sub", SAMPLE_SYM_FUNCTION},
+      {"type", SAMPLE_SYM_STRUCT},       {"enum", SAMPLE_SYM_ENUM}};
+  return sample_kw_outline_parse_(
+      snap, out, cap, kAdaBasicDefs, SAMPLE_ARRAY_LEN_(kAdaBasicDefs),
+      sample_intel_is_ident_start_, sample_intel_is_ident_char_);
+}
+
+static const SampleStdDoc sample_adabasic_docs_[] = {
+    {"require", "REQUIRE condition — Reject when condition is false"},
+    {"accept", "ACCEPT — Accept the transaction"},
+    {"reject", "REJECT \"why\" — Reject with a reason"},
+    {"dim", "DIM x AS T = value — Declare a typed local"},
+    {"select", "SELECT CASE x ... END SELECT — Structured case"},
+    {"contract", "CONTRACT Name TARGET plutus-v3 — Contract header"}};
+
+/* 5d. CardaLog --------------------------------------------------------- */
+static const char *const sample_cardalog_extensions_[] = {".clog", NULL};
+static const char *const sample_cardalog_aliases_[] = {
+    BORLAND_SAMPLE_LANG_CARDALOG_ALIASES, NULL};
+
+/* Edinburgh/ISO Prolog atoms; CardaLog adds its ledger vocabulary as
+ * builtin docs below (cardalog_vocab.ml), not as reserved words. */
+static const char *const sample_cardalog_keywords_[] = {
+    "module", "use_module", "dynamic", "discontiguous", "multifile", "is",
+    "mod",    "div",        "rem",     "true",          "fail",      "false",
+    "halt",   "repeat",     "findall", "bagof",         "setof",     "maplist",
+    "member", "append",     "length",  "write",         "writeln",   "format",
+    "nl",     "consult",    "trace",   "spy",           "nospy",     "just",
+    "nothing"};
+
+static size_t sample_cardalog_lex_step_(const char *p, size_t len, size_t off,
+                                        bool first_nonblank,
+                                        bool preceded_by_ws, void *state,
+                                        TimuiBorlandSyntaxRole *role) {
+  unsigned char c = (unsigned char)p[off];
+  (void)first_nonblank;
+  (void)preceded_by_ws;
+  (void)state;
+  if (c == '%') {
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return sample_scan_eol_(p, len, off);
+  }
+  if (c == '/' && off + 1u < len && p[off + 1u] == '*') {
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return sample_scan_block2_(p, len, off, "*/");
+  }
+  if (c == '\'') {
+    *role = TIMUI_BORLAND_SYNTAX_STRING;
+    return sample_scan_quoted2_(p, len, off, '\'');
+  }
+  if (c == '"') {
+    *role = TIMUI_BORLAND_SYNTAX_STRING;
+    return sample_scan_quoted2_(p, len, off, '"');
+  }
+  if ((c == ':' || c == '?') && off + 1u < len && p[off + 1u] == '-') {
+    *role = TIMUI_BORLAND_SYNTAX_PREPROC;
+    return off + 2u;
+  }
+  if (c >= '0' && c <= '9') {
+    *role = TIMUI_BORLAND_SYNTAX_NUMBER;
+    if (c == '0' && off + 1u < len &&
+        (p[off + 1u] == 'x' || p[off + 1u] == 'X'))
+      return sample_lex_number_(p, len, off + 2u, "abcdefABCDEF");
+    return sample_lex_number_(p, len, off + 1u, "_");
+  }
+  if ((c >= 'A' && c <= 'Z') || c == '_') {
+    *role = TIMUI_BORLAND_SYNTAX_TYPE;
+    return sample_scan_ident_utf8_(p, len, off + 1u,
+                                   sample_intel_is_ident_char_);
+  }
+  if (c >= 'a' && c <= 'z') {
+    size_t end =
+        sample_scan_ident_utf8_(p, len, off + 1u, sample_intel_is_ident_char_);
+    if (sample_kw_match_(p + off, end - off, sample_cardalog_keywords_,
+                         SAMPLE_ARRAY_LEN_(sample_cardalog_keywords_)))
+      *role = TIMUI_BORLAND_SYNTAX_KEYWORD;
+    return end;
+  }
+  return off;
+}
+
+static TimuiBorlandResult sample_syntax_cardalog_(
+    const TimuiBorlandContext *ctx, const TimuiBorlandTextSnapshot *snap,
+    TimuiBorlandScratch *scratch, const TimuiBorlandDecoration **out_spans,
+    size_t *out_count) {
+  (void)ctx;
+  return sample_syntax_engine_(snap, scratch, out_spans, out_count,
+                               sample_cardalog_lex_step_);
+}
+
+/* Builtin signatures from cardalog_vocab.ml:- use_module(cardano_plutus_v3). */
+static const SampleStdDoc sample_cardalog_docs_[] = {
+    {"tx_signed_by", "tx_signed_by(+Tx, +Input) — Tx is signed by input pkh"},
+    {"tx_validity", "tx_validity(+Tx, ?Range) — Raw validity interval"},
+    {"tx_input", "tx_input(+Tx, ?Idx, ?TxId, ?Index) — Enumerate inputs"},
+    {"tx_output", "tx_output(+Tx, ?Idx, ?Output) — Enumerate outputs"},
+    {"tx_fee", "tx_fee(+Tx, ?Fee) — Transaction fee"},
+    {"tx_mint", "tx_mint(+Tx, ?Idx, ?Policy, ?Name, ?Qty) — Mint entries"},
+    {"out_lovelace", "out_lovelace(+Output, ?Lovelace) — Output lovelace"},
+    {"out_asset", "out_asset(+Output, +Policy, +Name, ?Qty) — Asset quantity"},
+    {"out_pkh", "out_pkh(+Output, ?Pkh) — Payment key hash of output"},
+    {"out_script_hash", "out_script_hash(+Output, ?Hash) — Script hash"},
+    {"own_script_hash", "own_script_hash(+Tx, +Ctx, ?Hash) — Own script hash"},
+    {"decode_data", "decode_data(+Raw, ?Pattern) — Decode typed pattern"},
+    {"sha2_256", "sha2_256(+Input, -Digest) — SHA-2-256 digest"},
+    {"blake2b_256", "blake2b_256(+Input, -Digest) — BLAKE2b-256 digest"},
+    {"verify_ed25519", "verify_ed25519(+Key, +Msg, +Sig) — Ed25519 check"},
+    {"append_bytes", "append_bytes(+A, +B, -Out) — Concatenate bytes"},
+    {"slice_bytes", "slice_bytes(+In, +Start, +Len, -Out) — Byte slice"},
+    {"byte_length", "byte_length(+In, -Len) — Byte string length"},
+    {"member", "member(?Elem, ?List) — True if Elem is a member of List"},
+    {"append", "append(?L1, ?L2, ?L1AndL2) — Concatenate lists"}};
+
+/* 5e. Karda ------------------------------------------------------------ */
+static const char *const sample_karda_extensions_[] = {".karda", NULL};
+static const char *const sample_karda_aliases_[] = {
+    BORLAND_SAMPLE_LANG_KARDA_ALIASES, NULL};
+
+/* Karda has NO keywords: verbs/adverbs highlight as KEYWORD, names stay
+ * PLAIN. The hard-banned SQL/q words (select/from/where/by/group/order/
+ * join/table/row/schema/in) are names here and must never highlight. */
+static const char *const sample_karda_keywords_[1] = {NULL};
+
+static bool sample_karda_is_verb_char_(char c) {
+  return c != '\0' && strchr("+-*%&|<>=~!@.?#_,^$", c) != NULL;
+}
+
+static size_t sample_karda_lex_step_(const char *p, size_t len, size_t off,
+                                     bool first_nonblank, bool preceded_by_ws,
+                                     void *state,
+                                     TimuiBorlandSyntaxRole *role) {
+  unsigned char c = (unsigned char)p[off];
+  (void)first_nonblank;
+  (void)state;
+  if (c == '/' && preceded_by_ws) {
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return sample_scan_eol_(p, len, off);
+  }
+  if (c == '"') {
+    *role = TIMUI_BORLAND_SYNTAX_STRING;
+    return sample_lex_quoted_(p, len, off, '"');
+  }
+  if (c == '`') {
+    size_t end = off;
+    while (end < len && p[end] == '`') {
+      ++end;
+      while (end < len && sample_intel_is_ident_char_(p[end]))
+        ++end;
+    }
+    *role = TIMUI_BORLAND_SYNTAX_STRING;
+    return end;
+  }
+  if (c == '-' && off + 1u < len && p[off + 1u] >= '0' && p[off + 1u] <= '9' &&
+      (off == 0 ||
+       strchr(" \t\r\n([{:;,+-*%&|<>=~!@.?#_,^$", p[off - 1u]) != NULL)) {
+    *role = TIMUI_BORLAND_SYNTAX_NUMBER;
+    return sample_lex_number_(p, len, off + 2u, "");
+  }
+  if (c >= '0' && c <= '9') {
+    *role = TIMUI_BORLAND_SYNTAX_NUMBER;
+    if (c == '0' && off + 1u < len &&
+        (p[off + 1u] == 'x' || p[off + 1u] == 'X'))
+      return sample_lex_number_(p, len, off + 2u, "abcdefABCDEF");
+    if ((c == '0' || c == '1') && off + 1u < len && p[off + 1u] == 'b' &&
+        (off + 2u >= len || !sample_intel_is_ident_char_(p[off + 2u])))
+      return off + 2u;
+    return sample_lex_number_(p, len, off + 1u, "");
+  }
+  if (sample_intel_is_ident_start_((char)c) &&
+      !(c == '_' &&
+        (off + 1u >= len || !sample_intel_is_ident_char_(p[off + 1u])))) {
+    size_t end = off;
+    for (;;) {
+      end = sample_scan_ident_(p, len, end, sample_intel_is_ident_char_);
+      if (end + 1u < len && p[end] == '.' &&
+          sample_intel_is_ident_start_(p[end + 1u])) {
+        ++end;
+        continue;
+      }
+      break;
+    }
+    return end; /* PLAIN: names, including banned SQL/q words. */
+  }
+  if (c == '/' || c == '\\' || c == '\'') {
+    *role = TIMUI_BORLAND_SYNTAX_KEYWORD;
+    return off + 1u;
+  }
+  if (off + 1u < len && ((p[off] == '<' && p[off + 1u] == '=') ||
+                         (p[off] == '>' && p[off + 1u] == '=') ||
+                         (p[off] == '<' && p[off + 1u] == '>'))) {
+    *role = TIMUI_BORLAND_SYNTAX_KEYWORD;
+    return off + 2u;
+  }
+  if (sample_karda_is_verb_char_((char)c)) {
+    *role = TIMUI_BORLAND_SYNTAX_KEYWORD;
+    return off + 1u;
+  }
+  return off;
+}
+
+static TimuiBorlandResult sample_syntax_karda_(
+    const TimuiBorlandContext *ctx, const TimuiBorlandTextSnapshot *snap,
+    TimuiBorlandScratch *scratch, const TimuiBorlandDecoration **out_spans,
+    size_t *out_count) {
+  (void)ctx;
+  return sample_syntax_engine_(snap, scratch, out_spans, out_count,
+                               sample_karda_lex_step_);
+}
+
+static size_t sample_karda_outline_parse_(const TimuiBorlandTextSnapshot *snap,
+                                          SampleSymbol *out, size_t cap) {
+  size_t count = 0;
+  SampleLineIter it = {snap, 0, 0, 0, 0, 0, NULL};
+  while (sample_line_next_(&it, out, count, cap)) {
+    size_t end, q;
+    if (it.indent > 0 || it.len == 0 ||
+        !sample_intel_is_ident_start_(it.line[0]))
+      continue;
+    end = sample_scan_ident_(it.line, it.len, 0, sample_intel_is_ident_char_);
+    q = sample_skip_ws_(it.line, it.len, end);
+    if (q < it.len && it.line[q] == ':' &&
+        !(q + 1u < it.len && it.line[q + 1u] == '=')) {
+      if (!sample_symbol_is_dup_(out, count, it.line, end))
+        sample_symbol_push_at_(out, &count, cap, &it, 0, end, 0,
+                               SAMPLE_SYM_FUNCTION);
+    }
+  }
+  return count;
+}
+
+static const SampleStdDoc sample_karda_docs_[] = {
+    {"+", "x+y / +xs — Add / sum-reduce"},
+    {"#", "#xs — Count"},
+    {"?", "xs ? x — Find index (membership via `#`)"},
+    {"@", "xs @ i — At / index"},
+    {"%", "%[n] — Take n (dyadic)"}};
+
+/* 5f. Family profiles -------------------------------------------------- */
+static const SampleLanguageProfile sample_language_cabol_ =
+    SAMPLE_LANG_PROFILE_("CABOL", "cabol", "cabol-lsp", "CABOL", "cabol",
+                         "CABOLFLAGS", NULL, sample_cabol_extensions_,
+                         sample_cabol_aliases_, sample_cabol_is_ident_start_,
+                         sample_cabol_is_ident_char_, sample_syntax_cabol_,
+                         sample_cabol_outline_parse_, sample_cabol_docs_,
+                         sample_cabol_keywords_, "#cabol", "compile", ".uplc",
+                         "run", "check", "CABOL_LSP", "CABOL_DAP", "cabol-dap");
+
+static const SampleLanguageProfile sample_language_pascard_ =
+    SAMPLE_LANG_PROFILE_(
+        "PasCard", "pascard", "cabol-lsp", "PASCARD", "pascard", "PASCARDFLAGS",
+        NULL, sample_pascard_extensions_, sample_pascard_aliases_,
+        sample_intel_is_ident_start_, sample_intel_is_ident_char_,
+        sample_syntax_pascard_, sample_pascard_outline_parse_,
+        sample_pascard_docs_, sample_pascard_keywords_, "#pascard", "compile",
+        ".uplc", "run", "check", "PASCARD_LSP", "PASCARD_DAP", "cabol-dap");
+
+static const SampleLanguageProfile sample_language_adabasic_ =
+    SAMPLE_LANG_PROFILE_(
+        "AdaBasic", "adabasic", "cabol-lsp", "ADABASIC", "adabasic",
+        "ADABASICFLAGS", NULL, sample_adabasic_extensions_,
+        sample_adabasic_aliases_, sample_intel_is_ident_start_,
+        sample_intel_is_ident_char_, sample_syntax_adabasic_,
+        sample_adabasic_outline_parse_, sample_adabasic_docs_,
+        sample_adabasic_keywords_, "#adabasic", "compile", ".uplc", "run",
+        "check", "ADABASIC_LSP", "ADABASIC_DAP", "cabol-dap");
+
+static const SampleLanguageProfile sample_language_cardalog_ =
+    SAMPLE_LANG_PROFILE_(
+        "CardaLog", "cardalog", "cabol-lsp", "CARDALOG", "cardalog",
+        "CARDALOGFLAGS", NULL, sample_cardalog_extensions_,
+        sample_cardalog_aliases_, sample_intel_is_ident_start_,
+        sample_intel_is_ident_char_, sample_syntax_cardalog_,
+        sample_prolog_outline_parse_, sample_cardalog_docs_,
+        sample_cardalog_keywords_, "#cardalog", "compile", ".uplc", "run",
+        "check", "CARDALOG_LSP", "CARDALOG_DAP", "cabol-dap");
+
+static const SampleLanguageProfile sample_language_karda_ =
+    SAMPLE_LANG_PROFILE_("Karda", "karda", "cabol-lsp", "KARDA", "karda",
+                         "KARDAFLAGS", NULL, sample_karda_extensions_,
+                         sample_karda_aliases_, sample_intel_is_ident_start_,
+                         sample_intel_is_ident_char_, sample_syntax_karda_,
+                         sample_karda_outline_parse_, sample_karda_docs_,
+                         sample_karda_keywords_, "#karda", "compile", ".uplc",
+                         "run", "check", "KARDA_LSP", "KARDA_DAP", "cabol-dap");
+
+/* =========================================================================
+ * 6. WORKBENCH PROFILES & LANGUAGE RESOLVER
  * ========================================================================= */
 
 /* Default turbo_c language set; Haskell requires explicit --lang haskell. */
@@ -910,8 +2024,11 @@ static const SampleLanguageProfile *const sample_turbo_c_languages_[] = {
     &sample_language_c11_, &sample_language_scheme_, &sample_language_prolog_};
 
 static const SampleLanguageProfile *const sample_all_languages_[] = {
-    &sample_language_c11_, &sample_language_haskell_, &sample_language_scheme_,
-    &sample_language_prolog_};
+    &sample_language_c11_,      &sample_language_haskell_,
+    &sample_language_scheme_,   &sample_language_prolog_,
+    &sample_language_cabol_,    &sample_language_pascard_,
+    &sample_language_adabasic_, &sample_language_cardalog_,
+    &sample_language_karda_};
 
 #define SAMPLE_TURBO_PROFILE_(prog, name, file, langs, nlangs, def_lang)       \
   {(prog),                                                                     \
@@ -955,6 +2072,37 @@ static const SampleWorkbenchProfile sample_profile_prolog_ =
                           &sample_all_languages_[3], 1u,
                           &sample_language_prolog_);
 
+/* Branded CABOL-family editions. Explicit literals (not the spaced
+ * SAMPLE_TURBO_PROFILE_ format) so the exact names TurboCABOL /
+ * TurboPasCard / TurboAdaBasic / TurboCardaLog / TurboKarda appear in
+ * the title bar, About dialog, and Help. */
+#define SAMPLE_BRANDED_PROFILE_(prog, brand, file, idx, lang)                  \
+  {(prog),       (brand), "About " brand,                                      \
+   brand " IDE", (file),  &sample_all_languages_[idx],                         \
+   1u,           (lang),  true}
+
+static const SampleWorkbenchProfile sample_profile_cabol_ =
+    SAMPLE_BRANDED_PROFILE_("turbo_cabol", "TurboCABOL", "new.cabol", 4u,
+                            &sample_language_cabol_);
+
+static const SampleWorkbenchProfile sample_profile_pascard_ =
+    SAMPLE_BRANDED_PROFILE_("turbo_pascard", "TurboPasCard", "new.pascard", 5u,
+                            &sample_language_pascard_);
+
+static const SampleWorkbenchProfile sample_profile_adabasic_ =
+    SAMPLE_BRANDED_PROFILE_("turbo_adabasic", "TurboAdaBasic", "new.abas", 6u,
+                            &sample_language_adabasic_);
+
+static const SampleWorkbenchProfile sample_profile_cardalog_ =
+    SAMPLE_BRANDED_PROFILE_("turbo_cardalog", "TurboCardaLog", "new.clog", 7u,
+                            &sample_language_cardalog_);
+
+static const SampleWorkbenchProfile sample_profile_karda_ =
+    SAMPLE_BRANDED_PROFILE_("turbo_karda", "TurboKarda", "new.karda", 8u,
+                            &sample_language_karda_);
+
+#undef SAMPLE_BRANDED_PROFILE_
+
 #undef SAMPLE_TURBO_PROFILE_
 #undef SAMPLE_LANG_PROFILE_
 
@@ -990,8 +2138,11 @@ sample_language_by_name_(const char *name) {
 }
 
 static const SampleWorkbenchProfile *const sample_tool_profiles_[] = {
-    &sample_profile_turbo_c_, &sample_profile_haskell_, &sample_profile_scheme_,
-    &sample_profile_prolog_};
+    &sample_profile_turbo_c_,  &sample_profile_haskell_,
+    &sample_profile_scheme_,   &sample_profile_prolog_,
+    &sample_profile_cabol_,    &sample_profile_pascard_,
+    &sample_profile_adabasic_, &sample_profile_cardalog_,
+    &sample_profile_karda_};
 
 static inline const SampleWorkbenchProfile *
 sample_workbench_profile_for_lang_(const SampleWorkbenchProfile *base,
@@ -1004,6 +2155,57 @@ sample_workbench_profile_for_lang_(const SampleWorkbenchProfile *base,
       return sample_tool_profiles_[i];
   }
   return base;
+}
+
+/* Branded-edition dispatch on basename(argv[0]) (case-insensitive, optional
+ * `.exe` suffix): turbo_cabol/turbocabol, turbo_pascard/turbopascard,
+ * turbo_adabasic/turboadabasic, turbo_cardalog/turbocardalog,
+ * turbo_karda/turbokarda launch their branded profile; anything else
+ * (including NULL/empty) falls back to Turbo C. */
+static inline bool sample_argv0_name_eq_(const char *base, size_t base_len,
+                                         const char *name) {
+  size_t j;
+  if (strlen(name) != base_len)
+    return false;
+  for (j = 0; j < base_len; ++j) {
+    char ca = base[j], cb = name[j];
+    if (ca >= 'A' && ca <= 'Z')
+      ca = (char)(ca - 'A' + 'a');
+    if (cb >= 'A' && cb <= 'Z')
+      cb = (char)(cb - 'A' + 'a');
+    if (ca != cb)
+      return false;
+  }
+  return true;
+}
+
+static inline const SampleWorkbenchProfile *
+sample_workbench_profile_for_argv0_(const char *a0) {
+  static const struct {
+    const char *name;
+    const SampleWorkbenchProfile *profile;
+  } kEditions[] = {{"turbo_cabol", &sample_profile_cabol_},
+                   {"turbocabol", &sample_profile_cabol_},
+                   {"turbo_pascard", &sample_profile_pascard_},
+                   {"turbopascard", &sample_profile_pascard_},
+                   {"turbo_adabasic", &sample_profile_adabasic_},
+                   {"turboadabasic", &sample_profile_adabasic_},
+                   {"turbo_cardalog", &sample_profile_cardalog_},
+                   {"turbocardalog", &sample_profile_cardalog_},
+                   {"turbo_karda", &sample_profile_karda_},
+                   {"turbokarda", &sample_profile_karda_}};
+  const char *base = a0 ? strrchr(a0, '/') : NULL;
+  size_t i, base_len;
+  base = base ? base + 1 : a0;
+  if (!base || !base[0])
+    return &sample_profile_turbo_c_;
+  base_len = strlen(base);
+  if (base_len > 4u && sample_argv0_name_eq_(base + base_len - 4u, 4u, ".exe"))
+    base_len -= 4u;
+  for (i = 0; i < sizeof kEditions / sizeof kEditions[0]; ++i)
+    if (sample_argv0_name_eq_(base, base_len, kEditions[i].name))
+      return kEditions[i].profile;
+  return &sample_profile_turbo_c_;
 }
 
 static inline const SampleLanguageProfile *
@@ -1043,6 +2245,91 @@ sample_lang_irc_channel_(const SampleLanguageProfile *lang) {
 static inline const char *
 sample_lang_cflags_(const SampleLanguageProfile *lang) {
   return (lang && lang->cflags_env) ? getenv(lang->cflags_env) : NULL;
+}
+
+/* Resolved LSP server binary: the profile's env override (e.g. CABOL_LSP,
+ * PASCARD_LSP, ADABASIC_LSP, CARDALOG_LSP, KARDA_LSP) wins when set and
+ * non-empty, then the shared CABOL_LSP fallback for the unified
+ * cabol-lsp family profiles, otherwise the static bin. NULL means LSP is
+ * cleanly disabled and intelligence degrades to local
+ * outline/keyword/doc completion. */
+static inline const char *
+sample_lang_lsp_bin_(const SampleLanguageProfile *lang) {
+  const char *env_bin;
+  if (!lang)
+    return NULL;
+  if (lang->lsp_server_env) {
+    env_bin = getenv(lang->lsp_server_env);
+    if (env_bin && env_bin[0])
+      return env_bin;
+    if (strcmp(lang->lsp_server_env, "CABOL_LSP")) {
+      env_bin = getenv("CABOL_LSP");
+      if (env_bin && env_bin[0])
+        return env_bin;
+    }
+  }
+  return lang->lsp_server_bin;
+}
+
+/* Resolved DAP adapter binary: the profile's env override (e.g.
+ * CABOL_DAP, PASCARD_DAP, ADABASIC_DAP, CARDALOG_DAP, KARDA_DAP) wins
+ * when set and non-empty, then the shared CABOL_DAP fallback, otherwise
+ * the static bin (cabol-dap for the whole CABOL family). This is
+ * separate from the legacy debugger_bin (lldb, C only): family profiles
+ * keep debugger_bin NULL so C debug behavior is unchanged. */
+static inline const char *
+sample_lang_dap_adapter_(const SampleLanguageProfile *lang) {
+  const char *env_bin;
+  if (!lang)
+    return NULL;
+  if (lang->dap_adapter_env) {
+    env_bin = getenv(lang->dap_adapter_env);
+    if (env_bin && env_bin[0])
+      return env_bin;
+    if (strcmp(lang->dap_adapter_env, "CABOL_DAP")) {
+      env_bin = getenv("CABOL_DAP");
+      if (env_bin && env_bin[0])
+        return env_bin;
+    }
+  }
+  return lang->dap_adapter_bin;
+}
+
+/* Compile output path: verb languages write `<stem><compile_out_ext>`
+ * (e.g. foo.cabol -> foo.uplc); legacy languages keep `<path>.out`. */
+static inline bool
+sample_compile_output_path_(const SampleLanguageProfile *lang, const char *path,
+                            char *out, size_t cap) {
+  int n;
+  if (!path || !out || !cap)
+    return false;
+  if (lang && lang->compile_verb && lang->compile_out_ext) {
+    const char *dot = strrchr(path, '.');
+    const char *slash = strrchr(path, '/');
+    size_t stem_len = (dot && dot != path && (!slash || dot > slash))
+                          ? (size_t)(dot - path)
+                          : strlen(path);
+    n = snprintf(out, cap, "%.*s%s", (int)stem_len, path,
+                 lang->compile_out_ext);
+    /* Never overwrite the source: `contract.uplc` opened with `--lang
+     * cabol` stems to `contract` + `.uplc` == the source path itself, so
+     * fall back to appending the extension to the full path. */
+    if (n >= 0 && (size_t)n < cap && !strcmp(out, path))
+      n = snprintf(out, cap, "%s%s", path, lang->compile_out_ext);
+  } else {
+    n = snprintf(out, cap, "%s.out", path);
+  }
+  return n >= 0 && (size_t)n < cap;
+}
+
+/* Ctrl-F9 refusal for verb languages without a run/eval route. */
+static inline void
+sample_run_unavailable_message_(const SampleLanguageProfile *lang, char *out,
+                                size_t cap) {
+  if (!out || !cap)
+    return;
+  (void)snprintf(out, cap, "Run: no eval route for %s; use Make (F9)",
+                 lang && lang->name ? lang->name : "language");
 }
 
 #undef SAMPLE_KW_MATCH_

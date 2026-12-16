@@ -20,7 +20,11 @@ int main(void) {
 }
 #else
 #include "borland_sample.h"
+/* Branded-edition dispatch lives in sample_workbench_profile_for_argv0_
+ * (borland_sample_languages.h) so regression tests can pin it directly. */
 int main(int argc, char **argv) {
-  return borland_sample_run_profile(argc, argv, &sample_profile_turbo_c_);
+  return borland_sample_run_profile(
+      argc, argv,
+      sample_workbench_profile_for_argv0_(argc > 0 ? argv[0] : NULL));
 }
 #endif

@@ -136,6 +136,26 @@ typedef struct SampleLanguageProfile {
   const char *const *keywords;
   size_t keyword_count;
   const char *irc_channel;
+  /* Tool-verb dispatch. NULL compile_verb keeps the legacy C path
+   * (`<cc> [flags] FILE -o FILE.out`); the CABOL family sets "compile"
+   * with compile_out_ext ".uplc". run_verb NULL means Ctrl-F9 shows a
+   * "no eval route" status instead of a terminal handoff. */
+  const char *compile_verb;
+  const char *compile_out_ext;
+  const char *run_verb;
+  const char *check_verb;
+  /* LSP readiness: lsp_server_bin may be NULL when lsp_server_env names
+   * an env var that, when set, activates the server; unset stays local.
+   * The CABOL family (v0.4.0) shares the unified `cabol-lsp` bin with
+   * per-language env overrides and a CABOL_LSP shared fallback (see
+   * sample_lang_lsp_bin_). */
+  const char *lsp_server_env;
+  /* DAP adapter slots: the CABOL family shares `cabol-dap` with
+   * per-language env overrides and a CABOL_DAP shared fallback (see
+   * sample_lang_dap_adapter_). debugger_bin stays NULL for the family
+   * so the legacy C `lldb` path is untouched. */
+  const char *dap_adapter_env;
+  const char *dap_adapter_bin;
 } SampleLanguageProfile;
 typedef struct SampleWorkbenchProfile {
   const char *prog_name;
@@ -1752,24 +1772,24 @@ static int borland_sample_run_profile(int argc, char **argv,
     const SampleLanguageProfile *dl = active_prof->default_language
                                           ? active_prof->default_language
                                           : &sample_language_c11_;
-    printf(
-        "%s [PATH] [--ascii] [--read-only] [--frames N]\n"
-        "  --keys borland|emacs selects editing keys (default borland).\n"
-        "  --lang c|haskell|scheme|prolog selects language syntax and tools.\n"
-        "  --demo PATH edits, undoes, saves, reopens and closes the "
-        "selected file.\n"
-        "  --frames N captures bounded interactive frames without scripted "
-        "edits.\n"
-        "  --read-only disables file edits, Save and Compile; app dialogs "
-        "remain editable.\n"
-        "  --compile-timeout-ms N  --cancel-compile (Turbo demo only)\n"
-        "  Turbo: %s (default %s) and %s are literal argv, without "
-        "shell evaluation.\n"
-        "  Ed: TIMUI_ED_MODEL (default opencode/deepseek-v4.1-flash-free), "
-        "Alt-A "
-        "Ask Ed...\n",
-        active_prof->prog_name, dl->compiler_env, dl->compiler_bin,
-        dl->cflags_env);
+    printf("%s [PATH] [--ascii] [--read-only] [--frames N]\n"
+           "  --keys borland|emacs selects editing keys (default borland).\n"
+           "  --lang c|haskell|scheme|prolog|cabol|pascard|adabasic|cardalog|"
+           "karda selects language syntax and tools.\n"
+           "  --demo PATH edits, undoes, saves, reopens and closes the "
+           "selected file.\n"
+           "  --frames N captures bounded interactive frames without scripted "
+           "edits.\n"
+           "  --read-only disables file edits, Save and Compile; app dialogs "
+           "remain editable.\n"
+           "  --compile-timeout-ms N  --cancel-compile (Turbo demo only)\n"
+           "  Turbo: %s (default %s) and %s are literal argv, without "
+           "shell evaluation.\n"
+           "  Ed: TIMUI_ED_MODEL (default opencode/deepseek-v4.1-flash-free), "
+           "Alt-A "
+           "Ask Ed...\n",
+           active_prof->prog_name, dl->compiler_env, dl->compiler_bin,
+           dl->cflags_env);
     return 0;
   }
   app = (SampleApp *)calloc(1, sizeof *app);

@@ -71,6 +71,18 @@ static int sample_run_prepare_(SampleApp *app) {
     app->run_phase = SAMPLE_RUN_IDLE;
     return 1;
   }
+  {
+    /* CABOL-family languages never take the terminal handoff: their run
+     * verbs emit text into the tool window and produce no executable. */
+    const SampleLanguageProfile *lang =
+        sample_app_language_(app, app->file_count ? app->files[0].path : NULL);
+    if (lang && lang->compile_verb) {
+      sample_message_(app, "Run: language CLI output shown in tool window",
+                      false);
+      app->run_phase = SAMPLE_RUN_IDLE;
+      return 1;
+    }
+  }
   if (lstat(app->run_executable, &info) < 0 || !S_ISREG(info.st_mode) ||
       access(app->run_executable, X_OK) < 0) {
     sample_message_(app, "Run refused: compiler produced no executable", true);

@@ -7,6 +7,7 @@
 static int sample_help_(SampleApp *app, SampleModel *model,
                         const TimuiBorlandWorkbenchAction *action) {
   const SampleWorkbenchProfile *prof = sample_app_profile_(app);
+  const SampleLanguageProfile *lang = sample_app_language_(app, NULL);
   static const uint64_t ids[] = {SAMPLE_HELP,
                                  TIMUI_BORLAND_COMMAND_SAVE,
                                  SAMPLE_OPEN,
@@ -98,8 +99,13 @@ static int sample_help_(SampleApp *app, SampleModel *model,
         "F12 / Alt-` Drop-Down IRC Console.\n"
         "Alt-F/S/C/W/H or F10 opens menus; [x]/Alt-F3/Esc closes dialogs.\n"
         "Use arrows/PgUp/PgDn to scroll this Help.\n%s",
-        prof->has_toolchain
-            ? "Run uses terminal input; Ctrl-C stops the program.\n"
+        lang && lang->compile_verb && lang->run_verb
+            ? "Run evaluates via the language CLI in the output window.\n"
+        : lang && lang->compile_verb
+            ? "Ctrl-F9 Run: no eval route; use Make (F9).\n"
+        : prof->has_toolchain
+            ? "Run uses terminal input; Ctrl-C stops the "
+              "program.\n"
               "Enter returns from its user screen to the IDE.\n"
             : "Ctrl-F9 Run: unavailable in the editor.\n",
         prof->has_toolchain ? "Alt-F9 also invokes Make (single-file build).\n"

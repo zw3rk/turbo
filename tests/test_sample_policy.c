@@ -110,6 +110,52 @@ int main(void) {
           TURBO_C_INVALID_ARGUMENT);
     CHECK(!memcmp(&parsed, &saved, sizeof parsed));
   }
+  {
+    /* CABOL family: canonical and branded aliases accepted, cobol not. */
+    static const struct {
+      const char *lang, *path;
+    } kFamily[] = {{"cabol", "contract.cabol"},
+                   {"CABOL", "contract.cabol"},
+                   {"Cabol", "contract.cabol"},
+                   {"turbocabol", "contract.cabol"},
+                   {"TurboCABOL", "contract.cabol"},
+                   {"pascard", "demo.pascard"},
+                   {"TurboPasCard", "demo.pascard"},
+                   {"adabasic", "demo.abas"},
+                   {"abas", "demo.abas"},
+                   {"TurboAdaBasic", "demo.abas"},
+                   {"cardalog", "demo.clog"},
+                   {"clog", "demo.clog"},
+                   {"TurboCardaLog", "demo.clog"},
+                   {"karda", "demo.karda"},
+                   {"TurboKarda", "demo.karda"}};
+    size_t fi;
+    for (fi = 0; fi < sizeof kFamily / sizeof kFamily[0]; ++fi) {
+      const char *fargs[] = {"sample", "--lang", kFamily[fi].lang,
+                             kFamily[fi].path};
+      CHECK(borland_sample_parse_args(4, fargs, "untitled.c", &parsed) ==
+            TURBO_C_OK);
+      CHECK(parsed.lang && !strcmp(parsed.lang, kFamily[fi].lang));
+      CHECK(!strcmp(parsed.path, kFamily[fi].path));
+    }
+    {
+      const char *eq_args[] = {"sample", "--lang=TurboKarda", "demo.karda"};
+      CHECK(borland_sample_parse_args(3, eq_args, "untitled.c", &parsed) ==
+            TURBO_C_OK);
+      CHECK(parsed.lang && !strcmp(parsed.lang, "TurboKarda"));
+    }
+    saved = parsed;
+    {
+      const char *cobol_args[] = {"sample", "--lang", "cobol", "x.cabol"};
+      const char *fortran_args[] = {"sample", "--lang=fortran", "x.cabol"};
+      CHECK(borland_sample_parse_args(4, cobol_args, "untitled.c", &parsed) ==
+            TURBO_C_INVALID_ARGUMENT);
+      CHECK(!memcmp(&parsed, &saved, sizeof parsed));
+      CHECK(borland_sample_parse_args(3, fortran_args, "untitled.c", &parsed) ==
+            TURBO_C_INVALID_ARGUMENT);
+      CHECK(!memcmp(&parsed, &saved, sizeof parsed));
+    }
+  }
   CHECK(borland_sample_printable(tool, sizeof tool - 1u, output,
                                  sizeof output) > 0);
   CHECK(!strcmp(output, "compiler^[]52;c;bad^G\n ^M^??? caf\303\251"));

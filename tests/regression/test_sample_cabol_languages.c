@@ -1,0 +1,655 @@
+/* CABOL-family regression: branded profiles for TurboCABOL, TurboPasCard,
+ * TurboAdaBasic, TurboCardaLog, and TurboKarda — extension detection,
+ * syntax roles, outlines, fake-compiler compile/run argv, and LSP/DAP
+ * readiness. Usage: test_sample_cabol_languages <fake-compiler-path>.
+ * SPDX-License-Identifier: Apache-2.0
+ * Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
+#define _POSIX_C_SOURCE 200809L
+#define _DARWIN_C_SOURCE
+#define _DEFAULT_SOURCE
+#include <stdint.h>
+#define TIMUI_IMPLEMENTATION
+#include "timui.h"
+#define TIMUI_BORLAND_LEGACY_OPTION_TEXT
+#define TIMUI_BORLAND_IMPLEMENTATION
+#include "timui_borland.h"
+#include "../../borland_sample.h"
+#include "../sample_native_fixture.h"
+#include <assert.h>
+#include <poll.h>
+#include <stdio.h>
+
+static SampleApp *g_app;
+static uint64_t g_next_id = 1000;
+
+static void cabol_snapshot_(const char *text, TimuiBorlandTextBuffer **buf,
+                            TimuiBorlandTextSnapshot *snap) {
+  TimuiBorlandTextOptions options =
+      TIMUI_BORLAND_TEXT_OPTIONS_INIT(g_next_id++, 1);
+  options.max_bytes = 65536;
+  options.max_lines = 4096;
+  options.max_history_bytes = 65536;
+  options.max_history_units = 64;
+  assert(timui_borland_text_create(&g_app->context, &options,
+                                   (TimuiBorlandSpan){text, strlen(text)},
+                                   buf) == TIMUI_BORLAND_OK);
+  assert(timui_borland_text_snapshot(*buf, snap) == TIMUI_BORLAND_OK);
+}
+
+/* Role of the first span covering `needle`, or PLAIN when none does. */
+static TimuiBorlandSyntaxRole cabol_role_(const SampleLanguageProfile *lang,
+                                          const char *text,
+                                          const char *needle) {
+  TimuiBorlandTextBuffer *buf = NULL;
+  TimuiBorlandTextSnapshot snap;
+  const TimuiBorlandDecoration *spans = NULL;
+  size_t count = 0, i, off;
+  TimuiBorlandSyntaxRole role = TIMUI_BORLAND_SYNTAX_PLAIN;
+  const char *found = strstr(text, needle);
+  assert(found);
+  off = (size_t)(found - text);
+  cabol_snapshot_(text, &buf, &snap);
+  assert(lang->tokenize(NULL, &snap, &g_app->scratch, &spans, &count) ==
+         TIMUI_BORLAND_OK);
+  for (i = 0; i < count; ++i) {
+    if (spans[i].start <= off && off < spans[i].end) {
+      role = spans[i].role;
+      break;
+    }
+  }
+  assert(timui_borland_text_destroy(&buf) == TIMUI_BORLAND_OK);
+  return role;
+}
+
+static void cabol_outline_has_(const SampleLanguageProfile *lang,
+                               const char *text, const char *name) {
+  TimuiBorlandTextBuffer *buf = NULL;
+  TimuiBorlandTextSnapshot snap;
+  SampleSymbol syms[32];
+  size_t count, i;
+  bool found = false;
+  cabol_snapshot_(text, &buf, &snap);
+  count = lang->parse_outline(&snap, syms, 32);
+  for (i = 0; i < count; ++i)
+    if (!strcmp(syms[i].name, name))
+      found = true;
+  assert(found);
+  assert(timui_borland_text_destroy(&buf) == TIMUI_BORLAND_OK);
+}
+
+static void cabol_outline_lacks_(const SampleLanguageProfile *lang,
+                                 const char *text, const char *name) {
+  TimuiBorlandTextBuffer *buf = NULL;
+  TimuiBorlandTextSnapshot snap;
+  SampleSymbol syms[32];
+  size_t count, i;
+  cabol_snapshot_(text, &buf, &snap);
+  count = lang->parse_outline(&snap, syms, 32);
+  for (i = 0; i < count; ++i)
+    assert(strcmp(syms[i].name, name));
+  assert(timui_borland_text_destroy(&buf) == TIMUI_BORLAND_OK);
+}
+
+#define CHECK_ROLE(lang, text, needle, want)                                   \
+  do {                                                                         \
+    TimuiBorlandSyntaxRole got_ = cabol_role_((lang), (text), (needle));       \
+    if (got_ != (want)) {                                                      \
+      fprintf(stderr, "role[%s] '%s': got %d want %d\n", (lang)->name,         \
+              (needle), (int)got_, (int)(want));                               \
+      assert(0);                                                               \
+    }                                                                          \
+  } while (0)
+
+static void cabol_all_syntax_(void) {
+  const SampleLanguageProfile *cabol = sample_language_by_name_("TurboCABOL");
+  const SampleLanguageProfile *pascard = sample_language_by_name_("pascard");
+  const SampleLanguageProfile *adabasic = sample_language_by_name_("adabasic");
+  const SampleLanguageProfile *cardalog = sample_language_by_name_("clog");
+  const SampleLanguageProfile *karda = sample_language_by_name_("karda");
+  static const char cabol_text[] =
+      "IDENTIFICATION DIVISION.\n"
+      "       *> floating comment words\n"
+      "       * column star comment\n"
+      "       / slash comment line\n"
+      "       DATA DIVISION.\n"
+      "       WORKING-STORAGE SECTION.\n"
+      "       01 WS-AMOUNT PIC 9(4).99.\n"
+      "       PROCEDURE DIVISION.\n"
+      "       MAIN-PARA.\n"
+      "           move x\"DEADBEEF\" TO WS-AMOUNT\n"
+      "           COMPUTE WS-AMOUNT = 01 + 2.\n";
+  static const char pascard_text[] = "{$MODE OBJFPC}\n"
+                                     "program Demo;\n"
+                                     "(* block comment *)\n"
+                                     "{ brace comment }\n"
+                                     "uses plutus;\n"
+                                     "function CheckIt(x: integer): boolean;\n"
+                                     "const S = 'hi';\n"
+                                     "begin\n"
+                                     "  // line comment\n"
+                                     "  # hash comment\n"
+                                     "  if x = 42 then accept;\n"
+                                     "end.\n";
+  static const char adabasic_text[] =
+      "CONTRACT Demo TARGET plutus-v3\n"
+      "VALIDATOR Spend\n"
+      "  DIM amt AS Integer = 42\n"
+      "  DIM s AS String = \"hi \"\"q\"\"\"\n"
+      "  DIM From AS Integer = 0\n"
+      "  DIM Goto AS Integer = 0\n"
+      "  ' comment here\n"
+      "  REM another comment\n"
+      "  SELECT CASE amt\n"
+      "  CASE 1\n"
+      "    ACCEPT\n"
+      "  END SELECT\n"
+      "END VALIDATOR\n"
+      "FUNCTION Helper(x AS Integer) AS Integer\n"
+      "  RETURN x\n"
+      "END FUNCTION\n"
+      "TYPE Point CONSTR 121\n"
+      "ENUM Color\n";
+  static const char cardalog_text[] =
+      ":- module(demo).\n"
+      "% line comment\n"
+      "/* block comment */\n"
+      "spend(Tx, Ws) :- tx_signed_by(Tx, Ws), Ws = 0x2A.\n"
+      "check(Name) :- append(Name, \"x\", _Out), Name = 'atom'.\n";
+  static const char karda_text[] = "total: +/ amounts\n"
+                                   "/LINE comment here\n"
+                                   "masked: xs @ & mask\n"
+                                   "hex: 0xDEAD\n"
+                                   "flag: 1b\n"
+                                   "sym: `mint`token\n"
+                                   "msg: \"hi\"\n"
+                                   "select from where\n"
+                                   "pair: a <= b\n";
+  assert(cabol && pascard && adabasic && cardalog && karda);
+
+  /* CABOL */
+  CHECK_ROLE(cabol, cabol_text, "IDENTIFICATION", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(cabol, cabol_text, "move", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(cabol, cabol_text, "*> floating", TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(cabol, cabol_text, "* column", TIMUI_BORLAND_SYNTAX_COMMENT);
+  /* lexer.mll: '/' is always DIVIDE, never a comment (only '*>' anywhere
+   * and '*' as first non-blank are). A line-start '/' must not highlight
+   * as COMMENT. */
+  assert(cabol_role_(cabol, cabol_text, "/ slash") !=
+         TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(cabol, cabol_text, "x\"DEADBEEF\"", TIMUI_BORLAND_SYNTAX_STRING);
+  CHECK_ROLE(cabol, cabol_text, "9(4).99", TIMUI_BORLAND_SYNTAX_TYPE);
+  CHECK_ROLE(cabol, cabol_text, "01", TIMUI_BORLAND_SYNTAX_NUMBER);
+  cabol_outline_has_(cabol, cabol_text, "IDENTIFICATION DIVISION");
+  cabol_outline_has_(cabol, cabol_text, "DATA DIVISION");
+  cabol_outline_has_(cabol, cabol_text, "WORKING-STORAGE");
+  cabol_outline_has_(cabol, cabol_text, "PROCEDURE DIVISION");
+  cabol_outline_has_(cabol, cabol_text, "MAIN-PARA");
+
+  /* PasCard */
+  CHECK_ROLE(pascard, pascard_text, "{$MODE", TIMUI_BORLAND_SYNTAX_PREPROC);
+  CHECK_ROLE(pascard, pascard_text, "(* block", TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(pascard, pascard_text, "{ brace", TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(pascard, pascard_text, "// line", TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(pascard, pascard_text, "# hash", TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(pascard, pascard_text, "program", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(pascard, pascard_text, "'hi'", TIMUI_BORLAND_SYNTAX_STRING);
+  CHECK_ROLE(pascard, pascard_text, "42", TIMUI_BORLAND_SYNTAX_NUMBER);
+  cabol_outline_has_(pascard, pascard_text, "Demo");
+  cabol_outline_has_(pascard, pascard_text, "CheckIt");
+  /* PasCard strings treat backslashes literally: 'C:\' terminates at the
+   * closing quote, so the following keyword is KEYWORD, not STRING. */
+  {
+    static const char pascard_escape_text[] =
+        "const S = 'foo\\';\n"
+        "function AfterEscape(x: integer);\n";
+    CHECK_ROLE(pascard, pascard_escape_text, "'foo\\'",
+               TIMUI_BORLAND_SYNTAX_STRING);
+    CHECK_ROLE(pascard, pascard_escape_text, "function",
+               TIMUI_BORLAND_SYNTAX_KEYWORD);
+  }
+  /* Commented-out declarations never reach the PasCard outline. */
+  {
+    static const char pascard_ghost_text[] = "{\n"
+                                             "function GhostBrace();\n"
+                                             "}\n"
+                                             "(*\n"
+                                             "function GhostParen();\n"
+                                             "*)\n"
+                                             "{ function GhostInline }\n"
+                                             "(* function GhostParenInline *)\n"
+                                             "// function GhostLine\n"
+                                             "# function GhostHash\n"
+                                             "function RealOne();\n";
+    cabol_outline_lacks_(pascard, pascard_ghost_text, "GhostBrace");
+    cabol_outline_lacks_(pascard, pascard_ghost_text, "GhostParen");
+    cabol_outline_lacks_(pascard, pascard_ghost_text, "GhostInline");
+    cabol_outline_lacks_(pascard, pascard_ghost_text, "GhostParenInline");
+    cabol_outline_lacks_(pascard, pascard_ghost_text, "GhostLine");
+    cabol_outline_lacks_(pascard, pascard_ghost_text, "GhostHash");
+    cabol_outline_has_(pascard, pascard_ghost_text, "RealOne");
+  }
+
+  /* AdaBasic */
+  CHECK_ROLE(adabasic, adabasic_text, "' comment",
+             TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(adabasic, adabasic_text, "REM another",
+             TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(adabasic, adabasic_text, "SELECT", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(adabasic, adabasic_text, "CASE", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(adabasic, adabasic_text, "42", TIMUI_BORLAND_SYNTAX_NUMBER);
+  CHECK_ROLE(adabasic, adabasic_text, "\"hi", TIMUI_BORLAND_SYNTAX_STRING);
+  CHECK_ROLE(adabasic, adabasic_text, "From", TIMUI_BORLAND_SYNTAX_PLAIN);
+  CHECK_ROLE(adabasic, adabasic_text, "Goto", TIMUI_BORLAND_SYNTAX_PLAIN);
+  cabol_outline_has_(adabasic, adabasic_text, "Demo");
+  cabol_outline_has_(adabasic, adabasic_text, "Spend");
+  cabol_outline_has_(adabasic, adabasic_text, "Helper");
+  cabol_outline_has_(adabasic, adabasic_text, "Point");
+  cabol_outline_has_(adabasic, adabasic_text, "Color");
+  /* AdaBasic strings treat backslashes literally: "foo\" terminates at
+   * the closing quote, so the following keyword is KEYWORD, not STRING. */
+  {
+    static const char adabasic_escape_after[] =
+        "DIM s AS String = \"foo\\\"\n"
+        "FUNCTION AfterEscape() AS Integer\n";
+    CHECK_ROLE(adabasic, adabasic_escape_after, "\"foo\\\"",
+               TIMUI_BORLAND_SYNTAX_STRING);
+    CHECK_ROLE(adabasic, adabasic_escape_after, "FUNCTION",
+               TIMUI_BORLAND_SYNTAX_KEYWORD);
+  }
+
+  /* CardaLog */
+  CHECK_ROLE(cardalog, cardalog_text, ":-", TIMUI_BORLAND_SYNTAX_PREPROC);
+  CHECK_ROLE(cardalog, cardalog_text, "% line", TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(cardalog, cardalog_text, "/* block", TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(cardalog, cardalog_text, "Tx", TIMUI_BORLAND_SYNTAX_TYPE);
+  CHECK_ROLE(cardalog, cardalog_text, "0x2A", TIMUI_BORLAND_SYNTAX_NUMBER);
+  CHECK_ROLE(cardalog, cardalog_text, "'atom'", TIMUI_BORLAND_SYNTAX_STRING);
+  CHECK_ROLE(cardalog, cardalog_text, "\"x\"", TIMUI_BORLAND_SYNTAX_STRING);
+  cabol_outline_has_(cardalog, cardalog_text, "demo");
+  cabol_outline_has_(cardalog, cardalog_text, "spend");
+  cabol_outline_has_(cardalog, cardalog_text, "check");
+
+  /* Karda */
+  CHECK_ROLE(karda, karda_text, "+/", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(karda, karda_text, "/ amounts", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(karda, karda_text, "/LINE", TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(karda, karda_text, "@", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(karda, karda_text, "&", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(karda, karda_text, "0xDEAD", TIMUI_BORLAND_SYNTAX_NUMBER);
+  CHECK_ROLE(karda, karda_text, "1b", TIMUI_BORLAND_SYNTAX_NUMBER);
+  CHECK_ROLE(karda, karda_text, "`mint`", TIMUI_BORLAND_SYNTAX_STRING);
+  CHECK_ROLE(karda, karda_text, "\"hi\"", TIMUI_BORLAND_SYNTAX_STRING);
+  CHECK_ROLE(karda, karda_text, "select", TIMUI_BORLAND_SYNTAX_PLAIN);
+  CHECK_ROLE(karda, karda_text, "from", TIMUI_BORLAND_SYNTAX_PLAIN);
+  CHECK_ROLE(karda, karda_text, "where", TIMUI_BORLAND_SYNTAX_PLAIN);
+  CHECK_ROLE(karda, karda_text, "<=", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  cabol_outline_has_(karda, karda_text, "total");
+  cabol_outline_has_(karda, karda_text, "masked");
+  cabol_outline_has_(karda, karda_text, "hex");
+  cabol_outline_has_(karda, karda_text, "pair");
+}
+
+typedef struct {
+  const char *alias, *brand, *ext, *cli_env, *flags_env, *lsp_env, *run_verb,
+      *dap_env, *lsp_id;
+} FamilyCase;
+
+static void cabol_write_file_(const char *path, const char *text) {
+  int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  assert(fd >= 0);
+  assert(write(fd, text, strlen(text)) == (ssize_t)strlen(text));
+  assert(close(fd) == 0);
+}
+
+static void cabol_run_job_(TurboCJob *job) {
+  uint64_t deadline = timui_now_ms() + 8000;
+  while (job->state != TURBO_C_JOB_DONE && timui_now_ms() < deadline) {
+    TurboCResult r = turbo_c_job_poll(job, timui_now_ms());
+    assert(r == TURBO_C_OK);
+    if (job->state == TURBO_C_JOB_RUNNING)
+      (void)poll(NULL, 0, 5);
+  }
+  assert(job->state == TURBO_C_JOB_DONE);
+  assert(job->outcome == TURBO_C_JOB_EXITED && job->exit_code == 0);
+  assert(turbo_c_job_release(job) == TURBO_C_OK);
+}
+
+/* Recorded fake-compiler argv lines (one argv word per line). */
+static size_t cabol_record_lines_(const char *path, char lines[][512],
+                                  size_t cap) {
+  FILE *f = fopen(path, "rb");
+  size_t n = 0;
+  assert(f);
+  while (n < cap && fgets(lines[n], (int)sizeof(lines[n]), f)) {
+    size_t len = strlen(lines[n]);
+    while (len && (lines[n][len - 1u] == '\n' || lines[n][len - 1u] == '\r'))
+      lines[n][--len] = 0;
+    ++n;
+  }
+  assert(fclose(f) == 0);
+  return n;
+}
+
+static bool cabol_line_eq_(char lines[][512], size_t count, const char *want) {
+  size_t i;
+  for (i = 0; i < count; ++i)
+    if (!strcmp(lines[i], want))
+      return true;
+  return false;
+}
+
+static void cabol_family_case_(const FamilyCase *c, const char *fake,
+                               unsigned index) {
+  const SampleLanguageProfile *lang = sample_language_by_name_(c->alias);
+  const SampleWorkbenchProfile *prof;
+  char src[128], out[160], record[128], flags[256];
+  char lines[32][512];
+  size_t count, i;
+  TurboCJob job = TURBO_C_JOB_INIT;
+  TurboCJobOptions options = {8000, 80, TURBO_C_OUTPUT_BYTES};
+  assert(lang);
+  assert(lang->compile_verb && !strcmp(lang->compile_verb, "compile"));
+  assert(lang->compile_out_ext && !strcmp(lang->compile_out_ext, ".uplc"));
+  assert(lang->check_verb && !strcmp(lang->check_verb, "check"));
+  assert(lang->debugger_bin == NULL);
+  assert(lang->run_verb && !strcmp(lang->run_verb, "run"));
+  assert(lang->lsp_server_bin && !strcmp(lang->lsp_server_bin, "cabol-lsp"));
+  assert(lang->dap_adapter_bin && !strcmp(lang->dap_adapter_bin, "cabol-dap"));
+  assert(lang->dap_adapter_env && !strcmp(lang->dap_adapter_env, c->dap_env));
+  prof = sample_workbench_profile_for_lang_(&sample_profile_turbo_c_, lang);
+  assert(prof && prof->default_language == lang);
+  assert(!strcmp(prof->title, c->brand));
+  assert(strstr(prof->about_title, c->brand));
+  assert(strstr(prof->about_headline, c->brand));
+  (void)snprintf(src, sizeof src, "/tmp/timui-cabol-%ld-%u.%s", (long)getpid(),
+                 index, c->ext);
+  (void)snprintf(record, sizeof record, "/tmp/timui-cabol-rec-%ld-%u.txt",
+                 (long)getpid(), index);
+  assert(sample_language_matches_path_(lang, src));
+  assert(sample_workbench_language_for_path_(&sample_profile_editor_, NULL,
+                                             src) == lang);
+  assert(sample_compile_output_path_(lang, src, out, sizeof out));
+  assert(strstr(out, ".uplc") == out + strlen(out) - 5u);
+
+  /* LSP (v0.4.0 unified cabol-lsp): language id matches
+   * src/lsp/frontend_kind.ml, static bin is cabol-lsp for all five,
+   * per-language env wins, and CABOL_LSP is the shared fallback. */
+  assert(lang->lsp_language_id && !strcmp(lang->lsp_language_id, c->lsp_id));
+  assert(lang->lsp_server_env && !strcmp(lang->lsp_server_env, c->lsp_env));
+  unsetenv(c->lsp_env);
+  unsetenv("CABOL_LSP");
+  assert(sample_lang_lsp_bin_(lang) &&
+         !strcmp(sample_lang_lsp_bin_(lang), "cabol-lsp"));
+  assert(setenv("CABOL_LSP", "fake-shared-lsp", 1) == 0);
+  assert(!strcmp(sample_lang_lsp_bin_(lang), "fake-shared-lsp"));
+  unsetenv("CABOL_LSP");
+  assert(setenv(c->lsp_env, "fake-lsp-bin", 1) == 0);
+  assert(!strcmp(sample_lang_lsp_bin_(lang), "fake-lsp-bin"));
+  if (strcmp(c->lsp_env, "CABOL_LSP")) {
+    assert(setenv("CABOL_LSP", "fake-shared-lsp", 1) == 0);
+    assert(!strcmp(sample_lang_lsp_bin_(lang), "fake-lsp-bin"));
+    unsetenv("CABOL_LSP");
+  }
+  unsetenv(c->lsp_env);
+
+  /* DAP (shared cabol-dap): per-language env wins, CABOL_DAP is the
+   * shared fallback, otherwise the static cabol-dap bin; the legacy
+   * debugger_bin stays NULL (asserted above). */
+  unsetenv(c->dap_env);
+  unsetenv("CABOL_DAP");
+  assert(sample_lang_dap_adapter_(lang) &&
+         !strcmp(sample_lang_dap_adapter_(lang), "cabol-dap"));
+  assert(setenv("CABOL_DAP", "fake-shared-dap", 1) == 0);
+  assert(!strcmp(sample_lang_dap_adapter_(lang), "fake-shared-dap"));
+  unsetenv("CABOL_DAP");
+  assert(setenv(c->dap_env, "fake-dap-bin", 1) == 0);
+  assert(!strcmp(sample_lang_dap_adapter_(lang), "fake-dap-bin"));
+  if (strcmp(c->dap_env, "CABOL_DAP")) {
+    assert(setenv("CABOL_DAP", "fake-shared-dap", 1) == 0);
+    assert(!strcmp(sample_lang_dap_adapter_(lang), "fake-dap-bin"));
+    unsetenv("CABOL_DAP");
+  }
+  unsetenv(c->dap_env);
+
+  cabol_write_file_(src, "sample\n");
+  assert(setenv(c->cli_env, fake, 1) == 0);
+  (void)snprintf(flags, sizeof flags, "--record %s", record);
+  assert(setenv(c->flags_env, flags, 1) == 0);
+  assert(!strcmp(sample_lang_compiler_(lang), fake));
+
+  /* Compile: <cli> compile [flags] FILE -o <stem>.uplc */
+  assert(turbo_c_job_start_verb_(&job, sample_lang_compiler_(lang),
+                                 sample_lang_cflags_(lang), lang->compile_verb,
+                                 src, out, options,
+                                 timui_now_ms()) == TURBO_C_OK);
+  cabol_run_job_(&job);
+  count = cabol_record_lines_(record, lines, 32);
+  assert(count >= 6);
+  assert(!strcmp(lines[0], fake));
+  assert(!strcmp(lines[1], "compile"));
+  assert(cabol_line_eq_(lines, count, src));
+  assert(cabol_line_eq_(lines, count, "-o"));
+  assert(cabol_line_eq_(lines, count, out));
+  for (i = 0; i < count; ++i)
+    if (!strcmp(lines[i], "-o"))
+      assert(i + 1u < count && !strcmp(lines[i + 1u], out));
+
+  if (c->run_verb) {
+    assert(lang->run_verb && !strcmp(lang->run_verb, c->run_verb));
+    assert(turbo_c_job_start_verb_(&job, sample_lang_compiler_(lang),
+                                   sample_lang_cflags_(lang), lang->run_verb,
+                                   src, NULL, options,
+                                   timui_now_ms()) == TURBO_C_OK);
+    cabol_run_job_(&job);
+    count = cabol_record_lines_(record, lines, 32);
+    assert(count >= 3);
+    assert(!strcmp(lines[0], fake));
+    assert(!strcmp(lines[1], c->run_verb));
+    assert(cabol_line_eq_(lines, count, src));
+    assert(!cabol_line_eq_(lines, count, "-o"));
+    /* Run verbs place FILE before flags (`<cli> <verb> FILE [flags...]`):
+     * the source operand precedes every flags token such as --record. */
+    {
+      size_t src_at = count, flags_at = count;
+      for (i = 0; i < count; ++i) {
+        if (!strcmp(lines[i], src) && src_at == count)
+          src_at = i;
+        if (!strcmp(lines[i], "--record") && flags_at == count)
+          flags_at = i;
+      }
+      assert(src_at < count && flags_at < count && src_at < flags_at);
+      assert(src_at == 2u);
+    }
+  }
+  unsetenv(c->cli_env);
+  unsetenv(c->flags_env);
+  (void)unlink(out); /* the fake compiler records argv; it writes no .uplc */
+  assert(unlink(src) == 0 && unlink(record) == 0);
+}
+
+/* Compile output must never equal the source path: `contract.uplc` with
+ * `--lang cabol` falls back to appending the extension (`contract.uplc.uplc`).
+ */
+static void cabol_compile_output_guard_(void) {
+  const SampleLanguageProfile *cabol = sample_language_by_name_("cabol");
+  char out[256];
+  unsigned i;
+  assert(cabol);
+  assert(sample_compile_output_path_(cabol, "contract.uplc", out, sizeof out));
+  assert(!strcmp(out, "contract.uplc.uplc"));
+  assert(strcmp(out, "contract.uplc"));
+  assert(sample_compile_output_path_(cabol, "foo.cabol", out, sizeof out));
+  assert(!strcmp(out, "foo.uplc"));
+  for (i = 4u; i < 9u; ++i) {
+    const SampleLanguageProfile *lang = sample_all_languages_[i];
+    assert(lang && lang->compile_out_ext);
+    assert(sample_compile_output_path_(lang, "x.uplc", out, sizeof out));
+    assert(strcmp(out, "x.uplc"));
+    assert(!strcmp(out, "x.uplc.uplc"));
+  }
+}
+
+/* Branded argv[0] dispatch resolves exact branded profiles (case-insensitive,
+ * path- and .exe-tolerant); unknown names fall back to Turbo C. */
+static void cabol_argv0_dispatch_(void) {
+  assert(sample_workbench_profile_for_argv0_("turbo_cabol") ==
+         &sample_profile_cabol_);
+  assert(sample_workbench_profile_for_argv0_("turbocabol") ==
+         &sample_profile_cabol_);
+  assert(sample_workbench_profile_for_argv0_("TurboCABOL") ==
+         &sample_profile_cabol_);
+  assert(sample_workbench_profile_for_argv0_("/usr/local/bin/turbo_pascard") ==
+         &sample_profile_pascard_);
+  assert(sample_workbench_profile_for_argv0_("turbopascard") ==
+         &sample_profile_pascard_);
+  assert(sample_workbench_profile_for_argv0_("TurboPasCard") ==
+         &sample_profile_pascard_);
+  assert(sample_workbench_profile_for_argv0_("turbo_adabasic") ==
+         &sample_profile_adabasic_);
+  assert(sample_workbench_profile_for_argv0_("turboadabasic") ==
+         &sample_profile_adabasic_);
+  assert(sample_workbench_profile_for_argv0_("TurboAdaBasic") ==
+         &sample_profile_adabasic_);
+  assert(sample_workbench_profile_for_argv0_("turbo_cardalog") ==
+         &sample_profile_cardalog_);
+  assert(sample_workbench_profile_for_argv0_("turbocardalog") ==
+         &sample_profile_cardalog_);
+  assert(sample_workbench_profile_for_argv0_("TurboCardaLog") ==
+         &sample_profile_cardalog_);
+  assert(sample_workbench_profile_for_argv0_("turbo_karda") ==
+         &sample_profile_karda_);
+  assert(sample_workbench_profile_for_argv0_("turbokarda") ==
+         &sample_profile_karda_);
+  assert(sample_workbench_profile_for_argv0_("TurboKarda") ==
+         &sample_profile_karda_);
+  assert(sample_workbench_profile_for_argv0_("turbo_karda.exe") ==
+         &sample_profile_karda_);
+  assert(sample_workbench_profile_for_argv0_("turbo_c") ==
+         &sample_profile_turbo_c_);
+  assert(sample_workbench_profile_for_argv0_("borland_editor") ==
+         &sample_profile_turbo_c_);
+  assert(sample_workbench_profile_for_argv0_("something_else") ==
+         &sample_profile_turbo_c_);
+  assert(sample_workbench_profile_for_argv0_("") == &sample_profile_turbo_c_);
+  assert(sample_workbench_profile_for_argv0_(NULL) == &sample_profile_turbo_c_);
+}
+
+/* Ctrl-F9 (v0.4.0): all five family languages route Run through the
+ * `run` verb into the tool window. The refusal message helper is kept
+ * for profiles without a run route, exercised via a synthetic copy. */
+static void cabol_ctrlf9_all_run_(void) {
+  static const char *const kAll[] = {"TurboCABOL", "TurboPasCard",
+                                     "TurboAdaBasic", "TurboCardaLog",
+                                     "TurboKarda"};
+  unsigned i;
+  for (i = 0; i < sizeof kAll / sizeof kAll[0]; ++i) {
+    const SampleLanguageProfile *lang = sample_language_by_name_(kAll[i]);
+    assert(lang && lang->compile_verb &&
+           !strcmp(lang->compile_verb, "compile"));
+    assert(lang->run_verb && !strcmp(lang->run_verb, "run"));
+    assert(lang->check_verb && !strcmp(lang->check_verb, "check"));
+  }
+  {
+    SampleLanguageProfile synth = *sample_language_by_name_("TurboKarda");
+    char message[128], want[160];
+    synth.run_verb = NULL;
+    sample_run_unavailable_message_(&synth, message, sizeof message);
+    (void)snprintf(want, sizeof want,
+                   "Run: no eval route for %s; use Make (F9)", synth.name);
+    assert(!strcmp(message, want));
+    assert(sample_lang_lsp_bin_(NULL) == NULL);
+    assert(sample_lang_dap_adapter_(NULL) == NULL);
+  }
+}
+
+/* Uniform `run` argv places FILE before flags: with
+ * PASCARDFLAGS='--tx-signer alice' the argv is
+ * `<cli> run FILE --tx-signer alice` (the fake compiler's --record
+ * operand rides along as extra cc tokens after FILE). CABOL v0.4.0
+ * accepts flags on either side of FILE; Turbo uses this one order. */
+static void cabol_pascard_run_order_(const char *fake) {
+  const SampleLanguageProfile *lang = sample_language_by_name_("pascard");
+  char src[128], record[128], cc_env[512];
+  char lines[32][512];
+  size_t count, i, src_at = 32, tx_at = 32;
+  TurboCJob job = TURBO_C_JOB_INIT;
+  TurboCJobOptions options = {8000, 80, TURBO_C_OUTPUT_BYTES};
+  assert(lang && lang->run_verb && !strcmp(lang->run_verb, "run"));
+  (void)snprintf(src, sizeof src, "/tmp/timui-cabol-run-%ld.pascard",
+                 (long)getpid());
+  (void)snprintf(record, sizeof record, "/tmp/timui-cabol-evalrec-%ld.txt",
+                 (long)getpid());
+  (void)snprintf(cc_env, sizeof cc_env, "%s --record %s", fake, record);
+  cabol_write_file_(src, "program Demo;\nbegin\nend.\n");
+  assert(setenv("PASCARD", cc_env, 1) == 0);
+  assert(setenv("PASCARDFLAGS", "--tx-signer alice", 1) == 0);
+  assert(turbo_c_job_start_verb_(&job, sample_lang_compiler_(lang),
+                                 sample_lang_cflags_(lang), lang->run_verb, src,
+                                 NULL, options, timui_now_ms()) == TURBO_C_OK);
+  cabol_run_job_(&job);
+  count = cabol_record_lines_(record, lines, 32);
+  assert(count >= 7u);
+  assert(!strcmp(lines[0], fake));
+  assert(!strcmp(lines[1], "run"));
+  assert(!strcmp(lines[2], src));
+  for (i = 0; i < count; ++i) {
+    if (!strcmp(lines[i], src) && src_at == 32u)
+      src_at = i;
+    if (!strcmp(lines[i], "--tx-signer") && tx_at == 32u)
+      tx_at = i;
+  }
+  assert(src_at < tx_at && tx_at + 1u < count &&
+         !strcmp(lines[tx_at + 1u], "alice"));
+  unsetenv("PASCARD");
+  unsetenv("PASCARDFLAGS");
+  assert(unlink(src) == 0 && unlink(record) == 0);
+}
+
+int main(int argc, char **argv) {
+  static const FamilyCase kCases[] = {
+      {"TurboCABOL", "TurboCABOL", "cabol", "CABOL", "CABOLFLAGS", "CABOL_LSP",
+       "run", "CABOL_DAP", "cabol"},
+      {"TurboPasCard", "TurboPasCard", "pascard", "PASCARD", "PASCARDFLAGS",
+       "PASCARD_LSP", "run", "PASCARD_DAP", "pascard"},
+      {"TurboAdaBasic", "TurboAdaBasic", "abas", "ADABASIC", "ADABASICFLAGS",
+       "ADABASIC_LSP", "run", "ADABASIC_DAP", "adabasic"},
+      {"TurboCardaLog", "TurboCardaLog", "clog", "CARDALOG", "CARDALOGFLAGS",
+       "CARDALOG_LSP", "run", "CARDALOG_DAP", "cardalog"},
+      {"TurboKarda", "TurboKarda", "karda", "KARDA", "KARDAFLAGS", "KARDA_LSP",
+       "run", "KARDA_DAP", "karda"}};
+  char path[] = "/tmp/timui-cabol-open-XXXXXX";
+  int fd, sink;
+  unsigned i;
+  if (argc < 2) {
+    fprintf(stderr, "usage: %s <fake-compiler>\n", argv[0]);
+    return 2;
+  }
+  /* Existing language indices 0..3 untouched; family appended at 4..8. */
+  assert(!strcmp(sample_all_languages_[0]->name, "C11"));
+  assert(!strcmp(sample_all_languages_[1]->name, "Haskell"));
+  assert(!strcmp(sample_all_languages_[2]->name, "Scheme"));
+  assert(!strcmp(sample_all_languages_[3]->name, "Prolog"));
+  assert(sizeof(sample_all_languages_) / sizeof(sample_all_languages_[0]) ==
+         9u);
+  assert(sample_native_keys_ != NULL && sample_native_step_ != NULL);
+
+  fd = mkstemp(path);
+  sink = open("/dev/null", O_WRONLY);
+  assert(fd >= 0 && sink >= 0);
+  assert(write(fd, "IDENTIFICATION DIVISION.\n", 25) == 25 && close(fd) == 0);
+  g_app = sample_native_open_(path, sink, NULL);
+  assert(g_app && !g_app->failed);
+
+  cabol_all_syntax_();
+  cabol_compile_output_guard_();
+  cabol_argv0_dispatch_();
+  cabol_ctrlf9_all_run_();
+  cabol_pascard_run_order_(argv[1]);
+  for (i = 0; i < sizeof kCases / sizeof kCases[0]; ++i)
+    cabol_family_case_(&kCases[i], argv[1], i);
+  sample_cleanup_(g_app);
+  free(g_app);
+  assert(close(sink) == 0 && unlink(path) == 0);
+  puts("sample cabol languages: profiles/highlight/outline/argv/lsp/dap PASS");
+  return 0;
+}

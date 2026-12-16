@@ -455,13 +455,14 @@ static bool sample_lsp_start_snap_(SampleApp *app,
                                    uint64_t timeout_ms, uint64_t now_ms) {
   char buf_copy[8192];
   TurboCJobOptions opt = {timeout_ms, 80, TURBO_C_OUTPUT_BYTES};
-  if (!lang || !lang->lsp_server_bin || !lang->lsp_language_id || !snap)
+  const char *lsp_bin = sample_lang_lsp_bin_(lang);
+  if (!lang || !lsp_bin || !lang->lsp_language_id || !snap)
     return false;
   (void)sample_copy_span_(buf_copy, sizeof(buf_copy), snap->bytes.ptr,
                           snap->length);
   if (turbo_c_lsp_query_start_lang_buf_(
-          &app->lsp_job, lang->lsp_server_bin, lang->lsp_language_id, mode,
-          path, line0, utf16_col0, buf_copy, opt, now_ms) != TURBO_C_OK) {
+          &app->lsp_job, lsp_bin, lang->lsp_language_id, mode, path, line0,
+          utf16_col0, buf_copy, opt, now_ms) != TURBO_C_OK) {
     if (!strcmp(mode, "fix"))
       app->lsp_fix.valid = false;
     return false;
@@ -1014,7 +1015,7 @@ static bool sample_intel_lsp_fallback_(SampleApp *app,
                                        size_t cursor, const char *mode,
                                        const char *path) {
   size_t line0 = 0, utf16_col0 = 0;
-  if (!lang || !lang->lsp_server_bin || !lang->lsp_language_id ||
+  if (!lang || !sample_lang_lsp_bin_(lang) || !lang->lsp_language_id ||
       !sample_lsp_utf16_pos_(snap, cursor, &line0, &utf16_col0))
     return false;
   if (app->lsp_job.state != TURBO_C_JOB_IDLE) {
@@ -1048,7 +1049,7 @@ static int sample_intel_lsp_or_msg_(SampleApp *app, SampleModel *model,
                                  ctx->view->state.cursor, mode,
                                  ctx->file->path))
     (void)snprintf(msg, sizeof msg, "%s: querying %s for '%s'...", label,
-                   ctx->lang->lsp_server_bin, ctx->word);
+                   sample_lang_lsp_bin_(ctx->lang), ctx->word);
   else
     (void)snprintf(msg, sizeof msg, "%s: %s'%s'%s", label, miss_pre, ctx->word,
                    miss_post);
@@ -1127,7 +1128,7 @@ static int sample_quick_fix_(SampleApp *app, SampleModel *model,
                                  ctx.view->state.cursor, "fix",
                                  ctx.file->path)) {
     (void)snprintf(msg, sizeof msg, "Quick Fix: querying %s...",
-                   ctx.lang->lsp_server_bin);
+                   sample_lang_lsp_bin_(ctx.lang));
     sample_message_(app, msg, false);
     return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
   }

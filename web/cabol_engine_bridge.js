@@ -8,8 +8,15 @@
 // When neither is reachable the bridge reports unavailable (bounded
 // timeout, never a hang) so callers fall back to the Phase A model.
 
+import { isSafeSameOriginRelativeUrl } from "./security.js";
+
 const DEFAULT_TIMEOUT_MS = 10000;
 const DEFAULT_WORKER_TIMEOUT_MS = 8000;
+
+function boundedTimeout(value, fallback) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.min(n, 120000) : fallback;
+}
 
 function parseResponse(data) {
   if (typeof data === "string") {
@@ -26,11 +33,21 @@ function engineUsable(engine) {
     typeof engine.dapStep === "function" || typeof engine.request === "function";
 }
 
+// Only same-origin relative overrides are honoured (?engine=,
+// CABOL_ENGINE_URL, constructor workerUrl). Absolute, scheme-relative,
+// data:/blob:/javascript:, traversal and control-character overrides
+// are rejected and the bundled default is used instead.
+export function sanitizeWorkerUrl(value) {
+  if (value == null || value === "") return null;
+  return isSafeSameOriginRelativeUrl(String(value)) ? String(value) : null;
+}
+
 export function defaultWorkerUrl(globalObject = globalThis) {
   try {
     const override = globalObject?.CABOL_ENGINE_URL ||
       new URLSearchParams(globalObject?.location?.search || "").get("engine");
-    if (override) return String(override);
+    const safe = sanitizeWorkerUrl(override);
+    if (safe) return safe;
   } catch { /* Malformed location must not break the fallback path. */ }
   try { return new URL("./cabol_browser_worker.bc.js", import.meta.url).href; }
   catch { return "./cabol_browser_worker.bc.js"; }
@@ -44,9 +61,13 @@ export class CabolEngineBridge {
   } = {}) {
     this.engine = engine;
     this.worker = worker;
-    this.workerUrl = workerUrl ? String(workerUrl) : null;
-    this.timeoutMs = timeoutMs;
-    this.pingTimeoutMs = pingTimeoutMs;
+    this._injectedWorker = worker || null;
+    this._ownsWorker = false;
+    const safeWorkerUrl = sanitizeWorkerUrl(workerUrl);
+    this.workerUrl = safeWorkerUrl;
+    this.rejectedWorkerUrl = workerUrl && !safeWorkerUrl ? String(workerUrl) : null;
+    this.timeoutMs = boundedTimeout(timeoutMs, DEFAULT_TIMEOUT_MS);
+    this.pingTimeoutMs = boundedTimeout(pingTimeoutMs, DEFAULT_WORKER_TIMEOUT_MS);
     this.WorkerCtor = WorkerCtor;
     this.globalObject = globalObject;
     this.onStatus = typeof onStatus === "function" ? onStatus : null;
@@ -71,8 +92,40 @@ export class CabolEngineBridge {
   _markUnavailable(reason) {
     this.available = false; this._mode = "unavailable"; this.lastError = reason;
     this._note(`live CABOL engine unavailable (${reason}); using prototype model`);
-    for (const pending of this._pending.values()) pending.reject(new Error(reason));
+    for (const pending of this._pending.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error(reason));
+    }
     this._pending.clear();
+  }
+
+  // Restart-engine recovery: reject every pending RPC with an
+  // actionable error, terminate a worker we own (OOM/crash wedges),
+  // and reset probe state so the next request re-pings a fresh worker
+  // instead of reusing the cached failure forever. An injected worker
+  // is kept (its owner manages its lifecycle) but re-probed.
+  restart(reason = "engine restarted by user") {
+    for (const pending of this._pending.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error(`${reason}; retry the request`));
+    }
+    this._pending.clear();
+    if (this._ownsWorker && this.worker && typeof this.worker.terminate === "function") {
+      try { this.worker.terminate(); } catch { /* already gone */ }
+    }
+    this.worker = this._ownsWorker ? null : this._injectedWorker;
+    this._ownsWorker = false;
+    // An injected worker keeps its (single) listener set; only a worker
+    // we terminated is discarded, and its replacement attaches fresh.
+    this.available = null;
+    this._initPromise = null;
+    this.lastError = null;
+    this._mode = this.worker ? "worker"
+      : engineUsable(this.engine) || engineUsable(this.globalObject?.CabolWasmEngine) ? "direct" : null;
+    if (!this.worker && this._mode === "direct" && !this.engine) {
+      this.engine = this.globalObject.CabolWasmEngine;
+    }
+    this._note("live CABOL engine restarting; next request re-probes the worker");
   }
 
   isAvailable() { return this.available === true; }
@@ -95,7 +148,10 @@ export class CabolEngineBridge {
       const WorkerCtor = this.WorkerCtor ||
         (typeof this.globalObject?.Worker === "function" ? this.globalObject.Worker : null);
       if (!WorkerCtor) { this._markUnavailable("no Worker or injected engine"); return false; }
-      try { this.worker = new WorkerCtor(this.workerUrl || defaultWorkerUrl(this.globalObject)); }
+      try {
+        this.worker = new WorkerCtor(this.workerUrl || defaultWorkerUrl(this.globalObject));
+        this._ownsWorker = true;
+      }
       catch (error) { this._markUnavailable(error?.message || "Worker construction failed"); return false; }
       this._mode = "worker";
     }
@@ -126,13 +182,18 @@ export class CabolEngineBridge {
       this._settle(id, response);
     };
     const onError = event => {
-      this._markUnavailable(event?.message || "worker error");
+      this._markUnavailable(event?.message || "worker error; use Restart engine to retry");
+    };
+    const onMessageError = () => {
+      this._markUnavailable("worker message could not be deserialised; use Restart engine to retry");
     };
     if (typeof worker.addEventListener === "function") {
       worker.addEventListener("message", onMessage);
       worker.addEventListener("error", onError);
+      try { worker.addEventListener("messageerror", onMessageError); }
+      catch { /* exotic worker surfaces without messageerror keep working */ }
     } else {
-      worker.onmessage = onMessage; worker.onerror = onError;
+      worker.onmessage = onMessage; worker.onerror = onError; worker.onmessageerror = onMessageError;
     }
   }
 
@@ -169,13 +230,24 @@ export class CabolEngineBridge {
     if (!(await this.ensure())) return null;
     try {
       const response = this._mode === "direct"
-        ? await this._directRequest(method, params)
+        ? await this._withTimeout(this._directRequest(method, params), this.timeoutMs, method)
         : await this._workerRequest(method, params, this.timeoutMs);
       return parseResponse(response);
     } catch (error) {
       this._markUnavailable(error?.message || String(error));
       return null;
     }
+  }
+
+  _withTimeout(promise, timeoutMs, method) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`${method} timed out after ${timeoutMs} ms; use Restart engine to retry`)),
+        timeoutMs);
+      Promise.resolve(promise).then(
+        value => { clearTimeout(timer); resolve(value); },
+        error => { clearTimeout(timer); reject(error); });
+    });
   }
 
   async _directRequest(method, params) {

@@ -6,7 +6,8 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import {
   CANON_VESTING_SOURCES, CabolEngineBridge, compileModel, createCabolToolHost,
-  metricsFor, pollToolRequest, runModel, uplcFor,
+  defaultWorkerUrl, isSafeSameOriginRelativeUrl, metricsFor, pollToolRequest,
+  runModel, sanitizeWorkerUrl, uplcFor,
 } from "../www/turbo/cabol_tools.js";
 
 class FakeFS {
@@ -301,4 +302,36 @@ test("pollToolRequest: an in-flight async request is not re-dispatched per frame
   assert.equal(await first, true);
   assert.equal(results.length, 1);
   assert.equal(results[0].id, 11);
+});
+
+// --- Hardening: engine URL restriction + restart helper ----------------------
+
+test("hardening: ?engine= override restricted to same-origin relative URLs", () => {
+  assert.equal(isSafeSameOriginRelativeUrl("./cabol_browser_worker.bc.js"), true);
+  assert.equal(isSafeSameOriginRelativeUrl("https://evil.example/e.js"), false);
+  assert.equal(isSafeSameOriginRelativeUrl("//evil.example/e.js"), false);
+  assert.equal(isSafeSameOriginRelativeUrl("data:text/javascript,x"), false);
+  assert.equal(isSafeSameOriginRelativeUrl("javascript:alert(1)"), false);
+  assert.equal(sanitizeWorkerUrl("../escape.js"), null);
+  const fallback = defaultWorkerUrl({ location: { search: "?engine=https://evil.example/e.js" } });
+  assert.match(fallback, /cabol_browser_worker\.bc\.js$/);
+  const host = createCabolToolHost({
+    FS: new FakeFS({ "/workspace/a.cabol": "x" }), module: fakeModule(), handle: 1,
+    workerUrl: "https://evil.example/e.js",
+  });
+  assert.equal(host.engineBridge.workerUrl, null);
+  assert.equal(host.engineBridge.rejectedWorkerUrl, "https://evil.example/e.js");
+});
+
+test("hardening: host.restartEngine resets bridge state for re-probe", async () => {
+  const worker = new FakeWorker();
+  const bridge = new CabolEngineBridge({ worker, pingTimeoutMs: 200, timeoutMs: 200 });
+  const host = createCabolToolHost({
+    FS: new FakeFS({ "/workspace/a.cabol": "x" }), module: fakeModule(), handle: 1, engineBridge: bridge,
+  });
+  assert.equal((await bridge.ping()).ok, true);
+  host.restartEngine("hardening test restart");
+  assert.equal(bridge.available, null);
+  assert.equal((await bridge.ping()).ok, true);
+  assert.ok(worker.sent.filter(r => r.method === "ping").length >= 2);
 });

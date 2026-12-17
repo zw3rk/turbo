@@ -12,7 +12,8 @@ import { openSettingsStorage, ED_CONFIG_PATH } from "./settings.js?v=20261020.10
 import { createWebSession } from "../runtime/session.js?v=20261023.1";
 import { migrateCabolWorkspace, readMeta, applyMetaBreakpoints, readBreakpointsFromC, normalizeThemeId } from "./cabol_workspace.js?v=20261020.10";
 import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest } from "./cabol_tools.js?v=20261217.1";
-import { bundleZipFor, downloadBlob, slugOf } from "./cabol_bundle.js?v=20261020.10";
+import { bundleZipFor, downloadBlob, parseBundleZip, slugOf } from "./cabol_bundle.js?v=20261020.10";
+import { signAndSubmitWithKalxas } from "./kalxas_submit.js?v=20261218.1";
 
 const screen = document.querySelector("#screen");
 const canvas = document.querySelector("#terminal");
@@ -90,9 +91,10 @@ function saveTurboPrefs() {
 }
 function editionLabel() { return EDITION_NAMES[activeLang] || "TurboCABOL"; }
 function syncBrands() {
-  document.querySelector("#bundle-export")?.addEventListener("click", () => { void exportBundleFromButton(); });
-
-document.querySelectorAll(".brand[data-lang]").forEach(button => {
+  // Pure state sync only: registering the bundle-export listener here
+  //effectively stacked a duplicate handler on every brand switch (and
+  //the boot path registers it once below), causing repeat downloads.
+  document.querySelectorAll(".brand[data-lang]").forEach(button => {
     button.setAttribute("aria-pressed", String(button.dataset.lang === activeLang));
   });
   document.title = `turbo.cabol.dev · ${editionLabel()}`;
@@ -442,6 +444,77 @@ session = createWebSession({
 });
 
 document.querySelector("#bundle-export")?.addEventListener("click", () => { void exportBundleFromButton(); });
+
+// Restart-engine recovery: rejects pending RPCs, drops a wedged/OOM
+// worker, and re-probes on the next tool request (never a silent hang).
+document.querySelector("#engine-restart")?.addEventListener("click", () => {
+  if (!toolHost?.restartEngine) { report("Restart engine unavailable until the preview starts."); return; }
+  toolHost.restartEngine();
+  report("CABOL engine restarted; the next compile/run re-probes the worker.");
+});
+
+// Validated bundle import: parseBundleZip bounds entry count/sizes,
+// rejects zip-slip names and verifies CRC + manifest hashes before
+// anything reaches /workspace. Only flat (single-segment) entries are
+// written, under their validated basenames.
+const bundleImportInput = document.querySelector("#bundle-import");
+document.querySelector("#bundle-import-btn")?.addEventListener("click", () => bundleImportInput?.click());
+bundleImportInput?.addEventListener("change", () => {
+  void (async () => {
+    const file = bundleImportInput.files?.[0];
+    bundleImportInput.value = "";
+    if (!file) return;
+    try {
+      if (!session.module?.FS) { report("Bundle import unavailable until the preview starts."); return; }
+      const parsed = await parseBundleZip(new Uint8Array(await file.arrayBuffer()));
+      const written = [];
+      for (const entry of parsed.entries) {
+        if (entry.name.includes("/")) {
+          throw new Error(`bundle import: nested entry ${entry.name} rejected (bundles are flat)`);
+        }
+        session.module.FS.writeFile(`/workspace/${entry.name}`, entry.text);
+        written.push(entry.name);
+      }
+      report(`Imported bundle ${file.name}: ${written.join(", ")}`);
+    } catch (error) {
+      report(`Bundle import rejected: ${error?.message || String(error)}`);
+    }
+  })();
+});
+
+// CIP-30 wallet + kalxas.rest submit panel. All network/hex/host
+// validation and both confirmation prompts (incl. the mainnet
+// real-ADA guardrail) live in kalxas_submit.js; output is textContent.
+const walletPanel = document.querySelector("#wallet-panel");
+const walletOpen = document.querySelector("#wallet-open");
+walletOpen?.addEventListener("click", () => {
+  if (!walletPanel) return;
+  walletPanel.hidden = !walletPanel.hidden;
+  walletOpen.setAttribute("aria-expanded", String(!walletPanel.hidden));
+});
+document.querySelector("#kalxas-submit")?.addEventListener("click", () => {
+  void (async () => {
+    const log = document.querySelector("#kalxas-log");
+    const showLog = text => { if (log) log.textContent = text; };
+    try {
+      const wallets = globalThis.cardano ? Object.values(globalThis.cardano) : [];
+      const injected = wallets.find(w => w && typeof w.enable === "function");
+      if (!injected) { showLog("No CIP-30 wallet found (window.cardano). Install/connect a wallet extension first."); return; }
+      const api = await injected.enable();
+      const result = await signAndSubmitWithKalxas({
+        api,
+        txCborHex: document.querySelector("#kalxas-tx")?.value || "",
+        network: document.querySelector("#kalxas-network")?.value || "preprod",
+        confirm: message => globalThis.confirm(message),
+      });
+      showLog(result.ok
+        ? `Submitted via ${result.via} on ${result.network}${result.txId ? ` (tx ${result.txId})` : ""}.`
+        : result.error || "Submission failed.");
+    } catch (error) {
+      showLog(error?.message || String(error));
+    }
+  })();
+});
 
 document.querySelectorAll(".brand[data-lang]").forEach(button => {
   button.addEventListener("click", async () => {

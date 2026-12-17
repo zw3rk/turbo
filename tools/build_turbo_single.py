@@ -50,6 +50,14 @@ def build(root, wasm_dir, output, esbuild):
             f'href="data:image/svg+xml;base64,{encoded_favicon}"',
             1,
         )
+    # The standalone artifact inlines its scripts/styles by design, so
+    # the served page's strict script-src 'self' CSP cannot apply to it;
+    # strip the CSP meta (a single-file artifact's trust boundary is the
+    # file itself) rather than weakening the served page's policy.
+    html = "\n".join(
+        line for line in html.splitlines()
+        if "Content-Security-Policy" not in line
+    )
     style_line = next((line for line in html.splitlines() if 'href="./terminal.css?' in line), None)
     script_line = next((line for line in html.splitlines() if 'src="./terminal.js?' in line), None)
     if not style_line or not script_line:

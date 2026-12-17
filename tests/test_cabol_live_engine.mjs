@@ -29,6 +29,7 @@ const explicit = process.env.CABOL_WASM_WORKER || process.env.CABOL_BROWSER_BUND
 const candidates = [
   process.env.CABOL_WASM_WORKER,
   process.env.CABOL_BROWSER_BUNDLE,
+  "/Users/angerman/Projects/zw3rk/cabol/_build/default/src/wasm/cabol_browser_worker.bc.js",
   "/Users/angerman/Projects/zw3rk/cabol-wt-v05-wasm-prop/_build/default/src/wasm/cabol_browser_worker.bc.js",
   join(root, "www/turbo/cabol_browser_worker.bc.js"),
   join(root, "web/cabol_browser_worker.bc.js"),
@@ -261,5 +262,106 @@ for (const lang of ["cabol", "pascard", "adabasic", "cardalog", "karda"]) {
   console.log(`  ${lang}: flat=${cm.flat} cpu=${rm.cpu} mem=${rm.mem} verdict=${verdict}`);
 }
 
+// --- Plutus V3 / PV11 crypto builtins (full-crypto engine) -------------------
+// PasCard carries the widest builtin surface; each program below must
+// compile to UPLC naming the PV11 builtin(s) and evaluate to ACCEPT
+// end-to-end through cabol_tools.js (compile + run, estimate=0).
+const CRYPTO_PROGRAMS = {
+  hashes: {
+    tokens: ["sha2_256", "blake2b_256"],
+    source: `program Hashes;
+uses PlutusV3;
+plutus v3;
+params Ctx: TScriptContext;
+var
+  Spend : TSpendingScript;
+begin
+  Spend := Ctx.ScriptInfo as TSpendingScript;
+  require(Sha256('abc') = Hex('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'));
+  require(Blake2b_256('abc') = Hex('bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319'));
+  accept
+end.
+`,
+  },
+  signatures: {
+    tokens: ["verifyEd25519Signature", "verifyEcdsaSecp256k1Signature", "verifySchnorrSecp256k1Signature"],
+    source: `program Sigs;
+uses PlutusV3;
+plutus v3;
+params Ctx: TScriptContext;
+var
+  Spend : TSpendingScript;
+begin
+  Spend := Ctx.ScriptInfo as TSpendingScript;
+  require(VerifyEd25519(Hex('402e328251f221237f0b738f6acb8492fd70614d61deb1f6f8e020eb5ced7b38'), 'abc', Hex('e582db5abcb31bc0a54aeff12c9c615c8503cbb6bad2d08e9487076fd4c39d78e15aa157a10484d1bf6a9d8d8f6061d0626169da092e30114b6cd89b8f6d010b')));
+  require(VerifyEcdsaSecp256k1(Hex('0212ea0bc990a7bbdfeeb99b7314f4d1dc842ee658e660add69229e065d0f796c8'), Sha256('abc'), Hex('4494160407bed3c78ca2c6d77d1dbe6c50a9a996558fd6a3911b3edc5374fae1598df8efdb72e0d0c92cc435464e78612e6467e65722679e8355b3615bf0bf3c')));
+  require(VerifySchnorrSecp256k1(Hex('37732f2e11151843fa8d520a9130e111fbf0a4972a3baad858ea75aee0047f8d'), Hex('8b903a5fbb8c71afe3f7ee5bb550828b74a50a01cae940cafd626ea6043abce0'), Hex('7a8d79af8e83f2b1a50418412ddf070afa54e037b8c8d17e501558cc7643cee86546e8163c19e8e189721f7c86ba76736bdb4b1328389ff457acfc374807fe57')));
+  accept
+end.
+`,
+  },
+  bls12381: {
+    tokens: ["bls12_381"],
+    source: `program Bls;
+uses PlutusV3;
+plutus v3;
+params Ctx: TScriptContext;
+var
+  Spend : TSpendingScript;
+  G, H : BlsG1;
+  Q, T : BlsG2;
+  L, R : BlsMlResult;
+begin
+  Spend := Ctx.ScriptInfo as TSpendingScript;
+  G := BlsG1HashToGroup(Hex('01'), 'dst-one');
+  H := BlsG1HashToGroup(Hex('02'), 'dst-one');
+  Q := BlsG2HashToGroup(Hex('03'), 'dst-two');
+  T := BlsG2HashToGroup(Hex('04'), 'dst-two');
+  require(Length(BlsG1Compress(G)) = 48);
+  require(Length(BlsG2Compress(Q)) = 96);
+  require(BlsG1Equal(G, BlsG1Uncompress(BlsG1Compress(G))));
+  require(BlsG2Equal(Q, BlsG2Uncompress(BlsG2Compress(Q))));
+  require(BlsG1Equal(BlsG1Add(G, H), BlsG1Add(H, G)));
+  require(BlsG2Equal(BlsG2Add(Q, T), BlsG2Add(T, Q)));
+  require(BlsG1Equal(BlsG1ScalarMul(2, G), BlsG1ScalarMul(2, G)));
+  require(BlsG2Equal(BlsG2ScalarMul(2, Q), BlsG2ScalarMul(2, Q)));
+  L := BlsMillerLoop(BlsG1ScalarMul(2, G), Q);
+  R := BlsMillerLoop(G, BlsG2ScalarMul(2, Q));
+  require(BlsFinalVerify(L, R));
+  require(BlsFinalVerify(BlsMulMlResult(L, L), BlsMulMlResult(L, L)));
+  accept
+end.
+`,
+  },
+};
+
+console.log("pascard PV11 crypto:");
+for (const [name, crypto] of Object.entries(CRYPTO_PROGRAMS)) {
+  const file = `/workspace/crypto-${name}.pascard`;
+  const uplcPath = `/workspace/crypto-${name}.uplc`;
+  const fs = new FakeFS({ [file]: crypto.source });
+  const mod = fakeModule();
+  const host = createCabolToolHost({ FS: fs, module: mod, handle: 1, engine });
+  const req = (id, verb) => host.handleRequest(JSON.stringify({
+    id, verb, cli: "pascard", file, out: uplcPath,
+    argv: ["pascard", verb, "-O3", file] }));
+  await req(1, "compile");
+  const uplc = fs.files.get(uplcPath) || "";
+  check(`${name}: compile exit 0`, mod.results[0]?.code === 0, mod.results[0]?.text);
+  for (const token of crypto.tokens) {
+    check(`${name}: uplc names builtin ${token}`, uplc.includes(token), uplc.slice(0, 120));
+  }
+  const cm = mod.metrics.at(-1) || {};
+  check(`${name}: live metrics (estimate=0)`, cm.estimate === 0 && cm.flat > 0 && cm.cpu > 0 && cm.mem > 0, JSON.stringify(cm));
+  await req(2, "run");
+  check(`${name}: run ACCEPT with live cpu/mem`,
+    mod.results[1]?.code === 0 && /ACCEPT/.test(mod.results[1]?.text || ""),
+    mod.results[1]?.text);
+  const rm = mod.metrics.at(-1) || {};
+  check(`${name}: run live cpu/mem>0 (estimate=0)`, rm.estimate === 0 && rm.cpu > 0 && rm.mem > 0, JSON.stringify(rm));
+  await req(3, "check");
+  check(`${name}: check ok`, mod.results[2]?.code === 0 && /check: ok/.test(mod.results[2]?.text || ""), mod.results[2]?.text);
+}
+
 if (failures) { console.log(`\nFAIL: ${failures} live-engine check(s) failed`); process.exit(1); }
-console.log("\nPASS: live 5-language CABOL engine verified through web/cabol_tools.js (compile/run/check/test)");
+console.log("\nPASS: live 5-language CABOL engine verified through web/cabol_tools.js (compile/run/check/test) + PV11 crypto (Sha2_256/Blake2b_256/Ed25519/secp256k1/BLS12-381)");

@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  bundleFor, bundleZipFor, crc32, hash53, sourceMap, zipStore,
+  bundleFor, bundleZipFor, crc32, hash53, parseBundleZip, sourceMap,
+  validateBundleEntryName, validateBundleManifest, zipStore,
 } from "../www/turbo/cabol_bundle.js";
 import { CANON_VESTING_SOURCES, uplcFor } from "../www/turbo/cabol_tools.js";
 
@@ -98,4 +99,31 @@ print("verify_zip expectations OK")
 `;
   const out = execFileSync("python3", ["-I", "-c", script, zipPath, soloPath], { encoding: "utf8" });
   assert.ok(out.includes("verify_zip expectations OK"), out);
+});
+
+// --- Hardening: bounded zip import -------------------------------------------
+
+test("hardening: zipStore refuses traversal entry names on export", () => {
+  assert.throws(() => zipStore([{ name: "../evil.cabol", data: enc.encode("x") }]), /bundle import/);
+  assert.throws(() => zipStore([{ name: "/etc/passwd", data: enc.encode("x") }]), /bundle import/);
+  assert.throws(() => zipStore([{ name: "C:\\evil.cabol", data: enc.encode("x") }]), /bundle import/);
+  assert.equal(validateBundleEntryName("./vesting.cabol"), "vesting.cabol");
+});
+
+test("hardening: parseBundleZip round-trips an exported bundle and rejects bad manifests", async () => {
+  const source = CANON_VESTING_SOURCES.cabol;
+  const u = uplcFor({ lang: "cabol", template: "vesting", source, mode: "checked" });
+  const bundle = await bundleZipFor({
+    name: "vesting.cabol", lang: "cabol", template: "vesting", source,
+    uplcText: u.text, provenance: u.provenance, deployable: u.deployable, reference: u.reference,
+    metrics: { flat: 266, cpu: 6027446, mem: 25856, fee: 13894, estimate: false, basis: "measured" },
+    mode: "checked", breakpoints: [], cursor: { line: 1, col: 1 }, pristine: true, scenario: "V1",
+  });
+  const parsed = await parseBundleZip(bundle.zip);
+  assert.equal(parsed.manifest.format, "cabol-artifact-bundle/1");
+  assert.equal(parsed.entries.length, 4);
+  assert.throws(() => validateBundleManifest({ format: "cabol-artifact-bundle/1" }), /invalid manifest/);
+  const tampered = JSON.parse(JSON.stringify(parsed.manifest));
+  tampered.compiler.plutusVersion = "v2";
+  assert.throws(() => validateBundleManifest(tampered), /invalid manifest/);
 });

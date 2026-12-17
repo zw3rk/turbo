@@ -16,7 +16,8 @@ import { sourceMap, slugOf, hash53, feeScore, bundleZipFor, downloadBlob } from 
 import { readBreakpointsFromC } from "./cabol_workspace.js";
 import { CabolEngineBridge } from "./cabol_engine_bridge.js";
 
-export { CabolEngineBridge, createCabolEngineBridge, defaultWorkerUrl } from "./cabol_engine_bridge.js";
+export { CabolEngineBridge, createCabolEngineBridge, defaultWorkerUrl, sanitizeWorkerUrl } from "./cabol_engine_bridge.js";
+export { isSafeSameOriginRelativeUrl, assertSafeSameOriginRelativeUrl, escapeHtml, parseTurboOpenUrl } from "./security.js";
 
 export const TOOL_LANGS = {
   cabol: { cli: "cabol", ext: ".cabol", edition: "TurboCABOL" },
@@ -202,6 +203,9 @@ export function createCabolToolHost({
   host.engineStatus = () => ({
     available: bridge.available, mode: bridge._mode, lastError: bridge.lastError,
   });
+  // Restart-engine recovery helper (titlebar button / tests): rejects
+  // pending RPCs cleanly and re-probes on the next request.
+  host.restartEngine = (reason) => bridge.restart(reason);
   let fallbackNoted = false;
   const fallbackLog = log => {
     if (fallbackNoted) return log;

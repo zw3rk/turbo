@@ -134,7 +134,12 @@ not edit `web/runtime/` by hand; app-specific shell modules live in `web/`.
   bundle is absent (404, worker error, or timeout) the host falls back
   cleanly to the Phase A prototype model (labelled estimates) and never
   hangs. Verify with `node tests/test_cabol_live_engine.mjs` (skips
-  cleanly when no bundle is present).
+  cleanly when no bundle is present). The shell is hardened per
+  `web/HARDENING_AUDIT.md` (same-origin `?engine=` restriction, strict
+  CSP, bounded zip-slip-safe bundle import, worker restart recovery,
+  and the 4-network kalxas.rest CIP-30 submit path with the mainnet
+  real-ADA guardrail); regression coverage lives in
+  `tests/test_turbo_hardening.mjs`.
 - `serve-turbo-c-web` — local preview at `http://127.0.0.1:8000/turbo/`
   (override `TURBO_WEB_PORT`).
 - `check-turbo-c-web*` — browser qualification suites (Playwright; explicit,

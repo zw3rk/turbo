@@ -6,6 +6,12 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
+    <!-- Strict CSP for the served shell. The standalone single-file
+         build strips this meta (tools/build_turbo_single.py) because
+         it inlines its scripts/styles by design; the served page gets
+         no inline script, no object/plugin content, same-origin
+         workers, and connect() only to self + the kalxas.rest hosts. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://mainnet.kalxas.rest https://preprod.kalxas.rest https://preview.kalxas.rest https://musashi.kalxas.rest; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
     <title>turbo.cabol.dev · TurboCABOL</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <meta name="turbo-preview-revision" content="20261020.10">
@@ -32,10 +38,29 @@
             <button class="brand" data-lang="karda" aria-pressed="false" style="--c:#ff9b3d"><b>Turbo</b>Karda</button>
           </div>
           <button class="bundle-export" id="bundle-export" type="button" title="Download source + .uplc + .uplc.map + manifest.json">Bundle .zip</button>
+          <button class="hdr-btn" id="bundle-import-btn" type="button" title="Import a validated bundle .zip into /workspace">Import .zip</button>
+          <input id="bundle-import" type="file" accept=".zip,application/zip" hidden>
+          <button class="hdr-btn" id="engine-restart" type="button" title="Restart the live CABOL engine worker (clears a wedged/OOM worker)">Restart engine</button>
+          <button class="hdr-btn" id="wallet-open" type="button" aria-expanded="false" aria-controls="wallet-panel" title="CIP-30 wallet sign + kalxas.rest submit (mainnet/preprod/preview/musashi)">Wallet &amp; Submit</button>
           <span class="wasm">▣ WASM</span>
-          <a href="https://cabol.dev/">cabol.dev ↗</a>
+          <a href="https://cabol.dev/" rel="noopener noreferrer">cabol.dev ↗</a>
         </header>
         <p class="session-note" id="session-note" role="status" aria-live="polite">Opening local workspace storage…</p>
+        <section class="wallet-panel" id="wallet-panel" aria-label="Wallet and submit" hidden>
+          <label>Network
+            <select id="kalxas-network">
+              <option value="preprod">preprod</option>
+              <option value="preview">preview</option>
+              <option value="musashi">musashi (magic 164)</option>
+              <option value="mainnet">mainnet — real ADA</option>
+            </select>
+          </label>
+          <label>Unsigned tx CBOR (hex)
+            <textarea id="kalxas-tx" rows="2" spellcheck="false" autocomplete="off" placeholder="84a4…"></textarea>
+          </label>
+          <button class="hdr-btn" id="kalxas-submit" type="button">Sign &amp; submit via kalxas.rest</button>
+          <pre class="wallet-log" id="kalxas-log" aria-live="polite"></pre>
+        </section>
         <div class="screen" id="screen">
           <canvas id="terminal" aria-label="Turbo editor"></canvas>
           <textarea id="editor-input" class="input-proxy" aria-label="Turbo keyboard input"

@@ -42,6 +42,28 @@ body { background: #000; }
 }
 .bundle-export:hover { color: #000; border-color: #777; background: #fff; }
 .bundle-export:focus-visible { outline: 2px solid #075eff; outline-offset: 1px; }
+.hdr-btn {
+  all: unset; cursor: pointer; padding: 2px 8px; border: 1px solid #333;
+  color: #292a2d; border-radius: 2px; font-size: 12px; font-weight: 600;
+  white-space: nowrap;
+}
+.hdr-btn:hover { color: #000; border-color: #777; background: #fff; }
+.hdr-btn:focus-visible { outline: 2px solid #075eff; outline-offset: 1px; }
+.wallet-panel {
+  flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: end; gap: 10px;
+  padding: 8px 10px; color: #e7e7ff; background: #10105f;
+  font: 12px/1.4 -apple-system, sans-serif; border-bottom: 1px solid #000;
+}
+.wallet-panel[hidden] { display: none; }
+.wallet-panel label { display: flex; flex-direction: column; gap: 3px; font-weight: 600; }
+.wallet-panel select, .wallet-panel textarea {
+  background: #0000aa; color: #ffff55; border: 1px solid #55ffff;
+  font: 12px ui-monospace, monospace; padding: 3px 6px;
+}
+.wallet-panel textarea { width: min(420px, 60vw); }
+.wallet-panel .hdr-btn { color: #ffff55; border-color: #55ffff; }
+.wallet-panel .hdr-btn:hover { color: #000; background: #ffff55; }
+.wallet-log { margin: 0; flex-basis: 100%; white-space: pre-wrap; word-break: break-word; }
 .wasm { color: #007a1f; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .titlebar a { color: #7a5b00; font-size: 12px; text-decoration: none; white-space: nowrap; }
 .titlebar a:hover { text-decoration: underline; }

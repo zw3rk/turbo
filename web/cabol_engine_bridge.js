@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd.
 //
-// Live bridge to the unified 5-language CABOL browser engine
+// Live bridge to the unified 7-language CABOL browser engine
 // (`cabol_browser_worker.bc.js`, CABOL v0.5.0 Lane C): ping / compile /
 // check / eval / test / dapStep over a Web Worker in the browser, or
 // over an injected `globalThis.CabolWasmEngine` adapter in Node/tests.

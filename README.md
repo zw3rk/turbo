@@ -20,7 +20,7 @@ Entry point: `nix develop -c make help`.
 ## CABOL-family languages & branded editions
 
 Alongside C11, Haskell, Chez Scheme, and Prolog, Turbo carries first-class
-profiles for all five CABOL-family smart-contract languages from the
+profiles for all seven CABOL-family smart-contract languages from the
 [cabol](https://github.com/zw3rk/cabol) project, each with a dedicated
 Borland-style branded edition:
 
@@ -31,6 +31,8 @@ Borland-style branded edition:
 | AdaBasic | `.abas` | `adabasic` | `TurboAdaBasic` (`build/turbo_adabasic`) | `adabasic` |
 | CardaLog | `.clog` | `cardalog` | `TurboCardaLog` (`build/turbo_cardalog`) | `cardalog` |
 | Karda | `.karda` | `karda` | `TurboKarda` (`build/turbo_karda`) | `karda` |
+| UplC | `.upc` | `uplc` | `TurboUplC` (`build/turbo_uplc`) | `uplcc` |
+| CardaQL | `.upql` | `cardaql` | `TurboCardaQL` (`build/turbo_cardaql`) | `cardaql` |
 
 Branded aliases (`TurboCABOL`, `turbocabol`, `TurboPasCard`, …, plus
 `abas`/`clog`) work with `--lang` and `TIMUI_LANG`; `--lang cobol` stays
@@ -42,26 +44,33 @@ column-`*` comments, PasCard `(* … *)`/`{$…}` directives, AdaBasic
 `'`/`REM` comments with no SQL/`GOTO` highlighting (its lexer refuses
 those words), CardaLog variables and `:-` directives, and Karda's pure
 APL/K3 verbs/adverbs where the banned SQL/q words (`select`, `from`,
-`where`, …) always stay plain.
+`where`, …) always stay plain. TurboUplC highlights ISO C99/C11 with
+`[[plutus::validator(...)]]` attributes and Plutus types (`pkh_t`,
+`bytes28_t`, `datum_t`, …); TurboCardaQL highlights case-insensitive
+SQL-92 (`SELECT`, `CREATE VALIDATOR`, `COALESCE`, …) — SQL is permitted
+only in CardaQL. The `.uplc` UPLC Inspector profile remains display-only
+(`compile_verb = NULL`).
 
-**Compile / Run / Check (CABOL v0.4.0 uniform CLI).** All five binaries
-(`cabol`, `pascard`, `adabasic`, `cardalog`, `karda`) share one subcommand
+**Compile / Run / Check (CABOL v0.4.0 uniform CLI).** All seven binaries
+(`cabol`, `pascard`, `adabasic`, `cardalog`, `karda`, `uplcc`, `cardaql`) share one subcommand
 vocabulary — `compile`, `check`, `run` (alias `eval`), and `cost` — with
 flags accepted before or after `FILE`. Turbo uses that uniform surface
 for every edition: F9 (Make) runs
 `<cli> compile [flags…] FILE -o <stem>.uplc` as literal argv, and Ctrl-F9
 runs `<cli> run FILE [flags…]` into the tool-output window (no executable
-handoff, no `X_OK` check) for all five languages. The C path is unchanged.
+handoff, no `X_OK` check) for all seven languages. The C path is unchanged.
 Compiler binaries and flags are env-overridable: `CABOL`/`CABOLFLAGS`
 (`cabol`), `PASCARD`/`PASCARDFLAGS` (`pascard`),
 `ADABASIC`/`ADABASICFLAGS` (`adabasic`),
-`CARDALOG`/`CARDALOGFLAGS` (`cardalog`), `KARDA`/`KARDAFLAGS` (`karda`).
+`CARDALOG`/`CARDALOGFLAGS` (`cardalog`), `KARDA`/`KARDAFLAGS` (`karda`),
+`UPLCC`/`UPLCCFLAGS` (`uplcc`), `CARDAQL`/`CARDAQLFLAGS` (`cardaql`).
 
-**LSP / DAP (CABOL v0.4.0).** All five languages share the unified
+**LSP / DAP (CABOL v0.4.0).** All seven languages share the unified
 `cabol-lsp` server (`lsp_server_bin = "cabol-lsp"`), with language ids
-`cabol`, `pascard`, `adabasic`, `cardalog`, and `karda` matching the
-server's frontend dispatch. Resolution is per-language env first
-(`CABOL_LSP`, `PASCARD_LSP`, `ADABASIC_LSP`, `CARDALOG_LSP`, `KARDA_LSP`),
+`cabol`, `pascard`, `adabasic`, `cardalog`, `karda`, `uplc`, and `cardaql`
+matching the server's frontend dispatch. Resolution is per-language env first
+(`CABOL_LSP`, `PASCARD_LSP`, `ADABASIC_LSP`, `CARDALOG_LSP`, `KARDA_LSP`,
+`UPLC_LSP`, `CARDAQL_LSP`),
 then the shared `CABOL_LSP` fallback, then the static `cabol-lsp` bin;
 when no server binary resolves, completion falls back to local
 outline/keyword/builtin docs with no errors. Debugging shares the
@@ -126,7 +135,7 @@ not edit `web/runtime/` by hand; app-specific shell modules live in `web/`.
   never committed), `www-turbo` also serves it as
   `www/turbo/cabol_browser_worker.bc.js`. The web tool host
   (`web/cabol_tools.js` + `web/cabol_engine_bridge.js`) then runs
-  compile/run/eval/check/test/cost for all five CABOL-family languages
+  compile/run/eval/check/test/cost for all seven CABOL-family languages
   through that live engine in a Web Worker — real `.uplc`/`.uplc.map`
   and Flat/CPU/Mem metrics (`estimate = 0`) in the UPLC Inspector and
   status bar. The worker URL defaults to `./cabol_browser_worker.bc.js`

@@ -38,6 +38,17 @@ test("bundleFor produces a turbo-bundle/1 record with a 10-char id prefix", () =
   assert.match(b.id, /^[0-9a-f]{14}$/);
 });
 
+test("bundleFor carries TurboUplC/TurboCardaQL edition metadata", () => {
+  const upc = bundleFor({ name: "vesting.upc", lang: "uplc", template: "vesting", source: CANON_VESTING_SOURCES.uplc, breakpoints: [], mode: "checked", cursor: { line: 1, col: 1 } });
+  assert.equal(upc.edition, "TurboUplC");
+  assert.equal(upc.lang, "uplc");
+  assert.equal(upc.file, "vesting.upc");
+  const upql = bundleFor({ name: "vesting.upql", lang: "cardaql", template: "vesting", source: CANON_VESTING_SOURCES.cardaql, breakpoints: [], mode: "checked", cursor: { line: 1, col: 1 } });
+  assert.equal(upql.edition, "TurboCardaQL");
+  assert.equal(upql.lang, "cardaql");
+  assert.equal(upql.file, "vesting.upql");
+});
+
 test("zipStore + artifact bundle passes Python zipfile.testzip and verify_zip expectations", async () => {
   const source = CANON_VESTING_SOURCES.cabol;
   const u = uplcFor({ lang: "cabol", template: "vesting", source, mode: "checked" });

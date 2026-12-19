@@ -51,6 +51,7 @@ const TURBO_PREFS_KEY = "cabol-turbo-prefs-v1";
 const EDITION_NAMES = {
   c: "Turbo C", cabol: "TurboCABOL", pascard: "TurboPasCard",
   adabasic: "TurboAdaBasic", cardalog: "TurboCardaLog", karda: "TurboKarda",
+  uplc: "TurboUplC", cardaql: "TurboCardaQL",
 };
 const EDITION_ALIASES = {
   c: "c", c11: "c", cabol: "cabol", turbocabol: "cabol",
@@ -58,6 +59,8 @@ const EDITION_ALIASES = {
   adabasic: "adabasic", abas: "adabasic", turboadabasic: "adabasic",
   cardalog: "cardalog", clog: "cardalog", turbocardalog: "cardalog",
   karda: "karda", turbokarda: "karda",
+  uplc: "uplc", uplcc: "uplc", upc: "uplc", turboulplc: "uplc",
+  cardaql: "cardaql", upql: "cardaql", turbocardaql: "cardaql",
 };
 function normalizeLang(value) {
   if (typeof value !== "string") return null;
@@ -252,7 +255,7 @@ async function exportBundleFromButton() {
     const meta = readMeta();
     let name = meta?.active ? meta.active.split("/").pop() : null;
     if (!name) {
-      const names = module.FS.readdir("/workspace").filter(n => /\.(cabol|pascard|abas|clog|karda)$/.test(n));
+      const names = module.FS.readdir("/workspace").filter(n => /\.(cabol|pascard|abas|clog|karda|upc|upql)$/.test(n));
       name = names[0];
     }
     if (!name) { report("Bundle export: no contract file in /workspace yet."); return; }

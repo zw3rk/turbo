@@ -128,7 +128,19 @@ int main(void) {
                    {"clog", "demo.clog"},
                    {"TurboCardaLog", "demo.clog"},
                    {"karda", "demo.karda"},
-                   {"TurboKarda", "demo.karda"}};
+                   {"TurboKarda", "demo.karda"},
+                   {"uplc", "demo.upc"},
+                   {"uplcc", "demo.upc"},
+                   {"upc", "demo.upc"},
+                   {"UplC", "demo.upc"},
+                   {"turbouplc", "demo.upc"},
+                   {"TurboUplC", "demo.upc"},
+                   {"cardaql", "demo.upql"},
+                   {"CARDAQL", "demo.upql"},
+                   {"CardaQL", "demo.upql"},
+                   {"upql", "demo.upql"},
+                   {"turbocardaql", "demo.upql"},
+                   {"TurboCardaQL", "demo.upql"}};
     size_t fi;
     for (fi = 0; fi < sizeof kFamily / sizeof kFamily[0]; ++fi) {
       const char *fargs[] = {"sample", "--lang", kFamily[fi].lang,
@@ -140,9 +152,17 @@ int main(void) {
     }
     {
       const char *eq_args[] = {"sample", "--lang=TurboKarda", "demo.karda"};
+      const char *eq_uplc[] = {"sample", "--lang=TurboUplC", "demo.upc"};
+      const char *eq_upql[] = {"sample", "--lang=TurboCardaQL", "demo.upql"};
       CHECK(borland_sample_parse_args(3, eq_args, "untitled.c", &parsed) ==
             TURBO_C_OK);
       CHECK(parsed.lang && !strcmp(parsed.lang, "TurboKarda"));
+      CHECK(borland_sample_parse_args(3, eq_uplc, "untitled.c", &parsed) ==
+            TURBO_C_OK);
+      CHECK(parsed.lang && !strcmp(parsed.lang, "TurboUplC"));
+      CHECK(borland_sample_parse_args(3, eq_upql, "untitled.c", &parsed) ==
+            TURBO_C_OK);
+      CHECK(parsed.lang && !strcmp(parsed.lang, "TurboCardaQL"));
     }
     saved = parsed;
     {

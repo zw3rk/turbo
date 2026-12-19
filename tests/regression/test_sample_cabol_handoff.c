@@ -155,6 +155,8 @@ static void check_basenames_(void) {
   char long_name[80];
   const char with_nul[] = "escrow\0x.karda";
   CHECK(sample_handoff_basename_valid_("escrow.karda"));
+  CHECK(sample_handoff_basename_valid_("vesting.upc"));
+  CHECK(sample_handoff_basename_valid_("vesting.upql"));
   CHECK(sample_handoff_basename_valid_("a.cabol"));
   CHECK(!sample_handoff_basename_valid_("../escrow.karda"));
   CHECK(!sample_handoff_basename_valid_("a/b.karda"));
@@ -299,6 +301,12 @@ static void check_urls_(void) {
   CHECK(!strcmp(url.lang, "karda") && !strcmp(url.file, "escrow.karda"));
   CHECK(url.line == 4u && url.col == 9u && url.has_mode && url.mode == 1);
   CHECK(url.breakpoint_count == 2u && url.breakpoints[1] == 7u);
+  CHECK(sample_handoff_parse_open_url_(
+      "turbo://open?lang=uplc&file=vesting.upc&bundle=0123456789", &url));
+  CHECK(!strcmp(url.lang, "uplc") && !strcmp(url.file, "vesting.upc"));
+  CHECK(sample_handoff_parse_open_url_(
+      "turbo://open?lang=cardaql&file=vesting.upql&bundle=0123456789", &url));
+  CHECK(!strcmp(url.lang, "cardaql") && !strcmp(url.file, "vesting.upql"));
   CHECK(!sample_handoff_parse_open_url_(
       "https://open?lang=karda&file=escrow.karda&bundle=0123456789", &url));
   CHECK(!sample_handoff_parse_open_url_(
@@ -395,6 +403,8 @@ static void check_bridge_(void) {
   CHECK(status == 200);
   CHECK(strstr(resp, "\"ok\":true") != NULL);
   CHECK(strstr(resp, "\"TurboKarda\"") != NULL);
+  CHECK(strstr(resp, "\"TurboUplC\"") != NULL);
+  CHECK(strstr(resp, "\"TurboCardaQL\"") != NULL);
   CHECK(!queued);
   status = bridge_exchange_(
       "OPTIONS /v1/open HTTP/1.1\r\nOrigin: https://turbo.cabol.dev\r\n"

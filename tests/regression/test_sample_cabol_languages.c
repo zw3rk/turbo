@@ -106,6 +106,8 @@ static void cabol_all_syntax_(void) {
   const SampleLanguageProfile *adabasic = sample_language_by_name_("adabasic");
   const SampleLanguageProfile *cardalog = sample_language_by_name_("clog");
   const SampleLanguageProfile *karda = sample_language_by_name_("karda");
+  const SampleLanguageProfile *uplcc = sample_language_by_name_("TurboUplC");
+  const SampleLanguageProfile *cardaql = sample_language_by_name_("cardaql");
   static const char cabol_text[] =
       "IDENTIFICATION DIVISION.\n"
       "       *> floating comment words\n"
@@ -164,7 +166,40 @@ static void cabol_all_syntax_(void) {
                                    "msg: \"hi\"\n"
                                    "select from where\n"
                                    "pair: a <= b\n";
-  assert(cabol && pascard && adabasic && cardalog && karda);
+  static const char upc_text[] =
+      "#pragma target cardano-uplc-v3\n"
+      "// line comment\n"
+      "/* block comment */\n"
+      "typedef struct {\n"
+      "    pkh_t beneficiary;\n"
+      "    plutus_int_t lock_time;\n"
+      "} VestingDatum;\n"
+      "[[plutus::validator(spending)]]\n"
+      "bool vesting(const ScriptContext *ctx) {\n"
+      "    return plutus_starts_at_or_after(ctx, 42);\n"
+      "}\n"
+      "static int helper(void) { return 1; }\n"
+      "const char *msg = \"hi\";\n";
+  static const char upql_text[] =
+      "-- sql comment\n"
+      "/* block comment */\n"
+      "TARGET CARDANO_UPLC_V3;\n"
+      "CREATE TYPE VestingDatum AS (\n"
+      "    beneficiary BYTES(28),\n"
+      "    lock_time INT\n"
+      ");\n"
+      "CREATE VALIDATOR Vesting (SPENDING)\n"
+      "  DATUM d VestingDatum\n"
+      "AS\n"
+      "  ASSERT signed_ok:\n"
+      "    EXISTS (SELECT 1 FROM tx_signatories s WHERE "
+      "s.pkh = d.beneficiary)\n"
+      "    AND VALIDITY_STARTS_AT_OR_AFTER(d.lock_time);\n"
+      "CREATE FUNCTION helper AS SELECT COALESCE(SUM(o.lovelace), 0) "
+      "FROM tx_outputs o WHERE PAYS_PKH(o, d.beneficiary);\n"
+      "CREATE VIEW v AS SELECT 'it''s' FROM tx_outputs;\n"
+      "select 1 from tx_outputs where true;\n";
+  assert(cabol && pascard && adabasic && cardalog && karda && uplcc && cardaql);
 
   /* CABOL */
   CHECK_ROLE(cabol, cabol_text, "IDENTIFICATION", TIMUI_BORLAND_SYNTAX_KEYWORD);
@@ -287,6 +322,36 @@ static void cabol_all_syntax_(void) {
   cabol_outline_has_(karda, karda_text, "masked");
   cabol_outline_has_(karda, karda_text, "hex");
   cabol_outline_has_(karda, karda_text, "pair");
+
+  /* TurboUplC (.upc) */
+  CHECK_ROLE(uplcc, upc_text, "#pragma", TIMUI_BORLAND_SYNTAX_PREPROC);
+  CHECK_ROLE(uplcc, upc_text, "// line", TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(uplcc, upc_text, "/* block", TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(uplcc, upc_text, "[[plutus::validator(spending)]]",
+             TIMUI_BORLAND_SYNTAX_PREPROC);
+  CHECK_ROLE(uplcc, upc_text, "typedef", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(uplcc, upc_text, "pkh_t", TIMUI_BORLAND_SYNTAX_TYPE);
+  CHECK_ROLE(uplcc, upc_text, "plutus_int_t", TIMUI_BORLAND_SYNTAX_TYPE);
+  CHECK_ROLE(uplcc, upc_text, "return", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(uplcc, upc_text, "42", TIMUI_BORLAND_SYNTAX_NUMBER);
+  CHECK_ROLE(uplcc, upc_text, "\"hi\"", TIMUI_BORLAND_SYNTAX_STRING);
+  cabol_outline_has_(uplcc, upc_text, "VestingDatum");
+  cabol_outline_has_(uplcc, upc_text, "vesting");
+  cabol_outline_has_(uplcc, upc_text, "helper");
+
+  /* TurboCardaQL (.upql): SQL keywords are case-insensitive here. */
+  CHECK_ROLE(cardaql, upql_text, "-- sql", TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(cardaql, upql_text, "/* block", TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(cardaql, upql_text, "SELECT", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(cardaql, upql_text, "select 1", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(cardaql, upql_text, "CREATE", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(cardaql, upql_text, "COALESCE", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(cardaql, upql_text, "28", TIMUI_BORLAND_SYNTAX_NUMBER);
+  CHECK_ROLE(cardaql, upql_text, "'it''s'", TIMUI_BORLAND_SYNTAX_STRING);
+  cabol_outline_has_(cardaql, upql_text, "VestingDatum");
+  cabol_outline_has_(cardaql, upql_text, "Vesting");
+  cabol_outline_has_(cardaql, upql_text, "helper");
+  cabol_outline_has_(cardaql, upql_text, "v");
 }
 
 typedef struct {
@@ -524,6 +589,20 @@ static void cabol_argv0_dispatch_(void) {
          &sample_profile_karda_);
   assert(sample_workbench_profile_for_argv0_("turbo_karda.exe") ==
          &sample_profile_karda_);
+  assert(sample_workbench_profile_for_argv0_("turbo_uplc") ==
+         &sample_profile_uplcc_);
+  assert(sample_workbench_profile_for_argv0_("turbouplc") ==
+         &sample_profile_uplcc_);
+  assert(sample_workbench_profile_for_argv0_("TurboUplC") ==
+         &sample_profile_uplcc_);
+  assert(sample_workbench_profile_for_argv0_("/usr/local/bin/turbo_uplc") ==
+         &sample_profile_uplcc_);
+  assert(sample_workbench_profile_for_argv0_("turbo_cardaql") ==
+         &sample_profile_cardaql_);
+  assert(sample_workbench_profile_for_argv0_("turbocardaql") ==
+         &sample_profile_cardaql_);
+  assert(sample_workbench_profile_for_argv0_("TurboCardaQL") ==
+         &sample_profile_cardaql_);
   assert(sample_workbench_profile_for_argv0_("turbo_c") ==
          &sample_profile_turbo_c_);
   assert(sample_workbench_profile_for_argv0_("borland_editor") ==
@@ -534,13 +613,13 @@ static void cabol_argv0_dispatch_(void) {
   assert(sample_workbench_profile_for_argv0_(NULL) == &sample_profile_turbo_c_);
 }
 
-/* Ctrl-F9 (v0.4.0): all five family languages route Run through the
+/* Ctrl-F9 (v0.4.0): all seven family languages route Run through the
  * `run` verb into the tool window. The refusal message helper is kept
  * for profiles without a run route, exercised via a synthetic copy. */
 static void cabol_ctrlf9_all_run_(void) {
-  static const char *const kAll[] = {"TurboCABOL", "TurboPasCard",
-                                     "TurboAdaBasic", "TurboCardaLog",
-                                     "TurboKarda"};
+  static const char *const kAll[] = {
+      "TurboCABOL", "TurboPasCard", "TurboAdaBasic", "TurboCardaLog",
+      "TurboKarda", "TurboUplC",    "TurboCardaQL"};
   unsigned i;
   for (i = 0; i < sizeof kAll / sizeof kAll[0]; ++i) {
     const SampleLanguageProfile *lang = sample_language_by_name_(kAll[i]);
@@ -775,7 +854,11 @@ int main(int argc, char **argv) {
       {"TurboCardaLog", "TurboCardaLog", "clog", "CARDALOG", "CARDALOGFLAGS",
        "CARDALOG_LSP", "run", "CARDALOG_DAP", "cardalog"},
       {"TurboKarda", "TurboKarda", "karda", "KARDA", "KARDAFLAGS", "KARDA_LSP",
-       "run", "KARDA_DAP", "karda"}};
+       "run", "KARDA_DAP", "karda"},
+      {"TurboUplC", "TurboUplC", "upc", "UPLCC", "UPLCCFLAGS", "UPLC_LSP",
+       "run", "UPLC_DAP", "uplc"},
+      {"TurboCardaQL", "TurboCardaQL", "upql", "CARDAQL", "CARDAQLFLAGS",
+       "CARDAQL_LSP", "run", "CARDAQL_DAP", "cardaql"}};
   char path[] = "/tmp/timui-cabol-open-XXXXXX";
   int fd, sink;
   unsigned i;
@@ -784,18 +867,24 @@ int main(int argc, char **argv) {
     return 2;
   }
   /* Existing language indices 0..3 untouched; family appended at 4..8,
-   * UPLC display profile appended at 9. */
+   * UPLC display profile appended at 9, TurboUplC/TurboCardaQL at 10/11. */
   assert(!strcmp(sample_all_languages_[0]->name, "C11"));
   assert(!strcmp(sample_all_languages_[1]->name, "Haskell"));
   assert(!strcmp(sample_all_languages_[2]->name, "Scheme"));
   assert(!strcmp(sample_all_languages_[3]->name, "Prolog"));
   assert(sizeof(sample_all_languages_) / sizeof(sample_all_languages_[0]) ==
-         10u);
+         12u);
   assert(!strcmp(sample_all_languages_[9]->name, "UPLC"));
   assert(sample_all_languages_[9]->compile_verb == NULL);
   assert(
       sample_language_matches_path_(sample_all_languages_[9], "contract.uplc"));
   assert(sample_language_by_name_("uplc") == sample_all_languages_[9]);
+  assert(!strcmp(sample_all_languages_[10]->name, "UplC"));
+  assert(sample_all_languages_[10]->compile_verb &&
+         !strcmp(sample_all_languages_[10]->compile_verb, "compile"));
+  assert(!strcmp(sample_all_languages_[11]->name, "CardaQL"));
+  assert(sample_language_matches_path_(sample_all_languages_[10], "x.upc"));
+  assert(sample_language_matches_path_(sample_all_languages_[11], "x.upql"));
   assert(sample_native_keys_ != NULL && sample_native_step_ != NULL);
 
   fd = mkstemp(path);

@@ -6,8 +6,9 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import {
   CANON_VESTING_SOURCES, CabolEngineBridge, compileModel, createCabolToolHost,
-  defaultWorkerUrl, isSafeSameOriginRelativeUrl, metricsFor, pollToolRequest,
-  runModel, sanitizeWorkerUrl, uplcFor,
+  defaultWorkerUrl, isSafeSameOriginRelativeUrl, langOfRequest, metricsFor,
+  pollToolRequest, runModel, SAMPLE_SOURCES, sanitizeWorkerUrl, TOOL_LANGS,
+  uplcFor,
 } from "../www/turbo/cabol_tools.js";
 
 class FakeFS {
@@ -56,6 +57,44 @@ test("metrics: pristine vesting is measured, edits are labelled estimates", () =
   const arrayLang = metricsFor({ lang: "karda", template: "escrow", source: "x", mode: "unchecked" });
   assert.equal(arrayLang.estimate, true);
   assert.ok(arrayLang.flat > 0 && arrayLang.cpu > 0);
+});
+
+test("7 editions: TOOL_LANGS, vesting canon and sample templates for uplc/cardaql", () => {
+  assert.deepEqual(Object.keys(TOOL_LANGS).sort(),
+    ["adabasic", "cabol", "cardalog", "cardaql", "karda", "pascard", "uplc"]);
+  assert.deepEqual(TOOL_LANGS.uplc, { cli: "uplcc", ext: ".upc", edition: "TurboUplC" });
+  assert.deepEqual(TOOL_LANGS.cardaql, { cli: "cardaql", ext: ".upql", edition: "TurboCardaQL" });
+  assert.equal(langOfRequest({ cli: "uplcc", file: "/workspace/new.upc" }), "uplc");
+  assert.equal(langOfRequest({ cli: "cardaql", file: "/workspace/new.upql" }), "cardaql");
+  assert.equal(langOfRequest({ file: "/workspace/new.upc" }), "uplc");
+  assert.equal(langOfRequest({ file: "/workspace/new.upql" }), "cardaql");
+  const upc = CANON_VESTING_SOURCES.uplc;
+  assert.ok(upc.includes("[[plutus::validator(spending)]]"));
+  assert.ok(upc.includes("bytes28_t") || upc.includes("pkh_t"));
+  assert.ok(upc.includes("plutus_starts_at_or_after"));
+  const upql = CANON_VESTING_SOURCES.cardaql;
+  assert.ok(upql.includes("CREATE VALIDATOR"));
+  assert.ok(upql.includes("VALIDITY_STARTS_AT_OR_AFTER"));
+  assert.ok(upql.includes("PAYS_PKH"));
+  assert.ok(upql.includes("COALESCE"));
+  for (const lang of ["uplc", "cardaql"]) {
+    const pristine = metricsFor({ lang, template: "vesting", source: CANON_VESTING_SOURCES[lang], mode: "checked" });
+    assert.equal(pristine.estimate, false, lang);
+    assert.ok(pristine.flat > 0 && pristine.cpu > 0 && pristine.mem > 0, lang);
+    const made = compileModel(
+      { cli: TOOL_LANGS[lang].cli, verb: "compile", argv: [TOOL_LANGS[lang].cli, "compile", "/workspace/new" + TOOL_LANGS[lang].ext], file: "/workspace/new" + TOOL_LANGS[lang].ext },
+      CANON_VESTING_SOURCES[lang]);
+    assert.equal(made.ok, true, lang);
+    assert.ok(made.out.endsWith(".uplc"), lang);
+  }
+  for (const name of ["vesting", "escrow", "minting", "auction", "uplcrane"])
+    assert.ok(SAMPLE_SOURCES.uplc[name].length > 0, `uplc ${name}`);
+  assert.ok(SAMPLE_SOURCES.uplc.uplcrane.includes("uplcrane-v1"));
+  assert.ok(SAMPLE_SOURCES.uplc.uplcrane.includes("extern \"raylib\""));
+  for (const name of ["vesting", "escrow", "minting", "auction", "sell_nft"])
+    assert.ok(SAMPLE_SOURCES.cardaql[name].length > 0, `cardaql ${name}`);
+  assert.ok(SAMPLE_SOURCES.cardaql.sell_nft.includes("PAYS_PKH"));
+  assert.ok(SAMPLE_SOURCES.cardaql.sell_nft.includes("tx_outputs"));
 });
 
 test("compile model: edited buffer gives the estimate success log; empty source errors", () => {

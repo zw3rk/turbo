@@ -1967,6 +1967,232 @@ static const SampleStdDoc sample_karda_docs_[] = {
     {"@", "xs @ i — At / index"},
     {"%", "%[n] — Take n (dyadic)"}};
 
+/* 5e1. TurboUplC (.upc, uplcc) ----------------------------------------- */
+/* ISO C99/C11 smart-contract dialect (spec v2.3 section 1): C keywords are
+ * case-sensitive; Plutus types and plutus_* helpers are TYPE/docs. */
+static const char *const sample_upc_extensions_[] = {".upc", NULL};
+static const char *const sample_upc_aliases_[] = {
+    BORLAND_SAMPLE_LANG_UPLC_ALIASES, NULL};
+static const char *const sample_upc_keywords_[] = {
+    "auto",     "break",    "case",     "char",    "const",   "continue",
+    "default",  "do",       "double",   "else",    "enum",    "extern",
+    "float",    "for",      "goto",     "if",      "inline",  "int",
+    "long",     "register", "restrict", "return",  "short",   "signed",
+    "sizeof",   "static",   "struct",   "switch",  "typedef", "union",
+    "unsigned", "void",     "volatile", "while",   "_Bool",   "_Atomic",
+    "bool",     "true",     "false",    "include", "define",  "ifdef",
+    "ifndef",   "endif",    "pragma",   "elif",    "error",   "undef",
+    "line"};
+static const char *const sample_upc_types_[] = {
+    "plutus_int_t",  "int64_t",   "int32_t",   "uint32_t",
+    "uint64_t",      "uint8_t",   "int8_t",    "size_t",
+    "bytes_t",       "bytes28_t", "bytes32_t", "pkh_t",
+    "policy_id_t",   "tx_id_t",   "str_t",     "cstr_t",
+    "data_t",        "list_t",    "map_t",     "datum_t",
+    "redeemer_t",    "tx_info_t", "value_t",   "script_context_t",
+    "ScriptContext", "TxInfo",    "bool"};
+static const SampleStdDoc sample_upc_docs_[] = {
+    {"plutus_starts_at_or_after",
+     "plutus_starts_at_or_after(ctx, ts) — Safe validity lower fence"},
+    {"plutus_ends_before",
+     "plutus_ends_before(ctx, ts) — Safe validity upper fence"},
+    {"plutus_signed_by", "plutus_signed_by(ctx, pkh) — Beneficiary signed"},
+    {"plutus_pays_pkh", "plutus_pays_pkh(ctx, pkh, amt) — Output pays pkh"},
+    {"plutus_pays_script",
+     "plutus_pays_script(ctx, hash, amt) — Output pays script"},
+    {"plutus_has_datum_hash",
+     "plutus_has_datum_hash(ctx, hash) — Output datum hash"},
+    {"plutus_mints", "plutus_mints(ctx, policy, name, qty) — Mint quantity"},
+    {"blake2b_256", "blake2b_256(bytes) — BLAKE2b-256 digest"},
+    {"sha2_256", "sha2_256(bytes) — SHA-2-256 digest"},
+    {"ffiAlloc", "ffiAlloc(n) — uplcrane-v1 heap allocation"},
+    {"ffiLoad32", "ffiLoad32(ptr, idx) — uplcrane-v1 inline i32 load"},
+    {"ffiStore32", "ffiStore32(ptr, idx, v) — uplcrane-v1 inline i32 store"},
+    {"ffiLoadI8", "ffiLoadI8(ptr, idx) — uplcrane-v1 inline i8 load"}};
+static size_t sample_upc_lex_step_(const char *p, size_t len, size_t off,
+                                   bool first_nonblank, bool preceded_by_ws,
+                                   void *state, TimuiBorlandSyntaxRole *role) {
+  unsigned char c = (unsigned char)p[off];
+  (void)preceded_by_ws;
+  (void)state;
+  if (c == '/' && off + 1u < len && p[off + 1u] == '/') {
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return sample_scan_eol_(p, len, off);
+  }
+  if (c == '/' && off + 1u < len && p[off + 1u] == '*') {
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return sample_scan_block2_(p, len, off, "*/");
+  }
+  if (first_nonblank && c == '#') {
+    *role = TIMUI_BORLAND_SYNTAX_PREPROC;
+    return sample_scan_eol_(p, len, off);
+  }
+  if (c == '[' && off + 1u < len && p[off + 1u] == '[') {
+    size_t end = off + 2u;
+    while (end + 1u < len && !(p[end] == ']' && p[end + 1u] == ']'))
+      ++end;
+    end = end + 1u < len ? end + 2u : len;
+    *role = TIMUI_BORLAND_SYNTAX_PREPROC;
+    return end;
+  }
+  if (c == '"') {
+    *role = TIMUI_BORLAND_SYNTAX_STRING;
+    return sample_lex_quoted_(p, len, off, '"');
+  }
+  if (c == '\'') {
+    *role = TIMUI_BORLAND_SYNTAX_STRING;
+    return sample_lex_quoted_(p, len, off, '\'');
+  }
+  if (c >= '0' && c <= '9') {
+    *role = TIMUI_BORLAND_SYNTAX_NUMBER;
+    if (c == '0' && off + 1u < len &&
+        (p[off + 1u] == 'x' || p[off + 1u] == 'X'))
+      return sample_lex_number_(p, len, off + 2u, "abcdefABCDEFuUlL");
+    return sample_lex_number_(p, len, off + 1u, ".eEpPuUlL");
+  }
+  if (sample_intel_is_ident_start_((char)c)) {
+    size_t end =
+        sample_scan_ident_(p, len, off + 1u, sample_intel_is_ident_char_);
+    if (sample_kw_match_(p + off, end - off, sample_upc_keywords_,
+                         SAMPLE_ARRAY_LEN_(sample_upc_keywords_)))
+      *role = TIMUI_BORLAND_SYNTAX_KEYWORD;
+    else if (sample_kw_match_(p + off, end - off, sample_upc_types_,
+                              SAMPLE_ARRAY_LEN_(sample_upc_types_)))
+      *role = TIMUI_BORLAND_SYNTAX_TYPE;
+    return end;
+  }
+  return off;
+}
+static TimuiBorlandResult sample_syntax_upc_(
+    const TimuiBorlandContext *ctx, const TimuiBorlandTextSnapshot *snap,
+    TimuiBorlandScratch *scratch, const TimuiBorlandDecoration **out_spans,
+    size_t *out_count) {
+  (void)ctx;
+  return sample_syntax_engine_(snap, scratch, out_spans, out_count,
+                               sample_upc_lex_step_);
+}
+/* C11 outline plus the `} Name;` typedef-close form used by .upc aggregates. */
+static size_t sample_upc_outline_parse_(const TimuiBorlandTextSnapshot *snap,
+                                        SampleSymbol *out, size_t cap) {
+  size_t count = sample_outline_parse_(snap, out, cap), i;
+  SampleLineIter it = {snap, 0, 0, 0, 0, 0, NULL};
+  while (sample_line_next_(&it, out, count, cap)) {
+    size_t p = it.indent;
+    if (p >= it.len || it.line[p] != '}')
+      continue;
+    p = sample_skip_ws_(it.line, it.len, p + 1u);
+    if (p >= it.len || !sample_intel_is_ident_start_(it.line[p]))
+      continue;
+    {
+      size_t end = sample_scan_ident_(it.line, it.len, p + 1u,
+                                      sample_intel_is_ident_char_);
+      bool dup = false;
+      for (i = 0; i < count; ++i)
+        if (strlen(out[i].name) == end - p &&
+            !memcmp(out[i].name, it.line + p, end - p))
+          dup = true;
+      if (!dup)
+        sample_symbol_push_at_(out, &count, cap, &it, p, end - p, p,
+                               SAMPLE_SYM_TYPEDEF);
+    }
+  }
+  return count;
+}
+
+/* 5e3. TurboCardaQL (.upql, cardaql) ----------------------------------- */
+/* SQL-92 dialect (spec v2.3 section 2), case-insensitive keywords.
+ * Strings use '' escapes (no backslash escape). */
+static const char *const sample_upql_extensions_[] = {".upql", NULL};
+static const char *const sample_upql_aliases_[] = {
+    BORLAND_SAMPLE_LANG_CARDAQL_ALIASES, NULL};
+static const char *const sample_upql_keywords_[] = {
+    "SELECT",    "FROM",     "WHERE",     "CREATE",   "VALIDATOR", "TYPE",
+    "VARIANT",   "FUNCTION", "VIEW",      "AS",       "AND",       "OR",
+    "NOT",       "EXISTS",   "CASE",      "WHEN",     "THEN",      "ELSE",
+    "END",       "IN",       "BETWEEN",   "JOIN",     "INNER",     "LEFT",
+    "RIGHT",     "OUTER",    "ON",        "GROUP",    "BY",        "HAVING",
+    "UNION",     "ALL",      "DISTINCT",  "SUM",      "COUNT",     "MIN",
+    "MAX",       "AVG",      "COALESCE",  "NULL",     "TRUE",      "FALSE",
+    "IS",        "LIKE",     "PRIMARY",   "KEY",      "TARGET",    "ASSERT",
+    "WITH",      "DATUM",    "REDEEMER",  "SPENDING", "MINTING",   "CERTIFYING",
+    "REWARDING", "VOTING",   "PROPOSING", "BLASTER",  "INVARIANT", "INT",
+    "BYTES",     "TEXT",     "BOOL",      "LIMIT"};
+static const SampleStdDoc sample_upql_docs_[] = {
+    {"PAYS_PKH", "PAYS_PKH(output, pkh) — Total output-pays-pkh predicate"},
+    {"PAYS_SCRIPT",
+     "PAYS_SCRIPT(output, hash) — Total output-pays-script predicate"},
+    {"HAS_DATUM_HASH",
+     "HAS_DATUM_HASH(output, hash) — Total datum-hash predicate"},
+    {"VALIDITY_STARTS_AT_OR_AFTER",
+     "VALIDITY_STARTS_AT_OR_AFTER(ts) — Safe lower validity fence"},
+    {"VALIDITY_ENDS_BEFORE",
+     "VALIDITY_ENDS_BEFORE(ts) — Safe upper validity fence"},
+    {"COALESCE", "COALESCE(a, b) — First non-NULL value"},
+    {"TX_SIGNATORIES", "tx_signatories — Virtual relation (idx, pkh)"},
+    {"TX_OUTPUTS", "tx_outputs — Virtual relation of transaction outputs"},
+    {"TX_INPUTS", "tx_inputs — Virtual relation of transaction inputs"},
+    {"TX_MINT", "tx_mint — Virtual relation (policy_id, asset_name, qty)"},
+    {"SERIALISE_DATA", "serialise_data(data) — Canonical Data serialisation"},
+    {"BLAKE2B_256", "blake2b_256(bytes) — BLAKE2b-256 digest"}};
+static size_t sample_upql_lex_step_(const char *p, size_t len, size_t off,
+                                    bool first_nonblank, bool preceded_by_ws,
+                                    void *state, TimuiBorlandSyntaxRole *role) {
+  unsigned char c = (unsigned char)p[off];
+  size_t end;
+  (void)first_nonblank;
+  (void)preceded_by_ws;
+  (void)state;
+  if (c == '-' && off + 1u < len && p[off + 1u] == '-') {
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return sample_scan_eol_(p, len, off);
+  }
+  if (c == '/' && off + 1u < len && p[off + 1u] == '*') {
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return sample_scan_block2_(p, len, off, "*/");
+  }
+  if (c == '\'') {
+    *role = TIMUI_BORLAND_SYNTAX_STRING;
+    return sample_scan_quoted_nobs_(p, len, off, '\'', true);
+  }
+  if (c == '"') {
+    *role = TIMUI_BORLAND_SYNTAX_STRING;
+    return sample_scan_quoted_nobs_(p, len, off, '"', true);
+  }
+  if (c >= '0' && c <= '9') {
+    *role = TIMUI_BORLAND_SYNTAX_NUMBER;
+    return sample_lex_number_(p, len, off + 1u, "._");
+  }
+  if (sample_intel_is_ident_start_((char)c)) {
+    end =
+        sample_scan_ident_utf8_(p, len, off + 1u, sample_intel_is_ident_char_);
+    if (sample_kw_imatch_(p + off, end - off, sample_upql_keywords_,
+                          SAMPLE_ARRAY_LEN_(sample_upql_keywords_)))
+      *role = TIMUI_BORLAND_SYNTAX_KEYWORD;
+    return end;
+  }
+  return off;
+}
+static TimuiBorlandResult sample_syntax_upql_(
+    const TimuiBorlandContext *ctx, const TimuiBorlandTextSnapshot *snap,
+    TimuiBorlandScratch *scratch, const TimuiBorlandDecoration **out_spans,
+    size_t *out_count) {
+  (void)ctx;
+  return sample_syntax_engine_(snap, scratch, out_spans, out_count,
+                               sample_upql_lex_step_);
+}
+static size_t sample_upql_outline_parse_(const TimuiBorlandTextSnapshot *snap,
+                                         SampleSymbol *out, size_t cap) {
+  static const SampleKwKind kUpqlDefs[] = {
+      {"CREATE VALIDATOR", SAMPLE_SYM_HEADER},
+      {"CREATE FUNCTION", SAMPLE_SYM_FUNCTION},
+      {"CREATE VIEW", SAMPLE_SYM_STRUCT},
+      {"CREATE TYPE", SAMPLE_SYM_STRUCT},
+      {"CREATE VARIANT", SAMPLE_SYM_ENUM}};
+  return sample_kw_outline_parse_(
+      snap, out, cap, kUpqlDefs, SAMPLE_ARRAY_LEN_(kUpqlDefs),
+      sample_intel_is_ident_start_, sample_intel_is_ident_char_);
+}
+
 /* =========================================================================
  * 5e2. UPLC PROFILE (compiled term text; Inspector highlighting, §10)
  * ========================================================================= */
@@ -2103,6 +2329,24 @@ static const SampleLanguageProfile sample_language_karda_ =
                          sample_karda_keywords_, "#karda", "compile", ".uplc",
                          "run", "check", "KARDA_LSP", "KARDA_DAP", "cabol-dap");
 
+static const SampleLanguageProfile sample_language_uplcc_ =
+    SAMPLE_LANG_PROFILE_("UplC", "uplc", "cabol-lsp", "UPLCC", "uplcc",
+                         "UPLCCFLAGS", NULL, sample_upc_extensions_,
+                         sample_upc_aliases_, sample_intel_is_ident_start_,
+                         sample_intel_is_ident_char_, sample_syntax_upc_,
+                         sample_upc_outline_parse_, sample_upc_docs_,
+                         sample_upc_keywords_, "#uplc", "compile", ".uplc",
+                         "run", "check", "UPLC_LSP", "UPLC_DAP", "cabol-dap");
+
+static const SampleLanguageProfile sample_language_cardaql_ =
+    SAMPLE_LANG_PROFILE_(
+        "CardaQL", "cardaql", "cabol-lsp", "CARDAQL", "cardaql", "CARDAQLFLAGS",
+        NULL, sample_upql_extensions_, sample_upql_aliases_,
+        sample_intel_is_ident_start_, sample_intel_is_ident_char_,
+        sample_syntax_upql_, sample_upql_outline_parse_, sample_upql_docs_,
+        sample_upql_keywords_, "#cardaql", "compile", ".uplc", "run", "check",
+        "CARDAQL_LSP", "CARDAQL_DAP", "cabol-dap");
+
 /* `.uplc` is display-only: compile_verb NULL keeps the legacy path, so the
  * no-overwrite guard in sample_compile_output_path_ never maps a `.uplc`
  * source onto itself through this profile. */
@@ -2126,7 +2370,8 @@ static const SampleLanguageProfile *const sample_all_languages_[] = {
     &sample_language_scheme_,   &sample_language_prolog_,
     &sample_language_cabol_,    &sample_language_pascard_,
     &sample_language_adabasic_, &sample_language_cardalog_,
-    &sample_language_karda_,    &sample_language_uplc_};
+    &sample_language_karda_,    &sample_language_uplc_,
+    &sample_language_uplcc_,    &sample_language_cardaql_};
 
 #define SAMPLE_TURBO_PROFILE_(prog, name, file, langs, nlangs, def_lang)       \
   {(prog),                                                                     \
@@ -2199,6 +2444,14 @@ static const SampleWorkbenchProfile sample_profile_karda_ =
     SAMPLE_BRANDED_PROFILE_("turbo_karda", "TurboKarda", "new.karda", 8u,
                             &sample_language_karda_);
 
+static const SampleWorkbenchProfile sample_profile_uplcc_ =
+    SAMPLE_BRANDED_PROFILE_("turbo_uplc", "TurboUplC", "new.upc", 10u,
+                            &sample_language_uplcc_);
+
+static const SampleWorkbenchProfile sample_profile_cardaql_ =
+    SAMPLE_BRANDED_PROFILE_("turbo_cardaql", "TurboCardaQL", "new.upql", 11u,
+                            &sample_language_cardaql_);
+
 #undef SAMPLE_BRANDED_PROFILE_
 
 #undef SAMPLE_TURBO_PROFILE_
@@ -2240,7 +2493,8 @@ static const SampleWorkbenchProfile *const sample_tool_profiles_[] = {
     &sample_profile_scheme_,   &sample_profile_prolog_,
     &sample_profile_cabol_,    &sample_profile_pascard_,
     &sample_profile_adabasic_, &sample_profile_cardalog_,
-    &sample_profile_karda_};
+    &sample_profile_karda_,    &sample_profile_uplcc_,
+    &sample_profile_cardaql_};
 
 static inline const SampleWorkbenchProfile *
 sample_workbench_profile_for_lang_(const SampleWorkbenchProfile *base,
@@ -2291,7 +2545,11 @@ sample_workbench_profile_for_argv0_(const char *a0) {
                    {"turbo_cardalog", &sample_profile_cardalog_},
                    {"turbocardalog", &sample_profile_cardalog_},
                    {"turbo_karda", &sample_profile_karda_},
-                   {"turbokarda", &sample_profile_karda_}};
+                   {"turbokarda", &sample_profile_karda_},
+                   {"turbo_uplc", &sample_profile_uplcc_},
+                   {"turbouplc", &sample_profile_uplcc_},
+                   {"turbo_cardaql", &sample_profile_cardaql_},
+                   {"turbocardaql", &sample_profile_cardaql_}};
   const char *base = a0 ? strrchr(a0, '/') : NULL;
   size_t i, base_len;
   base = base ? base + 1 : a0;

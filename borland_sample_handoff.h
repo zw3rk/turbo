@@ -45,7 +45,7 @@ typedef struct {
 } SampleOpenUrl;
 
 static const char *const sample_handoff_family_exts_[] = {
-    ".cabol", ".pascard", ".abas", ".clog", ".karda", NULL};
+    ".cabol", ".pascard", ".abas", ".clog", ".karda", ".upc", ".upql", NULL};
 
 /* Sanitised basename: 1..64 bytes, printable, no '/', '\\', NUL or control
  * bytes, no ".." anywhere, and a CABOL-family extension with a real stem. */
@@ -1124,7 +1124,8 @@ static inline int sample_bridge_handle_(const SampleBridgeRequest *req,
       text = "OK";
       body = "{\"ok\":true,\"version\":\"" SAMPLE_HANDOFF_VERSION
              "\",\"editions\":[\"TurboCABOL\",\"TurboPasCard\","
-             "\"TurboAdaBasic\",\"TurboCardaLog\",\"TurboKarda\"]}";
+             "\"TurboAdaBasic\",\"TurboCardaLog\",\"TurboKarda\","
+             "\"TurboUplC\",\"TurboCardaQL\"]}";
     }
   } else if (!strcmp(req->path, "/v1/open")) {
     if (strcmp(req->method, "POST") != 0) {

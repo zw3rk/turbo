@@ -124,6 +124,54 @@ static const char turbo_c_web_vesting_karda_[] =
     "PlutusV3.spending[Vesting; `data; claim];\nPlutusV3.export[`validator; "
     "validator];\n";
 
+static const char turbo_c_web_vesting_uplc_[] =
+    "#pragma target cardano-uplc-v3\n"
+    "\n"
+    "typedef struct {\n"
+    "    pkh_t beneficiary;\n"
+    "    plutus_int_t lock_time;\n"
+    "} VestingDatum;\n"
+    "\n"
+    "[[plutus::validator(spending)]]\n"
+    "bool vesting(const ScriptContext *ctx, const VestingDatum *d,\n"
+    "             data_t redeemer) {\n"
+    "    bool signed_by_owner = false;\n"
+    "    for (size_t i = 0; i < ctx->tx.signatories.len; i++) {\n"
+    "        if (ctx->tx.signatories.items[i] == d->beneficiary) {\n"
+    "            signed_by_owner = true;\n"
+    "        }\n"
+    "    }\n"
+    "    return signed_by_owner && plutus_starts_at_or_after(ctx, d->lock_time);\n"
+    "}\n"
+    "\n"
+    "#pragma blaster invariant \"EarlyUnlockBlocked\": \\\n"
+    "    plutus_starts_at_or_after(ctx, d->lock_time)\n";
+static const char turbo_c_web_vesting_cardaql_[] =
+    "TARGET CARDANO_UPLC_V3;\n"
+    "\n"
+    "CREATE TYPE VestingDatum AS (\n"
+    "    beneficiary BYTES(28),\n"
+    "    lock_time INT\n"
+    ");\n"
+    "\n"
+    "CREATE VALIDATOR Vesting (SPENDING)\n"
+    "  DATUM d VestingDatum\n"
+    "AS\n"
+    "  ASSERT beneficiary_signed:\n"
+    "    EXISTS (\n"
+    "      SELECT 1\n"
+    "      FROM tx_signatories s\n"
+    "      WHERE s.pkh = d.beneficiary\n"
+    "    );\n"
+    "\n"
+    "  ASSERT after_lock_time:\n"
+    "    VALIDITY_STARTS_AT_OR_AFTER(d.lock_time);\n"
+    "\n"
+    "  BLASTER INVARIANT early_unlock_blocked:\n"
+    "    COALESCE((SELECT SUM(o.lovelace)\n"
+    "              FROM tx_outputs o\n"
+    "              WHERE PAYS_PKH(o, d.beneficiary)), 0) >= 0;\n";
+
 static const char *turbo_c_web_template_for_(const SampleLanguageProfile *lang,
                                              size_t *len) {
   const char *text = turbo_c_web_hello_;
@@ -137,6 +185,10 @@ static const char *turbo_c_web_template_for_(const SampleLanguageProfile *lang,
     text = turbo_c_web_vesting_cardalog_;
   else if (lang == &sample_language_karda_)
     text = turbo_c_web_vesting_karda_;
+  else if (lang == &sample_language_uplcc_)
+    text = turbo_c_web_vesting_uplc_;
+  else if (lang == &sample_language_cardaql_)
+    text = turbo_c_web_vesting_cardaql_;
   if (len)
     *len = strlen(text);
   return text;

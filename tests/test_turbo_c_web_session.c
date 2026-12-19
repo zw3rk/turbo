@@ -416,6 +416,34 @@ static void check_branded(void) {
   turbo_c_stop(handle);
 }
 
+/* TurboUplC/TurboCardaQL branded starts: profile + override resolve,
+ * the branded default file seeds with the authentic vesting template.
+ * Caller supplies a fresh workspace (seed marker removed). */
+static void check_branded_extra(const char *lang_name,
+                                const SampleWorkbenchProfile *profile,
+                                const SampleLanguageProfile *language,
+                                const char *filename, const char *needle1,
+                                const char *needle2) {
+  uintptr_t handle = turbo_c_start_ex(80, 22, lang_name, 1u);
+  TurboCWebSession *session;
+  char text[4096];
+  FILE *file;
+  assert(handle != 0);
+  session = turbo_c_web_session_(handle);
+  assert(session->app->profile == profile);
+  assert(session->app->lang_override == language);
+  assert(session->app->args.path == profile->default_filename);
+  assert(session->app->check_mode == SAMPLE_CHECK_UNCHECKED);
+  assert(turbo_c_frame(handle) == 0);
+  assert(file_text(session->app, text, sizeof text) > 0u);
+  assert(strstr(text, needle1) != NULL);
+  assert(strstr(text, needle2) != NULL);
+  file = fopen(filename, "rb");
+  assert(file != NULL);
+  assert(fclose(file) == 0);
+  turbo_c_stop(handle);
+}
+
 int main(void) {
   char old_cwd[4096];
   char temp_dir[] = "/tmp/turbo-c-web-session-XXXXXX";
@@ -461,6 +489,16 @@ int main(void) {
   assert(remove(turbo_c_web_seed_marker_) == 0);
   check_branded();
   assert(remove("new.karda") == 0);
+  assert(remove(turbo_c_web_seed_marker_) == 0);
+  check_branded_extra(
+      "TurboUplC", &sample_profile_uplcc_, &sample_language_uplcc_, "new.upc",
+      "plutus_starts_at_or_after", "[[plutus::validator(spending)]]");
+  assert(remove("new.upc") == 0);
+  assert(remove(turbo_c_web_seed_marker_) == 0);
+  check_branded_extra("TurboCardaQL", &sample_profile_cardaql_,
+                      &sample_language_cardaql_, "new.upql",
+                      "VALIDITY_STARTS_AT_OR_AFTER", "PAYS_PKH");
+  assert(remove("new.upql") == 0);
   assert(remove(turbo_c_web_seed_marker_) == 0);
   assert(chdir(old_cwd) == 0);
   assert(rmdir(temp_dir) == 0);

@@ -20,14 +20,16 @@ export const UNCHECKED = [
   "purpose-tag", "scriptinfo-payload", "txinfo-arity", "txoutref-walk",
   "field-kinds",
 ];
-const PURPOSE = { vesting: "spend", escrow: "spend", minting: "mint", auction: "spend" };
-const TNAME = { vesting: "Vesting", escrow: "Escrow", minting: "Minting policy", auction: "Auction" };
+const PURPOSE = { vesting: "spend", escrow: "spend", minting: "mint", auction: "spend", sell_nft: "spend" };
+const TNAME = { vesting: "Vesting", escrow: "Escrow", minting: "Minting policy", auction: "Auction", sell_nft: "Sell NFT" };
 const LANG_META = {
   cabol: { name: "CABOL", edition: "TurboCABOL", ext: ".cabol", cli: "cabol" },
   pascard: { name: "PasCard", edition: "TurboPasCard", ext: ".pascard", cli: "pascard" },
   adabasic: { name: "AdaBasic", edition: "TurboAdaBasic", ext: ".abas", cli: "adabasic" },
   cardalog: { name: "CardaLog", edition: "TurboCardaLog", ext: ".clog", cli: "cardalog" },
   karda: { name: "Karda", edition: "TurboKarda", ext: ".karda", cli: "karda" },
+  uplc: { name: "UplC", edition: "TurboUplC", ext: ".upc", cli: "uplcc" },
+  cardaql: { name: "CardaQL", edition: "TurboCardaQL", ext: ".upql", cli: "cardaql" },
   c: { name: "C", edition: "Turbo C", ext: ".c", cli: "cc" },
 };
 
@@ -126,7 +128,7 @@ export function sourceMap(file, uplcText, mode) {
   const srcLines = source.split("\n"), code = [];
   srcLines.forEach((l, i) => {
     const t = l.trim();
-    if (t && !/^(\*|\*>|\(\*|\{|'|REM\b|%|\/)/.test(t) && !/^ {6}\*/.test(l))code.push(i);
+    if (t && !/^(\*|\*>|\(\*|\{|'|REM\b|%|\/|--)/.test(t) && !/^ {6}\*/.test(l))code.push(i);
   });
   if (!code.length)code.push(0);
   const out = (uplcText || "").split("\n");
@@ -362,7 +364,7 @@ function isPlainObject(v) { return v != null && typeof v === "object" && !Array.
 function boundedString(v, max) { return typeof v === "string" && v.length >= 1 && v.length <= max && !ZIP_CONTROL_RE.test(v); }
 function nonNegInt(v) { return Number.isSafeInteger(v) && v >= 0; }
 
-const MANIFEST_LANGS = new Set(["cabol", "pascard", "adabasic", "cardalog", "karda", "c"]);
+const MANIFEST_LANGS = new Set(["cabol", "pascard", "adabasic", "cardalog", "karda", "uplc", "cardaql", "c"]);
 
 // Strict structural validation of a cabol-artifact-bundle/1 manifest.
 // Unknown extra keys are tolerated for forward compatibility; every

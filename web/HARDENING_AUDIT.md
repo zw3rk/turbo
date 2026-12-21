@@ -203,7 +203,7 @@ line-by-line against the pre-change tree at `d07e08d`.
 ## 9. Full-crypto engine refresh
 
 - `www/turbo` rebuilt with
-  `CABOL_WASM_WORKER=/Users/angerman/Projects/zw3rk/cabol/_build/default/src/wasm/cabol_browser_worker.bc.js`
+  `CABOL_WASM_WORKER=<cabol-checkout>/_build/default/src/wasm/cabol_browser_worker.bc.js`
   (4,801,378 bytes, embedded `cabol_crypto.wasm`); the served copy is
   byte-identical to the source bundle.
 - `tests/test_cabol_live_engine.mjs` now also verifies, through

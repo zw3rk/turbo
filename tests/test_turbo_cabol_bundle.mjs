@@ -78,6 +78,41 @@ test("bundleFor carries TurboSPADA metadata; hash deep link round-trips", async 
   assert.equal(validateBundleManifest(manifest), manifest);
 });
 
+test("bundleFor carries TurboForthano/TurboLamAda/TurboLinAda/TurboAdaTalk metadata; hash deep links round-trip", async () => {
+  const NEW4 = [
+    ["forthano", "TurboForthano", ".4th", "RECORD VESTING-DATUM"],
+    ["lamada", "TurboLamAda", ".lama", "(define-validator vesting spending"],
+    ["linada", "TurboLinAda", ".lina", "validator Vesting"],
+    ["adatalk", "TurboAdaTalk", ".atalk", "Validator subclass: #Vesting"],
+  ];
+  for (const [lang, edition, ext, needle] of NEW4) {
+    const file = `vesting${ext}`;
+    const record = bundleFor({ name: file, lang, template: "vesting", source: CANON_VESTING_SOURCES[lang], breakpoints: [3], mode: "checked", cursor: { line: 1, col: 1 } });
+    assert.equal(record.edition, edition, lang);
+    assert.equal(record.lang, lang);
+    assert.equal(record.file, file);
+    const packed = Buffer.from(JSON.stringify(record), "utf8").toString("base64url");
+    const decoded = readBundleFromHash(`#b=${packed}`);
+    assert.equal(decoded.lang, lang);
+    assert.equal(decoded.file, file);
+    assert.equal(decoded.source, CANON_VESTING_SOURCES[lang]);
+    assert.ok(CANON_VESTING_SOURCES[lang].includes(needle), lang);
+    const u = uplcFor({ lang, template: "vesting", source: CANON_VESTING_SOURCES[lang], mode: "checked" });
+    const bundle = await bundleZipFor({
+      name: file, lang, template: "vesting", source: CANON_VESTING_SOURCES[lang],
+      uplcText: u.text, provenance: u.provenance, deployable: u.deployable, reference: u.reference,
+      metrics: { flat: 266, cpu: 6027446, mem: 25856, fee: 13894, estimate: false, basis: "measured · wave4e O3" },
+      mode: "checked", breakpoints: [], cursor: { line: 1, col: 1 }, pristine: true, scenario: "V1-after-deadline-signed",
+    });
+    const parsed = await parseBundleZip(bundle.zip);
+    const manifest = JSON.parse(parsed.entries.find(e => e.name === "manifest.json").text);
+    assert.equal(manifest.contract.language, lang);
+    assert.equal(manifest.contract.extension, ext);
+    assert.equal(manifest.contract.edition, edition);
+    assert.equal(validateBundleManifest(manifest), manifest);
+  }
+});
+
 test("zipStore + artifact bundle passes Python zipfile.testzip and verify_zip expectations", async () => {
   const source = CANON_VESTING_SOURCES.cabol;
   const u = uplcFor({ lang: "cabol", template: "vesting", source, mode: "checked" });

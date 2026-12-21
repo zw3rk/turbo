@@ -80,7 +80,8 @@ static const char turbo_c_web_vesting_cabol_[] =
     "SCRIPT-TRANSACTION.\n          10 FILLER PIC X(1).\n      *\n       05 "
     "VESTING-REDEEMER.\n          10 FILLER           PIC X(1).\n       05 "
     "SCRIPT-INFO.\n\n       10 VESTING-DATUM.\n          15 BENEFICIARY      "
-    "PIC X(28).\n          15 DEADLINE         PIC S9(18) COMP-5.\n      *\n       "
+    "PIC X(28).\n          15 DEADLINE         PIC S9(18) COMP-5.\n      *\n   "
+    "    "
     "PROCEDURE DIVISION.\n       VALIDATE-VESTING.\n           VALIDATE "
     "SIGNATURE OF BENEFICIARY.\n           VALIDATE TIME-RANGE IS AFTER "
     "DEADLINE.\n           ACCEPT.\n\n       END CONTRACT "
@@ -91,17 +92,21 @@ static const char turbo_c_web_vesting_pascard_[] =
     "signed and the validity lower bound is finite\n  and strictly after "
     "the deadline. }\nprogram Vesting;\nuses PlutusV3;\nplutus v3;\n\ntype\n  "
     "TVestingDatum = record [constr 0]\n    Beneficiary : TPubKeyHash;\n    "
-    "Deadline    : TPosixTime;\n  end;\n\nparams Ctx: TScriptContext;\n\nvar\n  "
+    "Deadline    : TPosixTime;\n  end;\n\nparams Ctx: TScriptContext;\n\nvar\n "
+    " "
     "Spend : TSpendingScript;\n  Datum : TVestingDatum;\n\nbegin\n  Spend := "
     "Ctx.ScriptInfo as TSpendingScript;\n  Datum := Spend.Datum as "
     "TVestingDatum;\n\n  require(SignedBy(Ctx.TxInfo, Datum.Beneficiary));\n  "
-    "require(StartsAfter(Ctx.TxInfo.Validity, Datum.Deadline));\n  accept\nend.\n";
+    "require(StartsAfter(Ctx.TxInfo.Validity, Datum.Deadline));\n  "
+    "accept\nend.\n";
 static const char turbo_c_web_vesting_adabasic_[] =
     "' Vesting (v3-bench workload).\n' Datum Constr 0 [Beneficiary, "
     "Deadline]; any redeemer.\n' Accept iff the beneficiary signed and the "
-    "validity lower bound is finite\n' and strictly after the deadline.\nCONTRACT "
+    "validity lower bound is finite\n' and strictly after the "
+    "deadline.\nCONTRACT "
     "Vesting\nTARGET Cardano.PlutusV3\n\nTYPE VestingDatum CONSTR 0\n  "
-    "Beneficiary AS PaymentKeyHash\n  Deadline    AS PosixTime\nEND TYPE\n\nVALIDATOR "
+    "Beneficiary AS PaymentKeyHash\n  Deadline    AS PosixTime\nEND "
+    "TYPE\n\nVALIDATOR "
     "SpendVesting SPENDING CONTEXT Ctx\n  DIM Datum AS VestingDatum = "
     "Ctx.Datum\n\n  REQUIRE Datum.Beneficiary IN Ctx.Signers\n  REQUIRE "
     "VALIDITY_STARTS_AFTER(Ctx.Validity, Datum.Deadline)\n  ACCEPT\nEND "
@@ -117,7 +122,8 @@ static const char turbo_c_web_vesting_cardalog_[] =
     "validity_starts_after(Tx, Deadline).\n";
 static const char turbo_c_web_vesting_karda_[] =
     "/ Vesting (spending): the beneficiary must have signed and the validity\n"
-    "/ range must start strictly after the datum's deadline.\nimports:`PlutusV3;\n\n"
+    "/ range must start strictly after the datum's "
+    "deadline.\nimports:`PlutusV3;\n\n"
     "Vesting: PlutusV3.constr[0; `beneficiary`deadline ! (`pkh;`int)];\n\n"
     "hasSig: {[tx;who] (tx.sigs ? who) < #tx.sigs};\n\nclaim: {[tx;d;r;own] "
     "hasSig[tx;d.beneficiary] & tx.valid.from > d.deadline};\n\nvalidator: "
@@ -141,7 +147,8 @@ static const char turbo_c_web_vesting_uplc_[] =
     "            signed_by_owner = true;\n"
     "        }\n"
     "    }\n"
-    "    return signed_by_owner && plutus_starts_at_or_after(ctx, d->lock_time);\n"
+    "    return signed_by_owner && plutus_starts_at_or_after(ctx, "
+    "d->lock_time);\n"
     "}\n"
     "\n"
     "#pragma blaster invariant \"EarlyUnlockBlocked\": \\\n"
@@ -182,17 +189,22 @@ static const char turbo_c_web_vesting_spada_[] =
     "      Deadline    : Posix_Time;\n"
     "   end record with Plutus_Tag => 0;\n"
     "\n"
-    "   function Validate (Datum : in Vesting_Datum; Redeemer : in Opaque_Data)\n"
+    "   function Validate (Datum : in Vesting_Datum; Redeemer : in "
+    "Opaque_Data)\n"
     "     return Boolean\n"
     "     with Pre             => (Datum.Deadline > 0),\n"
-    "          Post            => (if Validate'Result then Signed_By (Datum.Beneficiary) and then Starts_After (Datum.Deadline) else True),\n"
-    "          Global          => (Input => (Tx_Signatories, Tx_Validity_Range)),\n"
-    "          Depends         => (Validate'Result => (Datum, Tx_Signatories, Tx_Validity_Range), null => Redeemer),\n"
+    "          Post            => (if Validate'Result then Signed_By "
+    "(Datum.Beneficiary) and then Starts_After (Datum.Deadline) else True),\n"
+    "          Global          => (Input => (Tx_Signatories, "
+    "Tx_Validity_Range)),\n"
+    "          Depends         => (Validate'Result => (Datum, Tx_Signatories, "
+    "Tx_Validity_Range), null => Redeemer),\n"
     "          Validator_Entry => (Purpose => Spending);\n"
     "end Vesting;\n"
     "\n"
     "package body Vesting is\n"
-    "   function Validate (Datum : in Vesting_Datum; Redeemer : in Opaque_Data)\n"
+    "   function Validate (Datum : in Vesting_Datum; Redeemer : in "
+    "Opaque_Data)\n"
     "     return Boolean is\n"
     "   begin\n"
     "      if not Signed_By (Datum.Beneficiary) then\n"
@@ -201,6 +213,97 @@ static const char turbo_c_web_vesting_spada_[] =
     "      return Starts_After (Datum.Deadline);\n"
     "   end Validate;\n"
     "end Vesting;\n";
+
+static const char turbo_c_web_vesting_forthano_[] =
+    "\\ Vesting: shootout ABI exact. Accept iff beneficiary signed AND\n"
+    "\\ validity starts strictly after deadline. Redeemer: any (dropped).\n"
+    "RECORD VESTING-DATUM 0 BENEFICIARY:PKH DEADLINE:POSIX END\n"
+    "\n"
+    ": VALIDATE ( vesting-datum data -- bool )\n"
+    "  DROP\n"
+    "  DUP >BENEFICIARY SIGNED-BY?\n"
+    "  SWAP >DEADLINE STARTS-AFTER?\n"
+    "  AND ;\n"
+    "ENTRY SPENDING VALIDATE\n";
+
+static const char turbo_c_web_vesting_lamada_[] =
+    ";; Vesting: beneficiary signed and validity starts strictly after the\n"
+    ";; deadline. Datum Constr 0 [Beneficiary, Deadline]; any redeemer.\n"
+    "(module vesting\n"
+    "  (define-record vesting-datum 0\n"
+    "    (beneficiary pkh) (deadline posix-time))\n"
+    "\n"
+    "  ;; Hygienic helper macro: the template binder can never capture, and\n"
+    "  ;; the injected require! cannot be captured by a use-site `require!`.\n"
+    "  (define-syntax-rule (require-signed-by who)\n"
+    "    (require! (signed-by? who) \"signatory missing\"))\n"
+    "\n"
+    "  (define-validator vesting spending\n"
+    "    ((datum vesting-datum) (redeemer data))\n"
+    "    (require-signed-by (vesting-datum-beneficiary datum))\n"
+    "    (starts-after? (vesting-datum-deadline datum))))\n";
+
+static const char turbo_c_web_vesting_linada_[] =
+    "// Vesting: shootout ABI exact. Datum Constr 0 [Beneficiary, Deadline];\n"
+    "// any redeemer. The OwnInput must be discharged on every path:\n"
+    "// strictly after deadline authorizes the spend (authorize_spend\n"
+    "// itself scans the signatories, so no duplicate fold here), anything\n"
+    "// else explicitly rejects while consuming the handle.\n"
+    "// @test vesting\n"
+    "validator Vesting {\n"
+    "  datum record VestingDatum @0 {\n"
+    "    beneficiary: Pkh,\n"
+    "    deadline: PosixTime\n"
+    "  }\n"
+    "  redeemer opaque OpaqueRedeemer;\n"
+    "  invariant beneficiary_authorized(beneficiary: Pkh) -> Bool {\n"
+    "    return tx.signed_by(beneficiary);\n"
+    "  }\n"
+    "  spending validate(own: OwnInput, datum: VestingDatum, redeemer: "
+    "OpaqueRedeemer) -> Bool {\n"
+    "    if tx.starts_strictly_after(datum.deadline) {\n"
+    "      authorize_spend(own, datum.beneficiary);\n"
+    "      return true;\n"
+    "    } else {\n"
+    "      reject(own, \"vesting conditions not met\");\n"
+    "    }\n"
+    "  }\n"
+    "}\n";
+
+static const char turbo_c_web_vesting_adatalk_[] =
+    "\"Vesting: beneficiary signed and validity starts strictly after "
+    "deadline.\n"
+    "Datum ABI (SPADA shootout parity): Constr 0 [Beneficiary Pkh, Deadline "
+    "PosixTime].\n"
+    "Any redeemer (opaque). @test vesting accept/reject vectors in "
+    "test/adatalk.\"\n"
+    "Validator subclass: #Vesting\n"
+    "    instanceVariableNames: ''\n"
+    "    classVariableNames: ''\n"
+    "    poolDictionaries: ''\n"
+    "    category: 'AdaTalk-Examples'!\n"
+    "\n"
+    "!Vesting methodsFor: 'validation'!\n"
+    "validate: datum redeeming: redeemer\n"
+    "    \"Answer true iff signed by beneficiary and range starts strictly "
+    "after deadline.\"\n"
+    "    | tx |\n"
+    "    tx := self txInfo.\n"
+    "    ^ (tx signatories includes: datum beneficiary)\n"
+    "        and: [ tx validityRange startsStrictlyAfter: datum deadline ]\n"
+    "! !\n"
+    "\n"
+    "!Vesting methodsFor: 'datum'\n"
+    "!\n"
+    "datumSpec\n"
+    "    ^ (RecordSpec named: #VestingDatum tag: 0)\n"
+    "        field: #beneficiary type: #Pkh;\n"
+    "        field: #deadline type: #PosixTime;\n"
+    "        yourself\n"
+    "!\n"
+    "redeemerSpec\n"
+    "    ^ OpaqueSpec named: #VestingRedeemer; yourself\n"
+    "! !\n";
 
 static const char *turbo_c_web_template_for_(const SampleLanguageProfile *lang,
                                              size_t *len) {
@@ -221,6 +324,14 @@ static const char *turbo_c_web_template_for_(const SampleLanguageProfile *lang,
     text = turbo_c_web_vesting_cardaql_;
   else if (lang == &sample_language_spada_)
     text = turbo_c_web_vesting_spada_;
+  else if (lang == &sample_language_forthano_)
+    text = turbo_c_web_vesting_forthano_;
+  else if (lang == &sample_language_lamada_)
+    text = turbo_c_web_vesting_lamada_;
+  else if (lang == &sample_language_linada_)
+    text = turbo_c_web_vesting_linada_;
+  else if (lang == &sample_language_adatalk_)
+    text = turbo_c_web_vesting_adatalk_;
   if (len)
     *len = strlen(text);
   return text;
@@ -299,9 +410,11 @@ static void turbo_c_web_close_(TimuiTransport *transport) { (void)transport; }
 static int turbo_c_web_seed_fs_(const SampleWorkbenchProfile *profile) {
   FILE *marker, *file;
   int saved_errno;
-  const char *target =
-      profile && profile->default_filename ? profile->default_filename : "new.c";
-  const SampleLanguageProfile *lang = profile ? profile->default_language : NULL;
+  const char *target = profile && profile->default_filename
+                           ? profile->default_filename
+                           : "new.c";
+  const SampleLanguageProfile *lang =
+      profile ? profile->default_language : NULL;
   const char *text = turbo_c_web_template_for_(lang, NULL);
   size_t text_len = strlen(text);
   marker = fopen(turbo_c_web_seed_marker_, "rb");
@@ -895,8 +1008,7 @@ int turbo_c_frame(uintptr_t handle) {
       if (session->app->frame_paint_ok && session->app->frame_snapshot_ok)
         turbo_c_web_publish_(session);
       else {
-        (void)sample_copy_str_(session->app->error,
-                               sizeof session->app->error,
+        (void)sample_copy_str_(session->app->error, sizeof session->app->error,
                                "Preview frame transaction failed");
         session->app->failed = true;
         return -1;
@@ -1036,9 +1148,8 @@ const char *turbo_c_tool_request(uintptr_t handle) {
     return NULL;
   if (session->app->job.state != TURBO_C_JOB_PENDING_HOST)
     return NULL;
-  return session->app->job.host_request_len
-             ? session->app->job.host_request
-             : NULL;
+  return session->app->job.host_request_len ? session->app->job.host_request
+                                            : NULL;
 }
 
 int turbo_c_tool_result(uintptr_t handle, uint32_t id, int exit_code,
@@ -1095,10 +1206,8 @@ void turbo_c_set_metrics(uintptr_t handle, unsigned long flat, double cpu,
   if (!session || session->stopped || !session->app)
     return;
   session->app->metrics.flat_bytes = flat;
-  session->app->metrics.cpu =
-      cpu > 0.0 ? (unsigned long long)cpu : 0ull;
-  session->app->metrics.mem =
-      mem > 0.0 ? (unsigned long long)mem : 0ull;
+  session->app->metrics.cpu = cpu > 0.0 ? (unsigned long long)cpu : 0ull;
+  session->app->metrics.mem = mem > 0.0 ? (unsigned long long)mem : 0ull;
   session->app->metrics.estimate = estimate != 0;
   session->app->metrics.valid = true;
 }

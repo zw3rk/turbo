@@ -173,8 +173,8 @@ $(BLDDIR)/turbo_c: turbo_c.c $(TIMUI_APP_HEADERS) $(TIMUI_HEADERS)
 	@$(CC) $(CFLAGS) $(TIMUI_INCLUDE) -I. turbo_c.c -o $@
 build: $(BLDDIR)/turbo_c ## Build the native IDE executable
 .PHONY: build-cabol-editions
-build-cabol-editions: $(BLDDIR)/turbo_c ## Symlink branded CABOL-family editions (turbo_cabol, turbo_pascard, turbo_adabasic, turbo_cardalog, turbo_karda, turbo_uplc, turbo_cardaql, turbo_spada) to turbo_c
-	@for name in turbo_cabol turbo_pascard turbo_adabasic turbo_cardalog turbo_karda turbo_uplc turbo_cardaql turbo_spada; do ln -sf turbo_c $(BLDDIR)/$$name; done
+build-cabol-editions: $(BLDDIR)/turbo_c ## Symlink branded CABOL-family editions (turbo_cabol, turbo_pascard, turbo_adabasic, turbo_cardalog, turbo_karda, turbo_uplc, turbo_cardaql, turbo_spada, turbo_forthano, turbo_lamada, turbo_linada, turbo_adatalk) to turbo_c
+	@for name in turbo_cabol turbo_pascard turbo_adabasic turbo_cardalog turbo_karda turbo_uplc turbo_cardaql turbo_spada turbo_forthano turbo_lamada turbo_linada turbo_adatalk; do ln -sf turbo_c $(BLDDIR)/$$name; done
 run-turbo-c: $(BLDDIR)/turbo_c ## Run the C IDE (BORLAND_ARGS=flags/path)
 	@./$(BLDDIR)/turbo_c $(BORLAND_ARGS)
 check-help: $(BLDDIR)/turbo_c ## Run the IDE's --help control
@@ -290,7 +290,7 @@ check-borland-sample-cabol-handoff: $(BORLAND_SAMPLE_DEPS) borland_sample_handof
 	done
 
 .PHONY: check-borland-sample-policy check-borland-sample-cabol-languages check-borland-sample-uplc-inspector
-check-borland-sample-cabol-languages: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/regression/test_sample_cabol_languages.c $(TSTDIR)/sample_native_fixture.h $(TSTDIR)/sample_fake_compiler.c ## Check branded TurboCABOL/TurboPasCard/TurboAdaBasic/TurboCardaLog/TurboKarda/TurboUplC/TurboCardaQL/TurboSPADA profiles, highlighting, outlines and compile/run argv
+check-borland-sample-cabol-languages: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/regression/test_sample_cabol_languages.c $(TSTDIR)/sample_native_fixture.h $(TSTDIR)/sample_fake_compiler.c ## Check branded TurboCABOL/TurboPasCard/TurboAdaBasic/TurboCardaLog/TurboKarda/TurboUplC/TurboCardaQL/TurboSPADA/TurboForthano/TurboLamAda/TurboLinAda/TurboAdaTalk profiles, highlighting, outlines and compile/run argv
 	@mkdir -p $(BLDDIR)/borland/cabol-languages
 	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $(TSTDIR)/sample_fake_compiler.c -o $(BLDDIR)/borland/cabol-languages/sample_fake_compiler
 	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_sample_cabol_languages.c -o $(BLDDIR)/borland/cabol-languages/test_c99

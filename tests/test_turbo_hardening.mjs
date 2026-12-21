@@ -93,6 +93,18 @@ test("parseTurboOpenUrl accepts a well-formed handoff and rejects abuse", () => 
   assert.deepEqual(parseTurboOpenUrl("turbo://open?lang=spada&file=vesting.ada"), {
     lang: "spada", file: "vesting.ada", bundle: null, line: 1, col: 1, mode: "checked", breakpoints: [],
   });
+  for (const [lang, file] of [["forthano", "vesting.4th"], ["lamada", "vesting.lama"], ["linada", "vesting.lina"], ["adatalk", "vesting.atalk"]]) {
+    assert.deepEqual(parseTurboOpenUrl(`turbo://open?lang=${lang}&file=${file}`), {
+      lang, file, bundle: null, line: 1, col: 1, mode: "checked", breakpoints: [],
+    });
+  }
+  for (const mismatch of [
+    "turbo://open?lang=forthano&file=vesting.lama",
+    "turbo://open?lang=lamada&file=vesting.lina",
+    "turbo://open?lang=linada&file=vesting.atalk",
+    "turbo://open?lang=adatalk&file=vesting.4th",
+    "turbo://open?lang=forthano&file=vesting.ada",
+  ]) assert.throws(() => parseTurboOpenUrl(mismatch), /turbo:\/\/open/, mismatch);
   const bad = [
     "javascript:alert(1)", "https://evil.example/?lang=cabol",
     "turbo://open?lang=evil&file=x.cabol",

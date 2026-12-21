@@ -59,9 +59,9 @@ test("metrics: pristine vesting is measured, edits are labelled estimates", () =
   assert.ok(arrayLang.flat > 0 && arrayLang.cpu > 0);
 });
 
-test("8 editions: TOOL_LANGS, vesting canon and sample templates for uplc/cardaql/spada", () => {
+test("12 editions: TOOL_LANGS, vesting canon and sample templates for uplc/cardaql/spada/forthano/lamada/linada/adatalk", () => {
   assert.deepEqual(Object.keys(TOOL_LANGS).sort(),
-    ["adabasic", "cabol", "cardalog", "cardaql", "karda", "pascard", "spada", "uplc"]);
+    ["adabasic", "adatalk", "cabol", "cardalog", "cardaql", "forthano", "karda", "lamada", "linada", "pascard", "spada", "uplc"]);
   assert.deepEqual(TOOL_LANGS.uplc, { cli: "uplcc", ext: ".upc", edition: "TurboUplC" });
   assert.deepEqual(TOOL_LANGS.cardaql, { cli: "cardaql", ext: ".upql", edition: "TurboCardaQL" });
   assert.deepEqual(TOOL_LANGS.spada, { cli: "spada", ext: ".ada", edition: "TurboSPADA" });
@@ -77,6 +77,33 @@ test("8 editions: TOOL_LANGS, vesting canon and sample templates for uplc/cardaq
   assert.equal(spadaMade.ok, true);
   assert.equal(spadaMade.lang, "spada");
   assert.ok(spadaMade.out.endsWith(".uplc"));
+  assert.deepEqual(TOOL_LANGS.forthano, { cli: "forthano", ext: ".4th", edition: "TurboForthano" });
+  assert.deepEqual(TOOL_LANGS.lamada, { cli: "lamada", ext: ".lama", edition: "TurboLamAda" });
+  assert.deepEqual(TOOL_LANGS.linada, { cli: "linada", ext: ".lina", edition: "TurboLinAda" });
+  assert.deepEqual(TOOL_LANGS.adatalk, { cli: "adatalk", ext: ".atalk", edition: "TurboAdaTalk" });
+  const NEW4 = [
+    ["forthano", ".4th", "RECORD VESTING-DATUM", "ENTRY SPENDING VALIDATE"],
+    ["lamada", ".lama", "(define-validator vesting spending", "define-record vesting-datum"],
+    ["linada", ".lina", "validator Vesting", "starts_strictly_after"],
+    ["adatalk", ".atalk", "Validator subclass: #Vesting", "startsStrictlyAfter"],
+  ];
+  for (const [lang, ext, needle1, needle2] of NEW4) {
+    assert.equal(langOfRequest({ cli: lang, file: `/workspace/vesting${ext}` }), lang);
+    assert.equal(langOfRequest({ file: `/workspace/vesting${ext}` }), lang);
+    assert.ok(CANON_VESTING_SOURCES[lang].includes(needle1), `${lang} vesting needle1`);
+    assert.ok(CANON_VESTING_SOURCES[lang].includes(needle2), `${lang} vesting needle2`);
+    for (const name of ["vesting", "escrow", "minting"])
+      assert.ok(SAMPLE_SOURCES[lang][name].length > 0, `${lang} ${name}`);
+    const made = compileModel(
+      { cli: lang, verb: "compile", argv: [lang, "compile", `/workspace/vesting${ext}`], file: `/workspace/vesting${ext}` },
+      CANON_VESTING_SOURCES[lang]);
+    assert.equal(made.ok, true, lang);
+    assert.equal(made.lang, lang);
+    assert.ok(made.out.endsWith(".uplc"), lang);
+    const pristine = metricsFor({ lang, template: "vesting", source: CANON_VESTING_SOURCES[lang], mode: "checked" });
+    assert.equal(pristine.estimate, false, lang);
+    assert.ok(pristine.flat > 0 && pristine.cpu > 0 && pristine.mem > 0, lang);
+  }
   assert.equal(langOfRequest({ cli: "uplcc", file: "/workspace/new.upc" }), "uplc");
   assert.equal(langOfRequest({ cli: "cardaql", file: "/workspace/new.upql" }), "cardaql");
   assert.equal(langOfRequest({ file: "/workspace/new.upc" }), "uplc");

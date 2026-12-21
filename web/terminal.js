@@ -11,8 +11,8 @@ import { createTerminalLinks } from "./links.js?v=20261023.1";
 import { openSettingsStorage, ED_CONFIG_PATH } from "./settings.js?v=20261020.10";
 import { createWebSession } from "../runtime/session.js?v=20261023.1";
 import { migrateCabolWorkspace, readMeta, writeMeta, applyMetaBreakpoints, readBreakpointsFromC, normalizeThemeId } from "./cabol_workspace.js?v=20261020.10";
-import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest, CANON_VESTING_SOURCES } from "./cabol_tools.js?v=20261221.02";
-import { bundleZipFor, downloadBlob, parseBundleZip, readBundleFromHash, slugOf } from "./cabol_bundle.js?v=20261221.02";
+import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest, CANON_VESTING_SOURCES } from "./cabol_tools.js?v=20261221.03";
+import { bundleZipFor, downloadBlob, parseBundleZip, readBundleFromHash, slugOf } from "./cabol_bundle.js?v=20261221.03";
 import { signAndSubmitWithKalxas } from "./kalxas_submit.js?v=20261218.1";
 
 const screen = document.querySelector("#screen");
@@ -23,7 +23,7 @@ const restart = document.querySelector("#restart");
 const expandButton = document.querySelector("#fullscreen");
 const windowElement = document.querySelector(".window");
 const sessionNote = document.querySelector("#session-note");
-const assetRevision = "20261221.02";
+const assetRevision = "20261221.03";
 
 let inputFactoryPromise;
 let renderer;
@@ -52,6 +52,7 @@ const EDITION_NAMES = {
   c: "Turbo C", cabol: "TurboCABOL", pascard: "TurboPasCard",
   adabasic: "TurboAdaBasic", cardalog: "TurboCardaLog", karda: "TurboKarda",
   uplc: "TurboUplC", cardaql: "TurboCardaQL", spada: "TurboSPADA",
+  forthano: "TurboForthano", lamada: "TurboLamAda", linada: "TurboLinAda", adatalk: "TurboAdaTalk",
 };
 const EDITION_ALIASES = {
   c: "c", c11: "c", cabol: "cabol", turbocabol: "cabol",
@@ -62,6 +63,10 @@ const EDITION_ALIASES = {
   uplc: "uplc", uplcc: "uplc", upc: "uplc", turboulplc: "uplc",
   cardaql: "cardaql", upql: "cardaql", turbocardaql: "cardaql",
   spada: "spada", ada: "spada", turbospada: "spada",
+  forthano: "forthano", "4th": "forthano", turboforthano: "forthano",
+  lamada: "lamada", lama: "lamada", turbolamada: "lamada",
+  linada: "linada", lina: "linada", turbolinada: "linada",
+  adatalk: "adatalk", atalk: "adatalk", turboadatalk: "adatalk",
 };
 function normalizeLang(value) {
   if (typeof value !== "string") return null;
@@ -69,11 +74,13 @@ function normalizeLang(value) {
 }
 const LANG_EXTS = {
   cabol: ".cabol", pascard: ".pascard", adabasic: ".abas", cardalog: ".clog",
-  karda: ".karda", uplc: ".upc", cardaql: ".upql", spada: ".ada", c: ".c",
+  karda: ".karda", uplc: ".upc", cardaql: ".upql", spada: ".ada",
+  forthano: ".4th", lamada: ".lama", linada: ".lina", adatalk: ".atalk", c: ".c",
 };
-// turbo_c.wasm now carries a native SPADA C profile, so every edition
-// (including TurboSPADA) starts on its real C profile; compile/check
-// run the real spada frontend via the browser engine (cabol_tools).
+// turbo_c.wasm now carries a native C profile for every CABOL-family
+// edition (including TurboSPADA and the Stage 2A editions), so each
+// edition starts on its real C profile; compile/check run the real
+// language frontend via the browser engine (cabol_tools).
 function sessionLangOf(lang) { return lang; }
 // Pending deep-link work, applied once the Wasm FS is ready:
 //  - pendingBundleImport: decoded #b=<packed> share bundle to write
@@ -257,9 +264,10 @@ function applyPendingWorkspaceFile(moduleInstance) {
       const name = pendingContractFile;
       let exists = false;
       try { FS.stat(`/workspace/${name}`); exists = true; } catch { exists = false; }
-      if (!exists && activeLang === "spada" && name === `vesting${LANG_EXTS.spada}`
-          && typeof CANON_VESTING_SOURCES?.spada === "string") {
-        FS.writeFile(`/workspace/${name}`, CANON_VESTING_SOURCES.spada);
+      const canonVesting = CANON_VESTING_SOURCES?.[activeLang];
+      if (!exists && typeof canonVesting === "string"
+          && name === `vesting${LANG_EXTS[activeLang]}`) {
+        FS.writeFile(`/workspace/${name}`, canonVesting);
         exists = true;
       }
       if (exists) activateWorkspaceFile(name, null);
@@ -385,7 +393,7 @@ async function exportBundleFromButton() {
     const meta = readMeta();
     let name = meta?.active ? meta.active.split("/").pop() : null;
     if (!name) {
-      const names = module.FS.readdir("/workspace").filter(n => /\.(cabol|pascard|abas|clog|karda|upc|upql|ada)$/.test(n));
+      const names = module.FS.readdir("/workspace").filter(n => /\.(cabol|pascard|abas|clog|karda|upc|upql|ada|4th|lama|lina|atalk)$/.test(n));
       name = names[0];
     }
     if (!name) { report("Bundle export: no contract file in /workspace yet."); return; }

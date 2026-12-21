@@ -112,6 +112,12 @@ static void cabol_all_syntax_(void) {
   const SampleLanguageProfile *uplcc = sample_language_by_name_("TurboUplC");
   const SampleLanguageProfile *cardaql = sample_language_by_name_("cardaql");
   const SampleLanguageProfile *spada = sample_language_by_name_("TurboSPADA");
+  const SampleLanguageProfile *forthano =
+      sample_language_by_name_("TurboForthano");
+  const SampleLanguageProfile *lamada = sample_language_by_name_("TurboLamAda");
+  const SampleLanguageProfile *linada = sample_language_by_name_("TurboLinAda");
+  const SampleLanguageProfile *adatalk =
+      sample_language_by_name_("TurboAdaTalk");
   static const char cabol_text[] =
       "IDENTIFICATION DIVISION.\n"
       "       *> floating comment words\n"
@@ -251,8 +257,71 @@ static void cabol_all_syntax_(void) {
       "      return True;\n"
       "   end Validate;\n"
       "end Vesting;\n";
+  static const char forthano_text[] =
+      "\\ forthano comment words\n"
+      "PARAM OWNER PKH\n"
+      "RECORD VESTING-DATUM 0 BENEFICIARY:PKH END\n"
+      ": VALIDATE ( datum data -- bool )\n"
+      "  DROP\n"
+      "  DUP >BENEFICIARY SIGNED-BY?\n"
+      "  SWAP >DEADLINE STARTS-AFTER?\n"
+      "  AND ;\n"
+      ": FEE ( lov bps -- lov ) 10000 */ ;\n"
+      ": MSG .\" hi\" ;\n"
+      "ENTRY SPENDING VALIDATE\n";
+  static const char lamada_text[] =
+      ";; lamada comment\n"
+      "(module vesting\n"
+      "  (define-record vesting-datum 0\n"
+      "    (beneficiary pkh) (deadline posix-time))\n"
+      "  (define-syntax-rule (require-signed-by who)\n"
+      "    (require! (signed-by? who) \"signatory missing\"))\n"
+      "  (define (fee pot bps) 10000)\n"
+      "  (define-validator vesting spending\n"
+      "    ((datum vesting-datum) (redeemer data))\n"
+      "    (require-signed-by (vesting-datum-beneficiary datum))\n"
+      "    (starts-after? (vesting-datum-deadline datum))))\n";
+  static const char linada_text[] =
+      "// linada comment\n"
+      "validator Vesting {\n"
+      "  datum record VestingDatum @0 {\n"
+      "    beneficiary: Pkh,\n"
+      "    deadline: PosixTime\n"
+      "  }\n"
+      "  redeemer opaque OpaqueRedeemer;\n"
+      "  invariant ok(p: Pkh) -> Bool {\n"
+      "    return tx.signed_by(p);\n"
+      "  }\n"
+      "  spending validate(own: OwnInput, r: OpaqueRedeemer) -> Bool {\n"
+      "    if tx.starts_strictly_after(p) {\n"
+      "      authorize_spend(own, p);\n"
+      "      return true;\n"
+      "    }\n"
+      "    reject(own, \"not yet\");\n"
+      "    return false;\n"
+      "  }\n"
+      "}\n";
+  static const char adatalk_text[] =
+      "\"adatalk comment words\"\n"
+      "Validator subclass: #Vesting\n"
+      "    instanceVariableNames: ''\n"
+      "    category: 'AdaTalk-Examples'!\n"
+      "\n"
+      "!Vesting methodsFor: 'validation'!\n"
+      "validate: datum redeeming: redeemer\n"
+      "    \"method comment here\"\n"
+      "    | tx |\n"
+      "    tx := self txInfo.\n"
+      "    ^ (tx signatories includes: datum beneficiary)\n"
+      "        and: [ tx validityRange startsStrictlyAfter: datum deadline ]\n"
+      "!\n"
+      "datumSpec\n"
+      "    ^ (RecordSpec named: #VestingDatum tag: 0)\n"
+      "        field: #beneficiary type: #Pkh;\n"
+      "        yourself\n"
+      "!\n";
   assert(cabol && pascard && adabasic && cardalog && karda && uplcc &&
-         cardaql && spada);
+         cardaql && spada && forthano && lamada && linada && adatalk);
 
   /* CABOL */
   CHECK_ROLE(cabol, cabol_text, "IDENTIFICATION", TIMUI_BORLAND_SYNTAX_KEYWORD);
@@ -465,6 +534,96 @@ static void cabol_all_syntax_(void) {
   cabol_outline_has_(spada, spada_text, "Vesting_Datum");
   cabol_outline_has_(spada, spada_text, "Validate");
   cabol_outline_has_(spada, spada_text, "Main");
+
+  /* TurboForthano (.4th): `\` and `( ... )` comments, word tokens. */
+  CHECK_ROLE(forthano, forthano_text, "\\ forthano",
+             TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(forthano, forthano_text, "( datum", TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(forthano, forthano_text, "PARAM", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(forthano, forthano_text, "PKH", TIMUI_BORLAND_SYNTAX_TYPE);
+  CHECK_ROLE(forthano, forthano_text, "RECORD", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(forthano, forthano_text, ": VALIDATE",
+             TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(forthano, forthano_text, "DROP", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(forthano, forthano_text, "DUP", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(forthano, forthano_text, "AND", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(forthano, forthano_text, ";\n", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(forthano, forthano_text, "10000", TIMUI_BORLAND_SYNTAX_NUMBER);
+  CHECK_ROLE(forthano, forthano_text, "\" hi\"", TIMUI_BORLAND_SYNTAX_STRING);
+  CHECK_ROLE(forthano, forthano_text, "*/", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  cabol_outline_has_(forthano, forthano_text, "VESTING-DATUM");
+  cabol_outline_has_(forthano, forthano_text, "VALIDATE");
+  cabol_outline_has_(forthano, forthano_text, "FEE");
+  cabol_outline_has_(forthano, forthano_text, "OWNER");
+
+  /* TurboLamAda (.lama): Scheme forms, hygienic macros, `;` comments. */
+  CHECK_ROLE(lamada, lamada_text, ";; lamada", TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(lamada, lamada_text, "module", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(lamada, lamada_text, "define-record",
+             TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(lamada, lamada_text, "pkh", TIMUI_BORLAND_SYNTAX_TYPE);
+  CHECK_ROLE(lamada, lamada_text, "posix-time", TIMUI_BORLAND_SYNTAX_TYPE);
+  CHECK_ROLE(lamada, lamada_text, "define-syntax-rule",
+             TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(lamada, lamada_text, "\"signatory missing\"",
+             TIMUI_BORLAND_SYNTAX_STRING);
+  CHECK_ROLE(lamada, lamada_text, "10000", TIMUI_BORLAND_SYNTAX_NUMBER);
+  CHECK_ROLE(lamada, lamada_text, "define-validator",
+             TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(lamada, lamada_text, "signed-by?", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(lamada, lamada_text, "starts-after?",
+             TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(lamada, lamada_text, "data)", TIMUI_BORLAND_SYNTAX_TYPE);
+  cabol_outline_has_(lamada, lamada_text, "vesting");
+  cabol_outline_has_(lamada, lamada_text, "vesting-datum");
+  cabol_outline_has_(lamada, lamada_text, "require-signed-by");
+  cabol_outline_has_(lamada, lamada_text, "fee");
+
+  /* TurboLinAda (.lina): ownership forms, `//` comments. */
+  CHECK_ROLE(linada, linada_text, "// linada", TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(linada, linada_text, "validator", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(linada, linada_text, "datum record", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(linada, linada_text, "record VestingDatum",
+             TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(linada, linada_text, "Pkh", TIMUI_BORLAND_SYNTAX_TYPE);
+  CHECK_ROLE(linada, linada_text, "PosixTime", TIMUI_BORLAND_SYNTAX_TYPE);
+  CHECK_ROLE(linada, linada_text, "opaque", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(linada, linada_text, "invariant", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(linada, linada_text, "Bool", TIMUI_BORLAND_SYNTAX_TYPE);
+  CHECK_ROLE(linada, linada_text, "return tx", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(linada, linada_text, "0 {", TIMUI_BORLAND_SYNTAX_NUMBER);
+  CHECK_ROLE(linada, linada_text, "\"not yet\"", TIMUI_BORLAND_SYNTAX_STRING);
+  CHECK_ROLE(linada, linada_text, "true", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(linada, linada_text, "spending validate",
+             TIMUI_BORLAND_SYNTAX_KEYWORD);
+  cabol_outline_has_(linada, linada_text, "Vesting");
+  cabol_outline_has_(linada, linada_text, "VestingDatum");
+  cabol_outline_has_(linada, linada_text, "OpaqueRedeemer");
+  cabol_outline_has_(linada, linada_text, "ok");
+  cabol_outline_has_(linada, linada_text, "validate");
+
+  /* TurboAdaTalk (.atalk): `"..."` comments, keyword selectors. */
+  CHECK_ROLE(adatalk, adatalk_text, "\"adatalk comment",
+             TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(adatalk, adatalk_text, "subclass:", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(adatalk, adatalk_text,
+             "instanceVariableNames:", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(adatalk, adatalk_text, "''", TIMUI_BORLAND_SYNTAX_STRING);
+  CHECK_ROLE(adatalk, adatalk_text, "'validation'",
+             TIMUI_BORLAND_SYNTAX_STRING);
+  CHECK_ROLE(adatalk, adatalk_text, "validate:", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(adatalk, adatalk_text, "\"method comment",
+             TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(adatalk, adatalk_text, "self txInfo",
+             TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(adatalk, adatalk_text, "Vesting", TIMUI_BORLAND_SYNTAX_TYPE);
+  CHECK_ROLE(adatalk, adatalk_text, "Pkh;", TIMUI_BORLAND_SYNTAX_TYPE);
+  CHECK_ROLE(adatalk, adatalk_text, "0)", TIMUI_BORLAND_SYNTAX_NUMBER);
+  CHECK_ROLE(adatalk, adatalk_text,
+             "methodsFor:", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  cabol_outline_has_(adatalk, adatalk_text, "Vesting");
+  cabol_outline_has_(adatalk, adatalk_text, "validate");
+  cabol_outline_has_(adatalk, adatalk_text, "datumSpec");
 }
 
 typedef struct {
@@ -658,8 +817,10 @@ static void cabol_compile_output_guard_(void) {
   assert(strcmp(out, "contract.uplc"));
   assert(sample_compile_output_path_(cabol, "foo.cabol", out, sizeof out));
   assert(!strcmp(out, "foo.uplc"));
-  for (i = 4u; i < 9u; ++i) {
+  for (i = 4u; i < 17u; ++i) {
     const SampleLanguageProfile *lang = sample_all_languages_[i];
+    if (i == 9u)
+      continue; /* UPLC display profile has no compile_out_ext. */
     assert(lang && lang->compile_out_ext);
     assert(sample_compile_output_path_(lang, "x.uplc", out, sizeof out));
     assert(strcmp(out, "x.uplc"));
@@ -724,6 +885,34 @@ static void cabol_argv0_dispatch_(void) {
          &sample_profile_spada_);
   assert(sample_workbench_profile_for_argv0_("/usr/local/bin/turbo_spada") ==
          &sample_profile_spada_);
+  assert(sample_workbench_profile_for_argv0_("turbo_forthano") ==
+         &sample_profile_forthano_);
+  assert(sample_workbench_profile_for_argv0_("turboforthano") ==
+         &sample_profile_forthano_);
+  assert(sample_workbench_profile_for_argv0_("TurboForthano") ==
+         &sample_profile_forthano_);
+  assert(sample_workbench_profile_for_argv0_("/usr/local/bin/turbo_forthano") ==
+         &sample_profile_forthano_);
+  assert(sample_workbench_profile_for_argv0_("turbo_lamada") ==
+         &sample_profile_lamada_);
+  assert(sample_workbench_profile_for_argv0_("turbolamada") ==
+         &sample_profile_lamada_);
+  assert(sample_workbench_profile_for_argv0_("TurboLamAda") ==
+         &sample_profile_lamada_);
+  assert(sample_workbench_profile_for_argv0_("turbo_linada") ==
+         &sample_profile_linada_);
+  assert(sample_workbench_profile_for_argv0_("turbolinada") ==
+         &sample_profile_linada_);
+  assert(sample_workbench_profile_for_argv0_("TurboLinAda") ==
+         &sample_profile_linada_);
+  assert(sample_workbench_profile_for_argv0_("/usr/local/bin/turbo_linada") ==
+         &sample_profile_linada_);
+  assert(sample_workbench_profile_for_argv0_("turbo_adatalk") ==
+         &sample_profile_adatalk_);
+  assert(sample_workbench_profile_for_argv0_("turboadatalk") ==
+         &sample_profile_adatalk_);
+  assert(sample_workbench_profile_for_argv0_("TurboAdaTalk") ==
+         &sample_profile_adatalk_);
   assert(sample_workbench_profile_for_argv0_("turbo_c") ==
          &sample_profile_turbo_c_);
   assert(sample_workbench_profile_for_argv0_("borland_editor") ==
@@ -734,13 +923,14 @@ static void cabol_argv0_dispatch_(void) {
   assert(sample_workbench_profile_for_argv0_(NULL) == &sample_profile_turbo_c_);
 }
 
-/* Ctrl-F9 (v0.4.0): all eight family languages route Run through the
+/* Ctrl-F9 (v0.4.0): all twelve family languages route Run through the
  * `run` verb into the tool window. The refusal message helper is kept
  * for profiles without a run route, exercised via a synthetic copy. */
 static void cabol_ctrlf9_all_run_(void) {
   static const char *const kAll[] = {
-      "TurboCABOL", "TurboPasCard", "TurboAdaBasic", "TurboCardaLog",
-      "TurboKarda", "TurboUplC",    "TurboCardaQL",  "TurboSPADA"};
+      "TurboCABOL",    "TurboPasCard", "TurboAdaBasic", "TurboCardaLog",
+      "TurboKarda",    "TurboUplC",    "TurboCardaQL",  "TurboSPADA",
+      "TurboForthano", "TurboLamAda",  "TurboLinAda",   "TurboAdaTalk"};
   unsigned i;
   for (i = 0; i < sizeof kAll / sizeof kAll[0]; ++i) {
     const SampleLanguageProfile *lang = sample_language_by_name_(kAll[i]);
@@ -981,7 +1171,15 @@ int main(int argc, char **argv) {
       {"TurboCardaQL", "TurboCardaQL", "upql", "CARDAQL", "CARDAQLFLAGS",
        "CARDAQL_LSP", "run", "CARDAQL_DAP", "cardaql"},
       {"TurboSPADA", "TurboSPADA", "ada", "SPADA", "SPADAFLAGS", "SPADA_LSP",
-       "run", "SPADA_DAP", "spada"}};
+       "run", "SPADA_DAP", "spada"},
+      {"TurboForthano", "TurboForthano", "4th", "FORTHANO", "FORTHANOFLAGS",
+       "FORTHANO_LSP", "run", "FORTHANO_DAP", "forthano"},
+      {"TurboLamAda", "TurboLamAda", "lama", "LAMADA", "LAMADAFLAGS",
+       "LAMADA_LSP", "run", "LAMADA_DAP", "lamada"},
+      {"TurboLinAda", "TurboLinAda", "lina", "LINADA", "LINADAFLAGS",
+       "LINADA_LSP", "run", "LINADA_DAP", "linada"},
+      {"TurboAdaTalk", "TurboAdaTalk", "atalk", "ADATALK", "ADATALKFLAGS",
+       "ADATALK_LSP", "run", "ADATALK_DAP", "adatalk"}};
   char path[] = "/tmp/timui-cabol-open-XXXXXX";
   int fd, sink;
   unsigned i;
@@ -991,13 +1189,13 @@ int main(int argc, char **argv) {
   }
   /* Existing language indices 0..3 untouched; family appended at 4..8,
    * UPLC display profile appended at 9, TurboUplC/TurboCardaQL/TurboSPADA
-   * at 10/11/12. */
+   * at 10/11/12, Stage 2A editions at 13/14/15/16. */
   assert(!strcmp(sample_all_languages_[0]->name, "C11"));
   assert(!strcmp(sample_all_languages_[1]->name, "Haskell"));
   assert(!strcmp(sample_all_languages_[2]->name, "Scheme"));
   assert(!strcmp(sample_all_languages_[3]->name, "Prolog"));
   assert(sizeof(sample_all_languages_) / sizeof(sample_all_languages_[0]) ==
-         13u);
+         17u);
   assert(!strcmp(sample_all_languages_[9]->name, "UPLC"));
   assert(sample_all_languages_[9]->compile_verb == NULL);
   assert(
@@ -1011,6 +1209,14 @@ int main(int argc, char **argv) {
   assert(sample_language_matches_path_(sample_all_languages_[11], "x.upql"));
   assert(!strcmp(sample_all_languages_[12]->name, "SPADA"));
   assert(sample_language_matches_path_(sample_all_languages_[12], "x.ada"));
+  assert(!strcmp(sample_all_languages_[13]->name, "Forthano"));
+  assert(sample_language_matches_path_(sample_all_languages_[13], "x.4th"));
+  assert(!strcmp(sample_all_languages_[14]->name, "LamAda"));
+  assert(sample_language_matches_path_(sample_all_languages_[14], "x.lama"));
+  assert(!strcmp(sample_all_languages_[15]->name, "LinAda"));
+  assert(sample_language_matches_path_(sample_all_languages_[15], "x.lina"));
+  assert(!strcmp(sample_all_languages_[16]->name, "AdaTalk"));
+  assert(sample_language_matches_path_(sample_all_languages_[16], "x.atalk"));
   assert(sample_native_keys_ != NULL && sample_native_step_ != NULL);
 
   fd = mkstemp(path);

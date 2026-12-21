@@ -416,7 +416,8 @@ static void check_branded(void) {
   turbo_c_stop(handle);
 }
 
-/* TurboUplC/TurboCardaQL/TurboSPADA branded starts: profile + override resolve,
+/* TurboUplC/TurboCardaQL/TurboSPADA/TurboForthano/TurboLamAda/
+ * TurboLinAda/TurboAdaTalk branded starts: profile + override resolve,
  * the branded default file seeds with the authentic vesting template.
  * Caller supplies a fresh workspace (seed marker removed). */
 static void check_branded_extra(const char *lang_name,
@@ -504,6 +505,27 @@ int main(void) {
                       &sample_language_spada_, "new.ada", "package Vesting is",
                       "Validator_Entry");
   assert(remove("new.ada") == 0);
+  assert(remove(turbo_c_web_seed_marker_) == 0);
+  check_branded_extra("TurboForthano", &sample_profile_forthano_,
+                      &sample_language_forthano_, "new.4th",
+                      "RECORD VESTING-DATUM", "ENTRY SPENDING VALIDATE");
+  assert(remove("new.4th") == 0);
+  assert(remove(turbo_c_web_seed_marker_) == 0);
+  check_branded_extra("TurboLamAda", &sample_profile_lamada_,
+                      &sample_language_lamada_, "new.lama",
+                      "(define-validator vesting spending",
+                      "define-record vesting-datum");
+  assert(remove("new.lama") == 0);
+  assert(remove(turbo_c_web_seed_marker_) == 0);
+  check_branded_extra("TurboLinAda", &sample_profile_linada_,
+                      &sample_language_linada_, "new.lina", "validator Vesting",
+                      "starts_strictly_after");
+  assert(remove("new.lina") == 0);
+  assert(remove(turbo_c_web_seed_marker_) == 0);
+  check_branded_extra("TurboAdaTalk", &sample_profile_adatalk_,
+                      &sample_language_adatalk_, "new.atalk",
+                      "Validator subclass: #Vesting", "startsStrictlyAfter");
+  assert(remove("new.atalk") == 0);
   assert(remove(turbo_c_web_seed_marker_) == 0);
   assert(chdir(old_cwd) == 0);
   assert(rmdir(temp_dir) == 0);

@@ -2352,6 +2352,466 @@ static size_t sample_spada_outline_parse_(const TimuiBorlandTextSnapshot *snap,
       sample_intel_is_ident_start_, sample_intel_is_ident_char_);
 }
 
+/* 5e5. TurboForthano (.4th, forthano) ---------------------------------- */
+/* Concatenative stack-effect Forth dialect for Cardano validators
+ * (cabol/examples/forthano): `\` line comments and `( ... )` stack-effect
+ * comments; words are whitespace-delimited tokens, case-insensitive. */
+static const char *const sample_forthano_extensions_[] = {".4th", NULL};
+static const char *const sample_forthano_aliases_[] = {
+    BORLAND_SAMPLE_LANG_FORTHANO_ALIASES, NULL};
+
+static bool sample_forthano_is_ident_start_(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '>';
+}
+static bool sample_forthano_is_ident_char_(char c) {
+  return sample_forthano_is_ident_start_(c) || (c >= '0' && c <= '9') ||
+         c == '-' || c == '_' || c == '?';
+}
+static const char *const sample_forthano_keywords_[] = {
+    "record", "end", "enum",  "variant", "param", "entry", "invariant",
+    "case",   "of",  "endof", "endcase", "if",    "then",  "else",
+    ":",      ";",   "dup",   "swap",    "drop",  "over",  "rot",
+    "tuck",   "nip", ">r",    "r@",      "r>",    "2dup",  "2drop",
+    "?dup",   "and", "or",    "not",     "xor",   "=",     "<",
+    ">",      "<=",  ">=",    "<>",      "0=",    "0<",    "0>",
+    "+",      "-",   "*",     "/",       "mod",   "*/",    "negate",
+    "abs",    "min", "max",   "1+",      "1-",    "pick",  "roll",
+    "depth"};
+static const char *const sample_forthano_types_[] = {"PKH", "LOV", "POSIX",
+                                                     "BPS"};
+static const SampleStdDoc sample_forthano_docs_[] = {
+    {"SIGNED-BY?", "SIGNED-BY? ( pkh -- bool ) — Tx is signed by the pkh"},
+    {"STARTS-AFTER?",
+     "STARTS-AFTER? ( deadline -- bool ) — Validity starts strictly after"},
+    {"PAID-TO", "( pkh -- lovelace ) — Total paid to the pkh on outputs"},
+    {"FOLD-TX-MINT", "( ... -- acc ) — Fold over flattened mint entries"},
+    {"OWN-POLICY", "( -- policy ) — The own minting policy id"},
+    {"RECORD", "RECORD Name Tag Field:Type ... END — Datum record"},
+    {"ENTRY", "ENTRY <Purpose> <Word> — Validator entry point"},
+    {"CASE", "CASE ... OF ... ENDOF ... ENDCASE — Redeemer dispatch"}};
+static size_t sample_forthano_lex_step_(const char *p, size_t len, size_t off,
+                                        bool first_nonblank,
+                                        bool preceded_by_ws, void *state,
+                                        TimuiBorlandSyntaxRole *role) {
+  unsigned char c = (unsigned char)p[off];
+  size_t end;
+  (void)first_nonblank;
+  (void)preceded_by_ws;
+  (void)state;
+  if (c == '\\') {
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return sample_scan_eol_(p, len, off);
+  }
+  if (c == '(') {
+    end = off + 1u;
+    while (end < len && p[end] != ')' && p[end] != '\n')
+      ++end;
+    if (end < len && p[end] == ')')
+      ++end;
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return end;
+  }
+  if (c == '"') {
+    *role = TIMUI_BORLAND_SYNTAX_STRING;
+    return sample_lex_quoted_(p, len, off, '"');
+  }
+  if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == ')')
+    return off;
+  end = off;
+  while (end < len && p[end] != ' ' && p[end] != '\t' && p[end] != '\n' &&
+         p[end] != '\r' && p[end] != '"' && p[end] != '(' && p[end] != ')')
+    ++end;
+  if (end == off)
+    return off;
+  if (sample_kw_imatch_(p + off, end - off, sample_forthano_keywords_,
+                        SAMPLE_ARRAY_LEN_(sample_forthano_keywords_)))
+    *role = TIMUI_BORLAND_SYNTAX_KEYWORD;
+  else if ((p[off] >= '0' && p[off] <= '9') ||
+           (p[off] == '-' && off + 1u < end && p[off + 1u] >= '0' &&
+            p[off + 1u] <= '9'))
+    *role = TIMUI_BORLAND_SYNTAX_NUMBER;
+  else if (sample_kw_imatch_(p + off, end - off, sample_forthano_types_,
+                             SAMPLE_ARRAY_LEN_(sample_forthano_types_)))
+    *role = TIMUI_BORLAND_SYNTAX_TYPE;
+  return end;
+}
+static TimuiBorlandResult sample_syntax_forthano_(
+    const TimuiBorlandContext *ctx, const TimuiBorlandTextSnapshot *snap,
+    TimuiBorlandScratch *scratch, const TimuiBorlandDecoration **out_spans,
+    size_t *out_count) {
+  (void)ctx;
+  return sample_syntax_engine_(snap, scratch, out_spans, out_count,
+                               sample_forthano_lex_step_);
+}
+static size_t
+sample_forthano_outline_parse_(const TimuiBorlandTextSnapshot *snap,
+                               SampleSymbol *out, size_t cap) {
+  static const SampleKwKind kForthanoDefs[] = {
+      {"RECORD", SAMPLE_SYM_STRUCT}, {"ENUM", SAMPLE_SYM_ENUM},
+      {"VARIANT", SAMPLE_SYM_ENUM},  {"PARAM", SAMPLE_SYM_TYPEDEF},
+      {"ENTRY", SAMPLE_SYM_HEADER},  {"INVARIANT", SAMPLE_SYM_FUNCTION},
+      {":", SAMPLE_SYM_FUNCTION}};
+  return sample_kw_outline_parse_(
+      snap, out, cap, kForthanoDefs, SAMPLE_ARRAY_LEN_(kForthanoDefs),
+      sample_forthano_is_ident_start_, sample_forthano_is_ident_char_);
+}
+
+/* 5e6. TurboLamAda (.lama, lamada) ------------------------------------- */
+/* Pure Scheme dialect with hygienic macros for Cardano validators
+ * (cabol/examples/lamada): `;` line comments, `#| |#` block comments,
+ * case-sensitive identifiers. */
+static const char *const sample_lamada_extensions_[] = {".lama", NULL};
+static const char *const sample_lamada_aliases_[] = {
+    BORLAND_SAMPLE_LANG_LAMADA_ALIASES, NULL};
+static const char *const sample_lamada_keywords_[] = {"module",
+                                                      "define",
+                                                      "define-record",
+                                                      "define-variant",
+                                                      "define-validator",
+                                                      "define-syntax",
+                                                      "define-syntax-rule",
+                                                      "define-param",
+                                                      "lambda",
+                                                      "let",
+                                                      "let*",
+                                                      "letrec",
+                                                      "if",
+                                                      "match",
+                                                      "and",
+                                                      "or",
+                                                      "not",
+                                                      "begin",
+                                                      "quote",
+                                                      "quasiquote",
+                                                      "unquote",
+                                                      "unquote-splicing",
+                                                      "set!",
+                                                      "require!",
+                                                      "else",
+                                                      "=>",
+                                                      "syntax-rules",
+                                                      "signed-by?",
+                                                      "starts-after?",
+                                                      "paid-to",
+                                                      "fold-mint",
+                                                      "own-policy"};
+static const char *const sample_lamada_types_[] = {
+    "pkh", "posix-time", "lovelace", "basis-points", "int", "data", "bool"};
+static const SampleStdDoc sample_lamada_docs_[] = {
+    {"signed-by?", "(signed-by? pkh) — Tx is signed by the pkh"},
+    {"starts-after?",
+     "(starts-after? deadline) — Validity starts strictly after deadline"},
+    {"paid-to", "(paid-to pkh) — Total lovelace paid to the pkh"},
+    {"fold-mint", "(fold-mint proc init) — Fold over flattened mint entries"},
+    {"own-policy", "(own-policy) — The own minting policy id"},
+    {"require!", "(require! ok \"msg\") — Abort unless ok holds"},
+    {"define-validator",
+     "(define-validator name purpose (binders) body) — Validator entry"},
+    {"define-record",
+     "(define-record name tag (field type) ...) — Datum record"},
+    {"define-syntax-rule",
+     "(define-syntax-rule (name arg ...) template) — Hygienic macro"}};
+static size_t sample_lamada_lex_step_(const char *p, size_t len, size_t off,
+                                      TimuiBorlandSyntaxRole *role) {
+  unsigned char c = (unsigned char)p[off];
+  if ((c >= '0' && c <= '9') || ((c == '+' || c == '-') && off + 1u < len &&
+                                 p[off + 1u] >= '0' && p[off + 1u] <= '9')) {
+    *role = TIMUI_BORLAND_SYNTAX_NUMBER;
+    return sample_lex_number_(p, len, off + 1u, ".+-/xXabcdefABCDEF");
+  }
+  if (c == '+' || c == '-' || sample_scheme_is_ident_start_((char)c) ||
+      c >= 128) {
+    size_t end =
+        sample_scan_ident_utf8_(p, len, off + 1, sample_scheme_is_ident_char_);
+    if (SAMPLE_KW_MATCH_(p + off, end - off, sample_lamada_keywords_))
+      *role = TIMUI_BORLAND_SYNTAX_KEYWORD;
+    else if (SAMPLE_KW_MATCH_(p + off, end - off, sample_lamada_types_))
+      *role = TIMUI_BORLAND_SYNTAX_TYPE;
+    return end;
+  }
+  return off;
+}
+static TimuiBorlandResult sample_syntax_lamada_(
+    const TimuiBorlandContext *ctx, const TimuiBorlandTextSnapshot *snap,
+    TimuiBorlandScratch *scratch, const TimuiBorlandDecoration **out_spans,
+    size_t *out_count) {
+  (void)ctx;
+  return sample_syntax_two_pass_(snap, scratch, out_spans, out_count, ';', "#|",
+                                 "|#", true, sample_lamada_lex_step_);
+}
+static size_t sample_lamada_outline_parse_(const TimuiBorlandTextSnapshot *snap,
+                                           SampleSymbol *out, size_t cap) {
+  size_t count = 0;
+  int comment_depth = 0;
+  SampleLineIter it = {snap, 0, 0, 0, 0, 0, NULL};
+  while (sample_line_next_(&it, out, count, cap)) {
+    size_t p = it.indent;
+    if (sample_scan_block_comment_(&it, &comment_depth, "#|", "|#", ";") ||
+        p >= it.len || it.line[p] != '(')
+      continue;
+    {
+      size_t d = sample_skip_ws_(it.line, it.len, p + 1);
+      static const SampleKwKind kLamadaDefs[] = {
+          {"define-record", SAMPLE_SYM_STRUCT},
+          {"define-variant", SAMPLE_SYM_ENUM},
+          {"define-validator", SAMPLE_SYM_FUNCTION},
+          {"define-syntax-rule", SAMPLE_SYM_MACRO},
+          {"define-syntax", SAMPLE_SYM_MACRO},
+          {"define-param", SAMPLE_SYM_TYPEDEF},
+          {"define", SAMPLE_SYM_FUNCTION},
+          {"module", SAMPLE_SYM_HEADER}};
+      SampleSymbolKind skind = SAMPLE_SYM_FUNCTION;
+      size_t pos =
+          sample_match_kw_kind_(it.line, it.len, d, kLamadaDefs,
+                                SAMPLE_ARRAY_LEN_(kLamadaDefs), &skind);
+      if (pos) {
+        if (pos < it.len && it.line[pos] == '(' && skind != SAMPLE_SYM_HEADER)
+          pos = sample_skip_ws_(it.line, it.len, pos + 1);
+        (void)sample_symbol_push_ident_(out, &count, cap, &it, pos, p, skind,
+                                        sample_scheme_is_ident_start_,
+                                        sample_scheme_is_ident_char_);
+      }
+    }
+  }
+  return count;
+}
+
+/* 5e7. TurboLinAda (.lina, linada) ------------------------------------- */
+/* Linear resource-ownership dialect for Cardano validators
+ * (cabol/examples/linada): `//` line comments, case-sensitive keywords;
+ * the OwnInput handle must be discharged on every path. */
+static const char *const sample_linada_extensions_[] = {".lina", NULL};
+static const char *const sample_linada_aliases_[] = {
+    BORLAND_SAMPLE_LANG_LINADA_ALIASES, NULL};
+static const char *const sample_linada_keywords_[] = {"validator",
+                                                      "datum",
+                                                      "record",
+                                                      "redeemer",
+                                                      "opaque",
+                                                      "variant",
+                                                      "invariant",
+                                                      "spending",
+                                                      "minting",
+                                                      "params",
+                                                      "match",
+                                                      "if",
+                                                      "else",
+                                                      "return",
+                                                      "let",
+                                                      "true",
+                                                      "false",
+                                                      "require",
+                                                      "reject",
+                                                      "authorize_spend",
+                                                      "settle_lovelace",
+                                                      "mint_single_token",
+                                                      "burn_only"};
+static const char *const sample_linada_types_[] = {
+    "Pkh",      "PosixTime", "Lovelace",       "Int",       "Bool", "Bps",
+    "OwnInput", "MintAuth",  "OpaqueRedeemer", "OpaqueData"};
+static const SampleStdDoc sample_linada_docs_[] = {
+    {"signed_by", "tx.signed_by(pkh) — Tx is signed by the pkh"},
+    {"starts_strictly_after",
+     "tx.starts_strictly_after(ts) — Validity strictly after ts"},
+    {"own_policy", "tx.own_policy() — The own minting policy id"},
+    {"authorize_spend",
+     "authorize_spend(own, pkh) — Discharge OwnInput by signature"},
+    {"settle_lovelace",
+     "settle_lovelace(own, pkh, amt) — Discharge OwnInput by payment"},
+    {"reject", "reject(own, \"msg\") — Discharge OwnInput and fail"},
+    {"require", "require(cond) — Abort unless cond holds"},
+    {"validator", "validator Name { ... } — Validator declaration"},
+    {"invariant", "invariant name(...) -> Bool { ... } — Named invariant"}};
+static size_t sample_linada_lex_step_(const char *p, size_t len, size_t off,
+                                      bool first_nonblank, bool preceded_by_ws,
+                                      void *state,
+                                      TimuiBorlandSyntaxRole *role) {
+  unsigned char c = (unsigned char)p[off];
+  size_t end;
+  (void)first_nonblank;
+  (void)preceded_by_ws;
+  (void)state;
+  if (c == '/' && off + 1u < len && p[off + 1u] == '/') {
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return sample_scan_eol_(p, len, off);
+  }
+  if (c == '/' && off + 1u < len && p[off + 1u] == '*') {
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return sample_scan_block2_(p, len, off, "*/");
+  }
+  if (c == '"') {
+    *role = TIMUI_BORLAND_SYNTAX_STRING;
+    return sample_lex_quoted_(p, len, off, '"');
+  }
+  if (c >= '0' && c <= '9') {
+    *role = TIMUI_BORLAND_SYNTAX_NUMBER;
+    return sample_lex_number_(p, len, off + 1u, "._");
+  }
+  if (sample_intel_is_ident_start_((char)c)) {
+    end =
+        sample_scan_ident_utf8_(p, len, off + 1u, sample_intel_is_ident_char_);
+    if (sample_kw_match_(p + off, end - off, sample_linada_keywords_,
+                         SAMPLE_ARRAY_LEN_(sample_linada_keywords_)))
+      *role = TIMUI_BORLAND_SYNTAX_KEYWORD;
+    else if (sample_kw_match_(p + off, end - off, sample_linada_types_,
+                              SAMPLE_ARRAY_LEN_(sample_linada_types_)))
+      *role = TIMUI_BORLAND_SYNTAX_TYPE;
+    return end;
+  }
+  return off;
+}
+static TimuiBorlandResult sample_syntax_linada_(
+    const TimuiBorlandContext *ctx, const TimuiBorlandTextSnapshot *snap,
+    TimuiBorlandScratch *scratch, const TimuiBorlandDecoration **out_spans,
+    size_t *out_count) {
+  (void)ctx;
+  return sample_syntax_engine_(snap, scratch, out_spans, out_count,
+                               sample_linada_lex_step_);
+}
+static size_t sample_linada_outline_parse_(const TimuiBorlandTextSnapshot *snap,
+                                           SampleSymbol *out, size_t cap) {
+  static const SampleKwKind kLinadaDefs[] = {
+      {"datum record", SAMPLE_SYM_STRUCT},
+      {"redeemer variant", SAMPLE_SYM_ENUM},
+      {"redeemer opaque", SAMPLE_SYM_STRUCT},
+      {"validator", SAMPLE_SYM_HEADER},
+      {"invariant", SAMPLE_SYM_FUNCTION},
+      {"spending", SAMPLE_SYM_FUNCTION},
+      {"minting", SAMPLE_SYM_FUNCTION}};
+  return sample_kw_outline_parse_(
+      snap, out, cap, kLinadaDefs, SAMPLE_ARRAY_LEN_(kLinadaDefs),
+      sample_intel_is_ident_start_, sample_intel_is_ident_char_);
+}
+
+/* 5e8. TurboAdaTalk (.atalk, adatalk) ---------------------------------- */
+/* Pure Smalltalk-80 OOP dialect for Cardano validators
+ * (cabol/examples/adatalk): `"..."` comments, `'...'` symbols/strings,
+ * keyword selectors (`validate:redeeming:`) and `^` returns. */
+static const char *const sample_adatalk_extensions_[] = {".atalk", NULL};
+static const char *const sample_adatalk_aliases_[] = {
+    BORLAND_SAMPLE_LANG_ADATALK_ALIASES, NULL};
+static const char *const sample_adatalk_keywords_[] = {"self",
+                                                       "super",
+                                                       "true",
+                                                       "false",
+                                                       "nil",
+                                                       "subclass",
+                                                       "methodsFor",
+                                                       "instanceVariableNames",
+                                                       "classVariableNames",
+                                                       "poolDictionaries",
+                                                       "category"};
+static const SampleStdDoc sample_adatalk_docs_[] = {
+    {"subclass:", "Validator subclass: #Name — Validator class definition"},
+    {"methodsFor:", "!Class methodsFor: 'protocol'! — Method protocol"},
+    {"txInfo", "self txInfo — The transaction info object"},
+    {"startsStrictlyAfter:",
+     "startsStrictlyAfter: ts — Validity strictly after ts"},
+    {"datumSpec", "datumSpec — Datum record specification"},
+    {"redeemerSpec", "redeemerSpec — Redeemer specification"},
+    {"validate:redeeming:",
+     "validate: datum redeeming: redeemer — Spending validation"}};
+static size_t sample_adatalk_lex_step_(const char *p, size_t len, size_t off,
+                                       bool first_nonblank, bool preceded_by_ws,
+                                       void *state,
+                                       TimuiBorlandSyntaxRole *role) {
+  unsigned char c = (unsigned char)p[off];
+  size_t end;
+  (void)first_nonblank;
+  (void)preceded_by_ws;
+  (void)state;
+  if (c == '"') {
+    end = off + 1u;
+    while (end < len && p[end] != '"')
+      ++end;
+    if (end < len)
+      ++end;
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return end;
+  }
+  if (c == '\'') {
+    *role = TIMUI_BORLAND_SYNTAX_STRING;
+    return sample_scan_quoted_nobs_(p, len, off, '\'', true);
+  }
+  if (c >= '0' && c <= '9') {
+    *role = TIMUI_BORLAND_SYNTAX_NUMBER;
+    return sample_lex_number_(p, len, off + 1u, "._");
+  }
+  if (sample_intel_is_ident_start_((char)c)) {
+    end =
+        sample_scan_ident_utf8_(p, len, off + 1u, sample_intel_is_ident_char_);
+    if (end < len && p[end] == ':' && !(end + 1u < len && p[end + 1u] == '=')) {
+      *role = TIMUI_BORLAND_SYNTAX_KEYWORD;
+      return end + 1u;
+    }
+    if (sample_kw_match_(p + off, end - off, sample_adatalk_keywords_,
+                         SAMPLE_ARRAY_LEN_(sample_adatalk_keywords_)))
+      *role = TIMUI_BORLAND_SYNTAX_KEYWORD;
+    else if (c >= 'A' && c <= 'Z')
+      *role = TIMUI_BORLAND_SYNTAX_TYPE;
+    return end;
+  }
+  return off;
+}
+static TimuiBorlandResult sample_syntax_adatalk_(
+    const TimuiBorlandContext *ctx, const TimuiBorlandTextSnapshot *snap,
+    TimuiBorlandScratch *scratch, const TimuiBorlandDecoration **out_spans,
+    size_t *out_count) {
+  (void)ctx;
+  return sample_syntax_engine_(snap, scratch, out_spans, out_count,
+                               sample_adatalk_lex_step_);
+}
+static size_t
+sample_adatalk_outline_parse_(const TimuiBorlandTextSnapshot *snap,
+                              SampleSymbol *out, size_t cap) {
+  size_t count = 0;
+  bool in_comment = false;
+  SampleLineIter it = {snap, 0, 0, 0, 0, 0, NULL};
+  while (sample_line_next_(&it, out, count, cap)) {
+    bool starts_in_comment = in_comment;
+    size_t i;
+    for (i = 0; i < it.len; ++i)
+      if (it.line[i] == '"')
+        in_comment = !in_comment;
+    if (starts_in_comment || it.len == 0)
+      continue;
+    {
+      size_t p = it.indent;
+      if (p >= it.len)
+        continue;
+      if (it.line[p] == '"')
+        continue;
+      if (sample_imatch_at_(it.line, it.len, p, "Validator subclass:")) {
+        const char *hash = (const char *)memchr(it.line + p, '#', it.len - p);
+        if (hash) {
+          size_t pos = (size_t)(hash - it.line) + 1u;
+          (void)sample_symbol_push_ident_(
+              out, &count, cap, &it, pos, p, SAMPLE_SYM_STRUCT,
+              sample_intel_is_ident_start_, sample_intel_is_ident_char_);
+        }
+      } else if (it.line[0] == '!' && it.len > 1u &&
+                 sample_intel_is_ident_start_(it.line[1])) {
+        size_t end = sample_scan_ident_(it.line, it.len, 1u,
+                                        sample_intel_is_ident_char_);
+        bool dup = false;
+        for (i = 0; i < count; ++i)
+          if (strlen(out[i].name) == end - 1u &&
+              !memcmp(out[i].name, it.line + 1, end - 1u))
+            dup = true;
+        if (!dup)
+          sample_symbol_push_at_(out, &count, cap, &it, 1u, end - 1u, 0,
+                                 SAMPLE_SYM_STRUCT);
+      } else if (it.indent == 0 && sample_intel_is_ident_start_(it.line[0])) {
+        size_t end =
+            sample_scan_ident_(it.line, it.len, 0, sample_intel_is_ident_char_);
+        sample_symbol_push_at_(out, &count, cap, &it, 0, end, 0,
+                               SAMPLE_SYM_FUNCTION);
+      }
+    }
+  }
+  return count;
+}
+
 /* =========================================================================
  * 5e2. UPLC PROFILE (compiled term text; Inspector highlighting, §10)
  * ========================================================================= */
@@ -2515,6 +2975,43 @@ static const SampleLanguageProfile sample_language_spada_ =
                          sample_spada_keywords_, "#spada", "compile", ".uplc",
                          "run", "check", "SPADA_LSP", "SPADA_DAP", "cabol-dap");
 
+static const SampleLanguageProfile sample_language_forthano_ =
+    SAMPLE_LANG_PROFILE_(
+        "Forthano", "forthano", "cabol-lsp", "FORTHANO", "forthano",
+        "FORTHANOFLAGS", NULL, sample_forthano_extensions_,
+        sample_forthano_aliases_, sample_forthano_is_ident_start_,
+        sample_forthano_is_ident_char_, sample_syntax_forthano_,
+        sample_forthano_outline_parse_, sample_forthano_docs_,
+        sample_forthano_keywords_, "#forthano", "compile", ".uplc", "run",
+        "check", "FORTHANO_LSP", "FORTHANO_DAP", "cabol-dap");
+
+static const SampleLanguageProfile sample_language_lamada_ =
+    SAMPLE_LANG_PROFILE_(
+        "LamAda", "lamada", "cabol-lsp", "LAMADA", "lamada", "LAMADAFLAGS",
+        NULL, sample_lamada_extensions_, sample_lamada_aliases_,
+        sample_scheme_is_ident_start_, sample_scheme_is_ident_char_,
+        sample_syntax_lamada_, sample_lamada_outline_parse_,
+        sample_lamada_docs_, sample_lamada_keywords_, "#lamada", "compile",
+        ".uplc", "run", "check", "LAMADA_LSP", "LAMADA_DAP", "cabol-dap");
+
+static const SampleLanguageProfile sample_language_linada_ =
+    SAMPLE_LANG_PROFILE_(
+        "LinAda", "linada", "cabol-lsp", "LINADA", "linada", "LINADAFLAGS",
+        NULL, sample_linada_extensions_, sample_linada_aliases_,
+        sample_intel_is_ident_start_, sample_intel_is_ident_char_,
+        sample_syntax_linada_, sample_linada_outline_parse_,
+        sample_linada_docs_, sample_linada_keywords_, "#linada", "compile",
+        ".uplc", "run", "check", "LINADA_LSP", "LINADA_DAP", "cabol-dap");
+
+static const SampleLanguageProfile sample_language_adatalk_ =
+    SAMPLE_LANG_PROFILE_(
+        "AdaTalk", "adatalk", "cabol-lsp", "ADATALK", "adatalk", "ADATALKFLAGS",
+        NULL, sample_adatalk_extensions_, sample_adatalk_aliases_,
+        sample_intel_is_ident_start_, sample_intel_is_ident_char_,
+        sample_syntax_adatalk_, sample_adatalk_outline_parse_,
+        sample_adatalk_docs_, sample_adatalk_keywords_, "#adatalk", "compile",
+        ".uplc", "run", "check", "ADATALK_LSP", "ADATALK_DAP", "cabol-dap");
+
 /* `.uplc` is display-only: compile_verb NULL keeps the legacy path, so the
  * no-overwrite guard in sample_compile_output_path_ never maps a `.uplc`
  * source onto itself through this profile. */
@@ -2540,7 +3037,9 @@ static const SampleLanguageProfile *const sample_all_languages_[] = {
     &sample_language_adabasic_, &sample_language_cardalog_,
     &sample_language_karda_,    &sample_language_uplc_,
     &sample_language_uplcc_,    &sample_language_cardaql_,
-    &sample_language_spada_};
+    &sample_language_spada_,    &sample_language_forthano_,
+    &sample_language_lamada_,   &sample_language_linada_,
+    &sample_language_adatalk_};
 
 #define SAMPLE_TURBO_PROFILE_(prog, name, file, langs, nlangs, def_lang)       \
   {(prog),                                                                     \
@@ -2625,6 +3124,22 @@ static const SampleWorkbenchProfile sample_profile_spada_ =
     SAMPLE_BRANDED_PROFILE_("turbo_spada", "TurboSPADA", "new.ada", 12u,
                             &sample_language_spada_);
 
+static const SampleWorkbenchProfile sample_profile_forthano_ =
+    SAMPLE_BRANDED_PROFILE_("turbo_forthano", "TurboForthano", "new.4th", 13u,
+                            &sample_language_forthano_);
+
+static const SampleWorkbenchProfile sample_profile_lamada_ =
+    SAMPLE_BRANDED_PROFILE_("turbo_lamada", "TurboLamAda", "new.lama", 14u,
+                            &sample_language_lamada_);
+
+static const SampleWorkbenchProfile sample_profile_linada_ =
+    SAMPLE_BRANDED_PROFILE_("turbo_linada", "TurboLinAda", "new.lina", 15u,
+                            &sample_language_linada_);
+
+static const SampleWorkbenchProfile sample_profile_adatalk_ =
+    SAMPLE_BRANDED_PROFILE_("turbo_adatalk", "TurboAdaTalk", "new.atalk", 16u,
+                            &sample_language_adatalk_);
+
 #undef SAMPLE_BRANDED_PROFILE_
 
 #undef SAMPLE_TURBO_PROFILE_
@@ -2667,7 +3182,9 @@ static const SampleWorkbenchProfile *const sample_tool_profiles_[] = {
     &sample_profile_cabol_,    &sample_profile_pascard_,
     &sample_profile_adabasic_, &sample_profile_cardalog_,
     &sample_profile_karda_,    &sample_profile_uplcc_,
-    &sample_profile_cardaql_,  &sample_profile_spada_};
+    &sample_profile_cardaql_,  &sample_profile_spada_,
+    &sample_profile_forthano_, &sample_profile_lamada_,
+    &sample_profile_linada_,   &sample_profile_adatalk_};
 
 static inline const SampleWorkbenchProfile *
 sample_workbench_profile_for_lang_(const SampleWorkbenchProfile *base,
@@ -2724,7 +3241,15 @@ sample_workbench_profile_for_argv0_(const char *a0) {
                    {"turbo_cardaql", &sample_profile_cardaql_},
                    {"turbocardaql", &sample_profile_cardaql_},
                    {"turbo_spada", &sample_profile_spada_},
-                   {"turbospada", &sample_profile_spada_}};
+                   {"turbospada", &sample_profile_spada_},
+                   {"turbo_forthano", &sample_profile_forthano_},
+                   {"turboforthano", &sample_profile_forthano_},
+                   {"turbo_lamada", &sample_profile_lamada_},
+                   {"turbolamada", &sample_profile_lamada_},
+                   {"turbo_linada", &sample_profile_linada_},
+                   {"turbolinada", &sample_profile_linada_},
+                   {"turbo_adatalk", &sample_profile_adatalk_},
+                   {"turboadatalk", &sample_profile_adatalk_}};
   const char *base = a0 ? strrchr(a0, '/') : NULL;
   size_t i, base_len;
   base = base ? base + 1 : a0;

@@ -146,7 +146,31 @@ int main(void) {
                    {"Spada", "demo.ada"},
                    {"ada", "demo.ada"},
                    {"turbospada", "demo.ada"},
-                   {"TurboSPADA", "demo.ada"}};
+                   {"TurboSPADA", "demo.ada"},
+                   {"forthano", "demo.4th"},
+                   {"FORTHANO", "demo.4th"},
+                   {"Forthano", "demo.4th"},
+                   {"4th", "demo.4th"},
+                   {"turboforthano", "demo.4th"},
+                   {"TurboForthano", "demo.4th"},
+                   {"lamada", "demo.lama"},
+                   {"LAMADA", "demo.lama"},
+                   {"LamAda", "demo.lama"},
+                   {"lama", "demo.lama"},
+                   {"turbolamada", "demo.lama"},
+                   {"TurboLamAda", "demo.lama"},
+                   {"linada", "demo.lina"},
+                   {"LINADA", "demo.lina"},
+                   {"LinAda", "demo.lina"},
+                   {"lina", "demo.lina"},
+                   {"turbolinada", "demo.lina"},
+                   {"TurboLinAda", "demo.lina"},
+                   {"adatalk", "demo.atalk"},
+                   {"ADATALK", "demo.atalk"},
+                   {"AdaTalk", "demo.atalk"},
+                   {"atalk", "demo.atalk"},
+                   {"turboadatalk", "demo.atalk"},
+                   {"TurboAdaTalk", "demo.atalk"}};
     size_t fi;
     for (fi = 0; fi < sizeof kFamily / sizeof kFamily[0]; ++fi) {
       const char *fargs[] = {"sample", "--lang", kFamily[fi].lang,
@@ -161,6 +185,12 @@ int main(void) {
       const char *eq_uplc[] = {"sample", "--lang=TurboUplC", "demo.upc"};
       const char *eq_upql[] = {"sample", "--lang=TurboCardaQL", "demo.upql"};
       const char *eq_spada[] = {"sample", "--lang=TurboSPADA", "demo.ada"};
+      const char *eq_forthano[] = {"sample", "--lang=TurboForthano",
+                                   "demo.4th"};
+      const char *eq_lamada[] = {"sample", "--lang=TurboLamAda", "demo.lama"};
+      const char *eq_linada[] = {"sample", "--lang=TurboLinAda", "demo.lina"};
+      const char *eq_adatalk[] = {"sample", "--lang=TurboAdaTalk",
+                                  "demo.atalk"};
       CHECK(borland_sample_parse_args(3, eq_args, "untitled.c", &parsed) ==
             TURBO_C_OK);
       CHECK(parsed.lang && !strcmp(parsed.lang, "TurboKarda"));
@@ -173,6 +203,18 @@ int main(void) {
       CHECK(borland_sample_parse_args(3, eq_spada, "untitled.c", &parsed) ==
             TURBO_C_OK);
       CHECK(parsed.lang && !strcmp(parsed.lang, "TurboSPADA"));
+      CHECK(borland_sample_parse_args(3, eq_forthano, "untitled.c", &parsed) ==
+            TURBO_C_OK);
+      CHECK(parsed.lang && !strcmp(parsed.lang, "TurboForthano"));
+      CHECK(borland_sample_parse_args(3, eq_lamada, "untitled.c", &parsed) ==
+            TURBO_C_OK);
+      CHECK(parsed.lang && !strcmp(parsed.lang, "TurboLamAda"));
+      CHECK(borland_sample_parse_args(3, eq_linada, "untitled.c", &parsed) ==
+            TURBO_C_OK);
+      CHECK(parsed.lang && !strcmp(parsed.lang, "TurboLinAda"));
+      CHECK(borland_sample_parse_args(3, eq_adatalk, "untitled.c", &parsed) ==
+            TURBO_C_OK);
+      CHECK(parsed.lang && !strcmp(parsed.lang, "TurboAdaTalk"));
     }
     saved = parsed;
     {

@@ -43,11 +43,11 @@ const REF_UPLC = {"adabasic":{"path":"comparison/v3-bench/out/adabasic-vesting.u
 // yet and fall back to honest live-engine estimates for unmeasured workloads.
 export const SHOOTOUT_METRICS = {
   uplc: {
-    vesting: { ...{ flat: 336, cpu: 6149351, mem: 31768, fee: 17324 }, unchecked: { flat: 279, cpu: 6380765, mem: 27681, fee: 14597 } },
-    escrow: { ...{ flat: 539, cpu: 9930663, mem: 47132, fee: 27416 }, unchecked: { flat: 474, cpu: 9645765, mem: 42838, fee: 24287 } },
-    minting: { ...{ flat: 570, cpu: 10446375, mem: 52683, fee: 29137 }, unchecked: { flat: 539, cpu: 12611053, mem: 50243, fee: 27788 } },
-    auction: { ...{ flat: 2375, cpu: 27246200, mem: 117416, fee: 113503 }, unchecked: { flat: 2067, cpu: 25403202, mem: 104016, fee: 99045 } },
-    treasury_split: { ...{ flat: 625, cpu: 10973979, mem: 53558, fee: 31646 }, unchecked: { flat: 539, cpu: 10795640, mem: 47671, fee: 27509 } },
+    vesting: { ...{ flat: 252, cpu: 5752064, mem: 24331, fee: 13083 }, unchecked: { flat: 197, cpu: 6026661, mem: 20476, fee: 10460 } },
+    escrow: { ...{ flat: 431, cpu: 9503022, mem: 38892, fee: 22157 }, unchecked: { flat: 366, cpu: 9218124, mem: 34598, fee: 19029 } },
+    minting: { ...{ flat: 311, cpu: 6509397, mem: 27762, fee: 16019 }, unchecked: { flat: 284, cpu: 8583985, mem: 25362, fee: 14842 } },
+    auction: { ...{ flat: 2129, cpu: 26754559, mem: 108776, fee: 102145 }, unchecked: { flat: 1822, cpu: 24911561, mem: 95376, fee: 87731 } },
+    treasury_split: { ...{ flat: 505, cpu: 10434338, mem: 44618, fee: 25811 }, unchecked: { flat: 419, cpu: 10303999, mem: 39031, fee: 21695 } },
   },
   cardaql: {
     vesting: { ...{ flat: 310, cpu: 5886451, mem: 30601, fee: 16094 }, unchecked: { flat: 199, cpu: 6011845, mem: 20850, fee: 10568 } },
@@ -78,11 +78,11 @@ export const SHOOTOUT_METRICS = {
     treasury_split: { ...{ flat: 575, cpu: 10241682, mem: 49268, fee: 29145 }, unchecked: { flat: 413, cpu: 8594936, mem: 36264, fee: 21148 } },
   },
   linada: {
-    vesting: { ...{ flat: 343, cpu: 7425489, mem: 32835, fee: 17786 }, unchecked: { flat: 269, cpu: 8287944, mem: 26084, fee: 14203 } },
-    escrow: { ...{ flat: 540, cpu: 10208239, mem: 43603, fee: 27276 }, unchecked: { flat: 434, cpu: 10336603, mem: 34975, fee: 22123 } },
+    vesting: { ...{ flat: 252, cpu: 4597493, mem: 24867, fee: 13030 }, unchecked: { flat: 178, cpu: 5459948, mem: 18116, fee: 9447 } },
+    escrow: { ...{ flat: 387, cpu: 7923949, mem: 38567, fee: 20089 }, unchecked: { flat: 288, cpu: 8036313, mem: 29839, fee: 15237 } },
     minting: { ...{ flat: 544, cpu: 7671807, mem: 40238, fee: 27075 }, unchecked: { flat: 443, cpu: 9708761, mem: 32395, fee: 22325 } },
     auction: { ...{ flat: 1918, cpu: 28867295, mem: 108677, fee: 93008 }, unchecked: { flat: 1467, cpu: 25846152, mem: 87220, fee: 71708 } },
-    treasury_split: { ...{ flat: 674, cpu: 12470298, mem: 54502, fee: 33964 }, unchecked: { flat: 481, cpu: 11869077, mem: 41004, fee: 24650 } },
+    treasury_split: { ...{ flat: 587, cpu: 9818008, mem: 47166, fee: 29521 }, unchecked: { flat: 394, cpu: 9216787, mem: 33668, fee: 20207 } },
   },
   adatalk: {
     vesting: { ...{ flat: 261, cpu: 4799926, mem: 25678, fee: 13576 }, unchecked: { flat: 191, cpu: 5816090, mem: 20248, fee: 10168 } },
@@ -107,7 +107,7 @@ typedef struct {
 bool vesting(const ScriptContext *ctx, const VestingDatum *d, data_t redeemer) {
     /* This workload requires strictly after, including open-bound handling. */
     return signed_by(ctx, d->beneficiary)
-        && plutus_starts_at_or_after(ctx, d->deadline + 1);
+        && plutus_starts_after(ctx, d->deadline);
 }
 `,
   cardaql: `-- v3-bench ABI: Constr 0 [beneficiary, deadline]. The lower fence is strict.

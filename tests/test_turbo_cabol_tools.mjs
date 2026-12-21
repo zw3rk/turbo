@@ -118,11 +118,11 @@ test("12 editions: TOOL_LANGS, vesting canon and sample templates for uplc/carda
   const upc = CANON_VESTING_SOURCES.uplc;
   assert.ok(upc.includes("[[plutus::validator(spending)]]"));
   assert.ok(upc.includes("bytes28_t") || upc.includes("pkh_t"));
-  assert.ok(upc.includes("plutus_starts_at_or_after"));
-  // G14: strict shootout canon (deadline + 1), synced with cabol.dev.
+  assert.ok(upc.includes("plutus_starts_after"));
+  // G14: strict shootout canon (starts strictly after deadline), synced with cabol.dev.
   assert.ok(upc.includes('#include "ledger.uph"'));
   assert.ok(upc.includes("plutus_int_t deadline;"));
-  assert.ok(upc.includes("d->deadline + 1"));
+  assert.ok(upc.includes("plutus_starts_after(ctx, d->deadline)"));
   const upql = CANON_VESTING_SOURCES.cardaql;
   assert.ok(upql.includes("CREATE VALIDATOR"));
   assert.ok(upql.includes("VALIDITY_STARTS_AT_OR_AFTER"));

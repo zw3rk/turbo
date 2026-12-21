@@ -28,7 +28,7 @@ const LANG_META = {
   adabasic: { name: "AdaBasic", edition: "TurboAdaBasic", ext: ".abas", cli: "adabasic" },
   cardalog: { name: "CardaLog", edition: "TurboCardaLog", ext: ".clog", cli: "cardalog" },
   karda: { name: "Karda", edition: "TurboKarda", ext: ".karda", cli: "karda" },
-  uplc: { name: "UplC", edition: "TurboUplC", ext: ".upc", cli: "uplcc" },
+  uplc: { name: "uplC", edition: "TurboUplC", ext: ".upc", cli: "uplcc" },
   cardaql: { name: "CardaQL", edition: "TurboCardaQL", ext: ".upql", cli: "cardaql" },
   spada: { name: "SPADA", edition: "TurboSPADA", ext: ".ada", cli: "spada" },
   forthano: { name: "Forthano", edition: "TurboForthano", ext: ".4th", cli: "forthano" },

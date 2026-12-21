@@ -137,7 +137,7 @@ static int sample_about_(SampleApp *app, SampleModel *model,
     return sample_close_(app, model, action);
   (void)snprintf(body, sizeof body,
                  "                 %s\n"
-                 "             Version 0.4.0 (2026)\n"
+                 "             Version 0.9.0 (2026)\n"
                  "       Copyright (c) 2026 zw3rk pte. ltd.\n"
                  "      License: APL2 (Apache License 2.0)\n",
                  prof->about_headline);
@@ -198,7 +198,7 @@ static void sample_paint_help_and_about_(const SampleApp *app,
   /* Static About card interior & clickable Apache-2.0 OSC 8 hyperlink. */
   if (app->about_visible && mw->rect.h >= 11 && mw->rect.w >= 40) {
     const char *lines[3] = {sample_app_profile_(app)->about_headline,
-                            "Version 0.4.0 (2026)",
+                            "Version 0.9.0 (2026)",
                             "Copyright (c) 2026 zw3rk pte. ltd."};
     static const char lic_uri[] = "https://www.apache.org/licenses/LICENSE-2.0";
     static const char lic_lbl[] = "License: ";

@@ -31,7 +31,7 @@ Borland-style branded edition:
 | AdaBasic | `.abas` | `adabasic` | `TurboAdaBasic` (`build/turbo_adabasic`) | `adabasic` |
 | CardaLog | `.clog` | `cardalog` | `TurboCardaLog` (`build/turbo_cardalog`) | `cardalog` |
 | Karda | `.karda` | `karda` | `TurboKarda` (`build/turbo_karda`) | `karda` |
-| UplC | `.upc` | `uplc` | `TurboUplC` (`build/turbo_uplc`) | `uplcc` |
+| uplC | `.upc` | `uplc` | `TurboUplC` (`build/turbo_uplc`) | `uplcc` |
 | CardaQL | `.upql` | `cardaql` | `TurboCardaQL` (`build/turbo_cardaql`) | `cardaql` |
 | SPADA | `.ada` | `spada` | `TurboSPADA` (`build/turbo_spada`) | `spada` |
 | Forthano | `.4th` | `forthano` | `TurboForthano` (`build/turbo_forthano`) | `forthano` |
@@ -65,7 +65,7 @@ comments, `'...'` symbols).
 The `.uplc` UPLC Inspector profile remains display-only
 (`compile_verb = NULL`).
 
-**Compile / Run / Check (CABOL v0.4.0 uniform CLI).** All twelve binaries
+**Compile / Run / Check (CABOL v0.9.0 uniform CLI).** All twelve binaries
 (`cabol`, `pascard`, `adabasic`, `cardalog`, `karda`, `uplcc`, `cardaql`, `spada`, `forthano`, `lamada`, `linada`, `adatalk`) share one subcommand
 vocabulary — `compile`, `check`, `run` (alias `eval`), and `cost` — with
 flags accepted before or after `FILE`. Turbo uses that uniform surface
@@ -82,7 +82,7 @@ Compiler binaries and flags are env-overridable: `CABOL`/`CABOLFLAGS`
 `FORTHANO`/`FORTHANOFLAGS` (`forthano`), `LAMADA`/`LAMADAFLAGS` (`lamada`),
 `LINADA`/`LINADAFLAGS` (`linada`), `ADATALK`/`ADATALKFLAGS` (`adatalk`).
 
-**LSP / DAP (CABOL v0.4.0).** All twelve languages share the unified
+**LSP / DAP (CABOL v0.9.0).** All twelve languages share the unified
 `cabol-lsp` server (`lsp_server_bin = "cabol-lsp"`), with language ids
 `cabol`, `pascard`, `adabasic`, `cardalog`, `karda`, `uplc`, `cardaql`, `spada`,
 `forthano`, `lamada`, `linada`, and `adatalk`
@@ -149,7 +149,7 @@ not edit `web/runtime/` by hand; app-specific shell modules live in `web/`.
 - `check-app-san` — the ASan / fatal-UBSan lanes.
 - `www-turbo` — browser Wasm into the served tree `www/turbo/`.
   `www-turbo-single` packages one self-contained `standalone.html`.
-  When `CABOL_WASM_WORKER` points at a built CABOL v0.5.0 browser-engine
+  When `CABOL_WASM_WORKER` points at a built CABOL v0.9.0 browser-engine
   bundle (`cabol_browser_worker.bc.js`, generated in the cabol checkout —
   never committed), `www-turbo` also serves it as
   `www/turbo/cabol_browser_worker.bc.js`. The web tool host

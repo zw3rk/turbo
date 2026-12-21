@@ -2949,7 +2949,7 @@ static const SampleLanguageProfile sample_language_karda_ =
                          "run", "check", "KARDA_LSP", "KARDA_DAP", "cabol-dap");
 
 static const SampleLanguageProfile sample_language_uplcc_ =
-    SAMPLE_LANG_PROFILE_("UplC", "uplc", "cabol-lsp", "UPLCC", "uplcc",
+    SAMPLE_LANG_PROFILE_("uplC", "uplc", "cabol-lsp", "UPLCC", "uplcc",
                          "UPLCCFLAGS", NULL, sample_upc_extensions_,
                          sample_upc_aliases_, sample_intel_is_ident_start_,
                          sample_intel_is_ident_char_, sample_syntax_upc_,
@@ -3202,7 +3202,10 @@ sample_workbench_profile_for_lang_(const SampleWorkbenchProfile *base,
 /* Branded-edition dispatch on basename(argv[0]) (case-insensitive, optional
  * `.exe` suffix): turbo_cabol/turbocabol, turbo_pascard/turbopascard,
  * turbo_adabasic/turboadabasic, turbo_cardalog/turbocardalog,
- * turbo_karda/turbokarda launch their branded profile; anything else
+ * turbo_karda/turbokarda, turbo_uplc/turbouplc, turbo_cardaql/turbocardaql,
+ * turbo_spada/turbospada, turbo_forthano/turboforthano,
+ * turbo_lamada/turbolamada, turbo_linada/turbolinada,
+ * turbo_adatalk/turboadatalk launch their branded profile; anything else
  * (including NULL/empty) falls back to Turbo C. */
 static inline bool sample_argv0_name_eq_(const char *base, size_t base_len,
                                          const char *name) {

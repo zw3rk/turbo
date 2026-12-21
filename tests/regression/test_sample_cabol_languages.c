@@ -1201,7 +1201,7 @@ int main(int argc, char **argv) {
   assert(
       sample_language_matches_path_(sample_all_languages_[9], "contract.uplc"));
   assert(sample_language_by_name_("uplc") == sample_all_languages_[9]);
-  assert(!strcmp(sample_all_languages_[10]->name, "UplC"));
+  assert(!strcmp(sample_all_languages_[10]->name, "uplC"));
   assert(sample_all_languages_[10]->compile_verb &&
          !strcmp(sample_all_languages_[10]->compile_verb, "compile"));
   assert(!strcmp(sample_all_languages_[11]->name, "CardaQL"));

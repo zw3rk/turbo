@@ -6,8 +6,8 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import {
   CANON_VESTING_SOURCES, CabolEngineBridge, compileModel, createCabolToolHost,
-  defaultWorkerUrl, isSafeSameOriginRelativeUrl, langOfRequest, metricsFor,
-  pollToolRequest, runModel, SAMPLE_SOURCES, sanitizeWorkerUrl, TOOL_LANGS,
+  defaultWorkerUrl, formatEngineDiagnostics, isSafeSameOriginRelativeUrl, langOfRequest, metricsFor,
+  pollToolRequest, runModel, SAMPLE_SOURCES, sanitizeWorkerUrl, seedSourceFor, SHOOTOUT_METRICS, TOOL_LANGS,
   uplcFor,
 } from "../www/turbo/cabol_tools.js";
 
@@ -101,8 +101,12 @@ test("12 editions: TOOL_LANGS, vesting canon and sample templates for uplc/carda
     assert.equal(made.lang, lang);
     assert.ok(made.out.endsWith(".uplc"), lang);
     const pristine = metricsFor({ lang, template: "vesting", source: CANON_VESTING_SOURCES[lang], mode: "checked" });
-    assert.equal(pristine.estimate, false, lang);
+    // No pinned shootout row for the new four yet: honest live-engine
+    // estimate, never CABOL's measured vesting numbers.
+    assert.equal(pristine.estimate, true, lang);
+    assert.equal(pristine.basis, "estimate (live engine)", lang);
     assert.ok(pristine.flat > 0 && pristine.cpu > 0 && pristine.mem > 0, lang);
+    assert.ok(!(pristine.flat === 266 && pristine.cpu === 6027446 && pristine.mem === 25856), lang);
   }
   assert.equal(langOfRequest({ cli: "uplcc", file: "/workspace/new.upc" }), "uplc");
   assert.equal(langOfRequest({ cli: "cardaql", file: "/workspace/new.upql" }), "cardaql");
@@ -112,14 +116,22 @@ test("12 editions: TOOL_LANGS, vesting canon and sample templates for uplc/carda
   assert.ok(upc.includes("[[plutus::validator(spending)]]"));
   assert.ok(upc.includes("bytes28_t") || upc.includes("pkh_t"));
   assert.ok(upc.includes("plutus_starts_at_or_after"));
+  // G14: strict shootout canon (deadline + 1), synced with cabol.dev.
+  assert.ok(upc.includes('#include "ledger.uph"'));
+  assert.ok(upc.includes("plutus_int_t deadline;"));
+  assert.ok(upc.includes("d->deadline + 1"));
   const upql = CANON_VESTING_SOURCES.cardaql;
   assert.ok(upql.includes("CREATE VALIDATOR"));
   assert.ok(upql.includes("VALIDITY_STARTS_AT_OR_AFTER"));
-  assert.ok(upql.includes("PAYS_PKH"));
-  assert.ok(upql.includes("COALESCE"));
+  assert.ok(upql.includes("deadline INT"));
+  assert.ok(upql.includes("VALIDITY_STARTS_AT_OR_AFTER(d.deadline + 1)"));
   for (const lang of ["uplc", "cardaql"]) {
     const pristine = metricsFor({ lang, template: "vesting", source: CANON_VESTING_SOURCES[lang], mode: "checked" });
     assert.equal(pristine.estimate, false, lang);
+    assert.deepEqual(
+      { flat: pristine.flat, cpu: pristine.cpu, mem: pristine.mem, fee: pristine.fee },
+      SHOOTOUT_METRICS[lang].vesting, lang);
+    assert.match(pristine.basis, /shootout/, lang);
     assert.ok(pristine.flat > 0 && pristine.cpu > 0 && pristine.mem > 0, lang);
     const made = compileModel(
       { cli: TOOL_LANGS[lang].cli, verb: "compile", argv: [TOOL_LANGS[lang].cli, "compile", "/workspace/new" + TOOL_LANGS[lang].ext], file: "/workspace/new" + TOOL_LANGS[lang].ext },
@@ -315,7 +327,7 @@ test("live direct engine: compile failure formats located diagnostics, writes no
     file: "/workspace/bad.cabol", out: "/workspace/bad.uplc",
   }));
   assert.equal(mod.results[0].code, 1);
-  assert.match(mod.results[0].text, /bad\.cabol:3:7: error: bad syntax/);
+  assert.match(mod.results[0].text, /bad\.cabol:3:7: error \[E_BAD\] bad syntax/);
   assert.equal(fs.files.has("/workspace/bad.uplc"), false);
   assert.equal(mod.metrics.length, 0);
 });
@@ -413,4 +425,78 @@ test("hardening: host.restartEngine resets bridge state for re-probe", async () 
   assert.equal(bridge.available, null);
   assert.equal((await bridge.ping()).ok, true);
   assert.ok(worker.sent.filter(r => r.method === "ping").length >= 2);
+});
+
+// --- G4: honest metrics, never CABOL-substituted "measured" rows -----------
+
+test("G4: no language silently borrows CABOL's vesting numbers as measured", () => {
+  const cabolRow = { flat: 266, cpu: 6027446, mem: 25856, fee: 13894 };
+  for (const lang of ["uplc", "cardaql", "spada"]) {
+    const pristine = metricsFor({ lang, template: "vesting", source: CANON_VESTING_SOURCES[lang], mode: "checked" });
+    assert.equal(pristine.estimate, false, lang);
+    assert.deepEqual(
+      { flat: pristine.flat, cpu: pristine.cpu, mem: pristine.mem, fee: pristine.fee },
+      SHOOTOUT_METRICS[lang].vesting, lang);
+    assert.match(pristine.basis, /measured · shootout O3/, lang);
+    assert.ok(!(pristine.flat === cabolRow.flat && pristine.cpu === cabolRow.cpu), lang);
+  }
+  for (const lang of ["forthano", "lamada", "linada", "adatalk"]) {
+    const pristine = metricsFor({ lang, template: "vesting", source: CANON_VESTING_SOURCES[lang], mode: "checked" });
+    assert.equal(pristine.estimate, true, lang);
+    assert.equal(pristine.basis, "estimate (live engine)", lang);
+    assert.ok(!(pristine.flat === cabolRow.flat && pristine.cpu === cabolRow.cpu
+      && pristine.mem === cabolRow.mem && pristine.fee === cabolRow.fee), lang);
+  }
+  // SPADA has no auction shootout row: still an honest estimate.
+  const spadaAuction = metricsFor({ lang: "spada", template: "auction", source: "x", mode: "checked" });
+  assert.equal(spadaAuction.estimate, true);
+  assert.equal(spadaAuction.basis, "estimate (live engine)");
+  // Edited uplC vesting scales from its own shootout row, labelled estimate.
+  const edited = metricsFor({ lang: "uplc", template: "vesting", source: CANON_VESTING_SOURCES.uplc + "X", mode: "checked" });
+  assert.equal(edited.estimate, true);
+  assert.equal(edited.basis, "estimate · edited buffer");
+  assert.ok(Math.abs(edited.flat - SHOOTOUT_METRICS.uplc.vesting.flat) < 50);
+});
+
+// --- G5: Wave P0/P1 diagnostics render help/notes/related ------------------
+
+test("G5: formatEngineDiagnostics renders code, help, notes and related spans", () => {
+  const lines = formatEngineDiagnostics({ diagnostics: [{
+    code: "TYPE001", severity: "error", message: "operand is alphanumeric", columnBase: 0,
+    languageId: "cabol",
+    loc: { file: "a.cabol", lineStart: 3, lineEnd: 3, columnStart: 7, columnEnd: 9 },
+    notes: ["the operand must be numeric"],
+    help: "declare the item with a numeric PIC",
+    related: [{ file: "b.cabol", lineStart: 1, lineEnd: 1, columnStart: 2, columnEnd: 4, message: "declared here" }],
+  }] }, "a.cabol");
+  assert.deepEqual(lines, [
+    "a.cabol:3:8: error [TYPE001] operand is alphanumeric",
+    "  note: b.cabol:1:3: declared here",
+    "  note: the operand must be numeric",
+    "  help: declare the item with a numeric PIC",
+  ]);
+  // Legacy payloads without columnBase keep 1-based columns unchanged.
+  const legacy = formatEngineDiagnostics({ diagnostics: [{
+    severity: "warning", message: "careful",
+    loc: { file: "x.karda", lineStart: 2, columnStart: 5 },
+  }] }, "x.karda");
+  assert.deepEqual(legacy, ["x.karda:2:5: warning careful"]);
+  // No diagnostics at all still yields a single error line.
+  assert.deepEqual(formatEngineDiagnostics({}, "x.karda"), ["x.karda: error: request failed"]);
+});
+
+// --- G13: escrow/minting deep links seed for all twelve editions ----------
+
+test("G13: seedSourceFor resolves vesting/escrow/minting/mint_policy for all 12 languages", () => {
+  for (const [lang, meta] of Object.entries(TOOL_LANGS)) {
+    for (const stem of ["vesting", "escrow", "minting", "mint_policy"]) {
+      const seed = seedSourceFor(lang, `${stem}${meta.ext}`);
+      assert.ok(seed, `${lang} ${stem}`);
+      assert.ok(seed.source.length > 0, `${lang} ${stem}`);
+    }
+    assert.equal(seedSourceFor(lang, `mint_policy${meta.ext}`).source,
+      seedSourceFor(lang, `minting${meta.ext}`).source, `${lang} mint_policy alias`);
+    assert.equal(seedSourceFor(lang, `escrow${meta.ext}`).template, "escrow", lang);
+    assert.equal(seedSourceFor(lang, "unknown" + meta.ext), null, lang);
+  }
 });

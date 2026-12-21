@@ -11,7 +11,7 @@ import { createTerminalLinks } from "./links.js?v=20261023.1";
 import { openSettingsStorage, ED_CONFIG_PATH } from "./settings.js?v=20261020.10";
 import { createWebSession } from "../runtime/session.js?v=20261023.1";
 import { migrateCabolWorkspace, readMeta, writeMeta, applyMetaBreakpoints, readBreakpointsFromC, normalizeThemeId } from "./cabol_workspace.js?v=20261020.10";
-import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest, CANON_VESTING_SOURCES } from "./cabol_tools.js?v=20261221.03";
+import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest, CANON_VESTING_SOURCES, SAMPLE_SOURCES, seedSourceFor } from "./cabol_tools.js?v=20261221.03";
 import { bundleZipFor, downloadBlob, parseBundleZip, readBundleFromHash, slugOf } from "./cabol_bundle.js?v=20261221.03";
 import { signAndSubmitWithKalxas } from "./kalxas_submit.js?v=20261218.1";
 
@@ -264,10 +264,12 @@ function applyPendingWorkspaceFile(moduleInstance) {
       const name = pendingContractFile;
       let exists = false;
       try { FS.stat(`/workspace/${name}`); exists = true; } catch { exists = false; }
-      const canonVesting = CANON_VESTING_SOURCES?.[activeLang];
-      if (!exists && typeof canonVesting === "string"
-          && name === `vesting${LANG_EXTS[activeLang]}`) {
-        FS.writeFile(`/workspace/${name}`, canonVesting);
+      // Seed vesting/escrow/minting (and mint_policy.<ext>) deep links
+      // from SAMPLE_SOURCES/CANON_VESTING_SOURCES for every edition
+      // (seedSourceFor resolves both tables, incl. mint_policy aliases).
+      const seed = !exists ? seedSourceFor(activeLang, name) : null;
+      if (seed) {
+        FS.writeFile(`/workspace/${name}`, seed.source);
         exists = true;
       }
       if (exists) activateWorkspaceFile(name, null);

@@ -27,7 +27,7 @@ import {
   KALXAS_NETWORKS, MAINNET_CONFIRM_TEXT, MUSASHI_NETWORK_MAGIC,
   signAndSubmitWithKalxas, submitUrlForNetwork, validateKalxasSubmitUrl,
 } from "../www/turbo/kalxas_submit.js";
-import { CANON_VESTING_SOURCES, createCabolToolHost, uplcFor } from "../www/turbo/cabol_tools.js";
+import { CANON_VESTING_SOURCES, createCabolToolHost, seedSourceFor, uplcFor } from "../www/turbo/cabol_tools.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -491,4 +491,41 @@ test("kalxas submit: evil endpoint, cross-network endpoint and bad hex refused p
     signAndSubmitWithKalxas({ api, txCborHex: "xyz", network: "musashi", fetchImpl: okFetch(), confirm: () => true }),
     /even-length hex/);
   assert.equal(api.calls.signTx.length, 0);
+});
+
+// --- G13/G23/G24: deep-link seeding + brand/version sync -------------------
+
+test("G13: terminal seeds escrow/minting deep links for all 12 languages", () => {
+  const terminal = readFileSync(join(root, "web", "terminal.js"), "utf8");
+  assert.match(terminal, /SAMPLE_SOURCES/);
+  assert.match(terminal, /seedSourceFor\(activeLang, name\)/);
+  const exts = {
+    cabol: ".cabol", pascard: ".pascard", adabasic: ".abas", cardalog: ".clog",
+    karda: ".karda", uplc: ".upc", cardaql: ".upql", spada: ".ada",
+    forthano: ".4th", lamada: ".lama", linada: ".lina", adatalk: ".atalk",
+  };
+  for (const [lang, ext] of Object.entries(exts)) {
+    assert.ok(seedSourceFor(lang, `escrow${ext}`)?.source.length > 0, `${lang} escrow`);
+    assert.ok(seedSourceFor(lang, `minting${ext}`)?.source.length > 0, `${lang} minting`);
+    assert.equal(seedSourceFor(lang, `mint_policy${ext}`)?.source,
+      seedSourceFor(lang, `minting${ext}`)?.source, `${lang} mint_policy`);
+  }
+});
+
+test("G24: new-four brand accents match cabol.dev", () => {
+  const html = readFileSync(join(root, "web", "index.html"), "utf8");
+  for (const [lang, accent] of [
+    ["forthano", "#ffb300"], ["lamada", "#1e88e5"],
+    ["linada", "#43a047"], ["adatalk", "#8e24aa"],
+  ]) {
+    assert.ok(html.includes(`data-lang="${lang}"`) && html.includes(`--c:${accent}`),
+      `${lang} ${accent}`);
+  }
+  assert.doesNotMatch(html, /--c:#f97316|--c:#10b981|--c:#38bdf8|--c:#a3e635/);
+});
+
+test("G23: web shell carries no stale version labels", () => {
+  const bridge = readFileSync(join(root, "web", "cabol_engine_bridge.js"), "utf8");
+  assert.doesNotMatch(bridge, /8-language|v0\.5\.0/);
+  assert.match(bridge, /12-language CABOL v0\.9\.0/);
 });

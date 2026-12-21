@@ -131,9 +131,10 @@ test("12 editions: TOOL_LANGS, vesting canon and sample templates for uplc/carda
   for (const lang of ["uplc", "cardaql"]) {
     const pristine = metricsFor({ lang, template: "vesting", source: CANON_VESTING_SOURCES[lang], mode: "checked" });
     assert.equal(pristine.estimate, false, lang);
+    const srow2 = SHOOTOUT_METRICS[lang].vesting;
     assert.deepEqual(
       { flat: pristine.flat, cpu: pristine.cpu, mem: pristine.mem, fee: pristine.fee },
-      SHOOTOUT_METRICS[lang].vesting, lang);
+      { flat: srow2.flat, cpu: srow2.cpu, mem: srow2.mem, fee: srow2.fee }, lang);
     assert.match(pristine.basis, /shootout/, lang);
     assert.ok(pristine.flat > 0 && pristine.cpu > 0 && pristine.mem > 0, lang);
     const made = compileModel(
@@ -437,10 +438,17 @@ test("G4: no language silently borrows CABOL's vesting numbers as measured", () 
   for (const lang of ["uplc", "cardaql", "spada", "forthano", "lamada", "linada", "adatalk"]) {
     const pristine = metricsFor({ lang, template: "vesting", source: CANON_VESTING_SOURCES[lang], mode: "checked" });
     assert.equal(pristine.estimate, false, lang);
+    const srow = SHOOTOUT_METRICS[lang].vesting;
     assert.deepEqual(
       { flat: pristine.flat, cpu: pristine.cpu, mem: pristine.mem, fee: pristine.fee },
-      SHOOTOUT_METRICS[lang].vesting, lang);
+      { flat: srow.flat, cpu: srow.cpu, mem: srow.mem, fee: srow.fee }, lang);
     assert.match(pristine.basis, /measured · shootout O3/, lang);
+    const unc = metricsFor({ lang, template: "vesting", source: CANON_VESTING_SOURCES[lang], mode: "unchecked" });
+    assert.equal(unc.estimate, false, `${lang} unchecked`);
+    assert.deepEqual(
+      { flat: unc.flat, cpu: unc.cpu, mem: unc.mem, fee: unc.fee },
+      srow.unchecked, `${lang} unchecked row`);
+    assert.match(unc.basis, /measured · shootout O3-unchecked/, `${lang} unchecked basis`);
     assert.ok(!(pristine.flat === cabolRow.flat && pristine.cpu === cabolRow.cpu), lang);
   }
   // SPADA/Forthano/LamAda/LinAda/AdaTalk now carry measured auction rows

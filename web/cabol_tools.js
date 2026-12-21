@@ -43,53 +43,53 @@ const REF_UPLC = {"adabasic":{"path":"comparison/v3-bench/out/adabasic-vesting.u
 // yet and fall back to honest live-engine estimates for unmeasured workloads.
 export const SHOOTOUT_METRICS = {
   uplc: {
-    vesting: { flat: 336, cpu: 6149351, mem: 31768, fee: 17324 },
-    escrow: { flat: 539, cpu: 9930663, mem: 47132, fee: 27416 },
-    minting: { flat: 570, cpu: 10446375, mem: 52683, fee: 29137 },
-    auction: { flat: 2375, cpu: 27246200, mem: 117416, fee: 113503 },
-    treasury_split: { flat: 625, cpu: 11255931, mem: 54592, fee: 31726 },
+    vesting: { ...{ flat: 336, cpu: 6149351, mem: 31768, fee: 17324 }, unchecked: { flat: 279, cpu: 6380765, mem: 27681, fee: 14597 } },
+    escrow: { ...{ flat: 539, cpu: 9930663, mem: 47132, fee: 27416 }, unchecked: { flat: 474, cpu: 9645765, mem: 42838, fee: 24287 } },
+    minting: { ...{ flat: 570, cpu: 10446375, mem: 52683, fee: 29137 }, unchecked: { flat: 539, cpu: 12611053, mem: 50243, fee: 27788 } },
+    auction: { ...{ flat: 2375, cpu: 27246200, mem: 117416, fee: 113503 }, unchecked: { flat: 2067, cpu: 25403202, mem: 104016, fee: 99045 } },
+    treasury_split: { ...{ flat: 625, cpu: 10973979, mem: 53558, fee: 31646 }, unchecked: { flat: 539, cpu: 10795640, mem: 47671, fee: 27509 } },
   },
   cardaql: {
-    vesting: { flat: 310, cpu: 5886451, mem: 30601, fee: 16094 },
-    escrow: { flat: 537, cpu: 12608133, mem: 59630, fee: 28242 },
-    minting: { flat: 399, cpu: 8263893, mem: 41772, fee: 20826 },
-    auction: { flat: 3231, cpu: 35388182, mem: 145330, fee: 153365 },
-    treasury_split: { flat: 731, cpu: 14848144, mem: 69663, fee: 37518 },
+    vesting: { ...{ flat: 310, cpu: 5886451, mem: 30601, fee: 16094 }, unchecked: { flat: 199, cpu: 6011845, mem: 20850, fee: 10568 } },
+    escrow: { ...{ flat: 537, cpu: 12608133, mem: 59630, fee: 28242 }, unchecked: { flat: 422, cpu: 12140677, mem: 48793, fee: 22523 } },
+    minting: { ...{ flat: 399, cpu: 8263893, mem: 41772, fee: 20826 }, unchecked: { flat: 327, cpu: 12303390, mem: 34807, fee: 17547 } },
+    auction: { ...{ flat: 3231, cpu: 35388182, mem: 145330, fee: 153365 }, unchecked: { flat: 2793, cpu: 36057031, mem: 127252, fee: 133098 } },
+    treasury_split: { ...{ flat: 731, cpu: 14566192, mem: 68629, fee: 37438 }, unchecked: { flat: 554, cpu: 13792825, mem: 55024, fee: 28809 } },
   },
   spada: {
-    vesting: { flat: 325, cpu: 6745744, mem: 32767, fee: 16677 },
-    escrow: { flat: 574, cpu: 14012004, mem: 55427, fee: 29464 },
-    minting: { flat: 333, cpu: 6050275, mem: 30636, fee: 16856 },
-    treasury_split: { flat: 1813, cpu: 30734515, mem: 120556, fee: 89208 },
-    auction: { flat: 6606, cpu: 40898379, mem: 158059, fee: 302997 },
+    vesting: { ...{ flat: 261, cpu: 4791527, mem: 25700, fee: 13576 }, unchecked: { flat: 184, cpu: 4524907, mem: 18880, fee: 9688 } },
+    escrow: { ...{ flat: 417, cpu: 9136503, mem: 39569, fee: 21554 }, unchecked: { flat: 317, cpu: 8006053, mem: 30940, fee: 16574 } },
+    minting: { ...{ flat: 344, cpu: 5966546, mem: 31500, fee: 17648 }, unchecked: { flat: 279, cpu: 7120878, mem: 24667, fee: 14477 } },
+    auction: { ...{ flat: 4929, cpu: 35549173, mem: 146106, fee: 228133 }, unchecked: { flat: 2473, cpu: 32557992, mem: 124203, fee: 118590 } },
+    treasury_split: { ...{ flat: 1368, cpu: 22512615, mem: 96119, fee: 67625 }, unchecked: { flat: 546, cpu: 9792124, mem: 37769, fee: 27173 } },
   },
   forthano: {
-    vesting: { flat: 268, cpu: 4789493, mem: 26067, fee: 13905 },
-    escrow: { flat: 401, cpu: 8191998, mem: 39768, fee: 20793 },
-    minting: { flat: 372, cpu: 6661028, mem: 34912, fee: 19127 },
-    treasury_split: { flat: 613, cpu: 10448009, mem: 49901, fee: 30869 },
-    auction: { flat: 3279, cpu: 47369338, mem: 205628, fee: 159820 },
+    vesting: { ...{ flat: 268, cpu: 4789493, mem: 26067, fee: 13905 }, unchecked: { flat: 203, cpu: 4524907, mem: 18880, fee: 10524 } },
+    escrow: { ...{ flat: 401, cpu: 8191998, mem: 39768, fee: 20793 }, unchecked: { flat: 305, cpu: 7245272, mem: 31503, fee: 16024 } },
+    minting: { ...{ flat: 372, cpu: 6661028, mem: 34912, fee: 19127 }, unchecked: { flat: 335, cpu: 5858339, mem: 31668, fee: 17254 } },
+    auction: { ...{ flat: 2355, cpu: 35292726, mem: 152774, fee: 115244 }, unchecked: { flat: 2054, cpu: 30098909, mem: 119968, fee: 99732 } },
+    treasury_split: { ...{ flat: 613, cpu: 10166057, mem: 48867, fee: 30789 }, unchecked: { flat: 473, cpu: 8229604, mem: 34200, fee: 23643 } },
   },
   lamada: {
-    vesting: { flat: 252, cpu: 4597493, mem: 24867, fee: 13030 },
-    escrow: { flat: 388, cpu: 7923949, mem: 38567, fee: 20133 },
-    minting: { flat: 327, cpu: 5976979, mem: 31111, fee: 16878 },
-    treasury_split: { flat: 575, cpu: 10523634, mem: 50302, fee: 29225 },
-    auction: { flat: 1959, cpu: 32197831, mem: 145143, fee: 97156 },
+    vesting: { ...{ flat: 252, cpu: 4597493, mem: 24867, fee: 13030 }, unchecked: { flat: 184, cpu: 4524907, mem: 18880, fee: 9688 } },
+    escrow: { ...{ flat: 388, cpu: 7923949, mem: 38567, fee: 20133 }, unchecked: { flat: 300, cpu: 7197272, mem: 31203, fee: 15783 } },
+    minting: { ...{ flat: 327, cpu: 5976979, mem: 31111, fee: 16878 }, unchecked: { flat: 222, cpu: 6256878, mem: 19267, fee: 11507 } },
+    auction: { ...{ flat: 1959, cpu: 32197831, mem: 145143, fee: 97156 }, unchecked: { flat: 1692, cpu: 31451273, mem: 120407, fee: 83927 } },
+    treasury_split: { ...{ flat: 575, cpu: 10241682, mem: 49268, fee: 29145 }, unchecked: { flat: 413, cpu: 8594936, mem: 36264, fee: 21148 } },
   },
   linada: {
-    vesting: { flat: 343, cpu: 7425489, mem: 32835, fee: 17786 },
-    escrow: { flat: 540, cpu: 10208239, mem: 43603, fee: 27276 },
-    minting: { flat: 544, cpu: 7671807, mem: 40238, fee: 27075 },
-    treasury_split: { flat: 674, cpu: 12752250, mem: 55536, fee: 34044 },
-    auction: { flat: 1918, cpu: 28867295, mem: 108677, fee: 93008 },
+    vesting: { ...{ flat: 343, cpu: 7425489, mem: 32835, fee: 17786 }, unchecked: { flat: 269, cpu: 8287944, mem: 26084, fee: 14203 } },
+    escrow: { ...{ flat: 540, cpu: 10208239, mem: 43603, fee: 27276 }, unchecked: { flat: 434, cpu: 10336603, mem: 34975, fee: 22123 } },
+    minting: { ...{ flat: 544, cpu: 7671807, mem: 40238, fee: 27075 }, unchecked: { flat: 443, cpu: 9708761, mem: 32395, fee: 22325 } },
+    auction: { ...{ flat: 1918, cpu: 28867295, mem: 108677, fee: 93008 }, unchecked: { flat: 1467, cpu: 25846152, mem: 87220, fee: 71708 } },
+    treasury_split: { ...{ flat: 674, cpu: 12470298, mem: 54502, fee: 33964 }, unchecked: { flat: 481, cpu: 11869077, mem: 41004, fee: 24650 } },
   },
   adatalk: {
-    vesting: { flat: 261, cpu: 4799926, mem: 25678, fee: 13576 },
-    escrow: { flat: 402, cpu: 8141437, mem: 39731, fee: 20831 },
-    minting: { flat: 586, cpu: 8322356, mem: 42455, fee: 29098 },
-    treasury_split: { flat: 599, cpu: 10716634, mem: 50902, fee: 30330 },
-    auction: { flat: 3360, cpu: 57657107, mem: 261070, fee: 167325 },
+    vesting: { ...{ flat: 261, cpu: 4799926, mem: 25678, fee: 13576 }, unchecked: { flat: 191, cpu: 5816090, mem: 20248, fee: 10168 } },
+    escrow: { ...{ flat: 402, cpu: 8141437, mem: 39731, fee: 20831 }, unchecked: { flat: 288, cpu: 8036313, mem: 29839, fee: 15237 } },
+    minting: { ...{ flat: 586, cpu: 8322356, mem: 42455, fee: 29098 }, unchecked: { flat: 392, cpu: 8952804, mem: 26899, fee: 19710 } },
+    auction: { ...{ flat: 1985, cpu: 27999444, mem: 124711, fee: 96819 }, unchecked: { flat: 1450, cpu: 19487369, mem: 85886, fee: 70425 } },
+    treasury_split: { ...{ flat: 599, cpu: 10434682, mem: 49868, fee: 30250 }, unchecked: { flat: 420, cpu: 9828717, mem: 36438, fee: 21555 } },
   },
 };
 const CANON_VESTING = {"adabasic":"' Vesting (v3-bench workload).\n' Datum Constr 0 [Beneficiary, Deadline]; any redeemer.\n' Accept iff the beneficiary signed and the validity lower bound is finite\n' and strictly after the deadline.\nCONTRACT Vesting\nTARGET Cardano.PlutusV3\n\nTYPE VestingDatum CONSTR 0\n  Beneficiary AS PaymentKeyHash\n  Deadline    AS PosixTime\nEND TYPE\n\nVALIDATOR SpendVesting SPENDING CONTEXT Ctx\n  DIM Datum AS VestingDatum = Ctx.Datum\n\n  REQUIRE Datum.Beneficiary IN Ctx.Signers\n  REQUIRE VALIDITY_STARTS_AFTER(Ctx.Validity, Datum.Deadline)\n  ACCEPT\nEND VALIDATOR\nEND CONTRACT\n","cabol":"       IDENTIFICATION DIVISION.\n       CONTRACT-ID. V3-BENCH-VESTING.\n       AUTHOR. \"V3-BENCH\".\n       DATE-WRITTEN. \"2026-12-07\".\n       SCRIPT-PURPOSE. SPENDING.\n      *\n      * Vesting: datum Constr 0 [beneficiary pkh28, deadline int].\n      * Accept iff the beneficiary signed and the validity lower\n      * bound is finite and strictly greater than the deadline.\n      *\n       ENVIRONMENT DIVISION.\n       CONFIGURATION SECTION.\n       COMPILER-TARGET. CARDANO-UPLC-V3.\n      *\n       DATA DIVISION.\n       LINKAGE SECTION.\n       01 SCRIPT-CONTEXT.\n       05 SCRIPT-TRANSACTION.\n          10 FILLER PIC X(1).\n      *\n       05 VESTING-REDEEMER.\n          10 FILLER           PIC X(1).\n       05 SCRIPT-INFO.\n\n       10 VESTING-DATUM.\n          15 BENEFICIARY      PIC X(28).\n          15 DEADLINE         PIC S9(18) COMP-5.\n      *\n       PROCEDURE DIVISION.\n       VALIDATE-VESTING.\n           VALIDATE SIGNATURE OF BENEFICIARY.\n           VALIDATE TIME-RANGE IS AFTER DEADLINE.\n           ACCEPT.\n\n       END CONTRACT V3-BENCH-VESTING.\n","cardalog":"% Vesting (spending): the beneficiary must have signed and the validity\n% range must start strictly after the datum's deadline.\n:- module(vesting, [spend/1]).\n:- use_module(cardano_plutus_v3).\n\n:- data vesting_datum/2 = [vesting(pkh, posix_time) -> constr(0)].\n\n:- mode(spend(in), semidet).\nspend(script_context(Tx, _Redeemer, spending_script(_OwnRef, just(RawDatum)))) :-\n    decode_data(RawDatum, vesting(Beneficiary, Deadline)),\n    tx_signed_by(Tx, Beneficiary),\n    validity_starts_after(Tx, Deadline).\n","karda":"/ Vesting (spending): the beneficiary must have signed and the validity\n/ range must start strictly after the datum's deadline.\nimports:`PlutusV3;\n\nVesting: PlutusV3.constr[0; `beneficiary`deadline ! (`pkh;`int)];\n\nhasSig: {[tx;who] (tx.sigs ? who) < #tx.sigs};\n\nclaim: {[tx;d;r;own] hasSig[tx;d.beneficiary] & tx.valid.from > d.deadline};\n\nvalidator: PlutusV3.spending[Vesting; `data; claim];\nPlutusV3.export[`validator; validator];\n","pascard":"{ Vesting (v3-bench workload).\n  Datum Constr 0 [Beneficiary : pkh28, Deadline : int]; any redeemer.\n  Accept iff the beneficiary signed and the validity lower bound is finite\n  and strictly after the deadline. }\nprogram Vesting;\nuses PlutusV3;\nplutus v3;\n\ntype\n  TVestingDatum = record [constr 0]\n    Beneficiary : TPubKeyHash;\n    Deadline    : TPosixTime;\n  end;\n\nparams Ctx: TScriptContext;\n\nvar\n  Spend : TSpendingScript;\n  Datum : TVestingDatum;\n\nbegin\n  Spend := Ctx.ScriptInfo as TSpendingScript;\n  Datum := Spend.Datum as TVestingDatum;\n\n  require(SignedBy(Ctx.TxInfo, Datum.Beneficiary));\n  require(StartsAfter(Ctx.TxInfo.Validity, Datum.Deadline));\n  accept\nend.\n"}
@@ -422,7 +422,10 @@ function measuredRow(lang, template, level) {
   const wave = WAVE4E[template]?.[lang]?.[level] || WAVE4E[template]?.[lang]?.O3;
   if (wave) return { row: wave, basis: `measured · wave4e ${level}` };
   const shoot = SHOOTOUT_METRICS[lang]?.[template];
-  if (shoot) return { row: shoot, basis: "measured · shootout O3" };
+  if (shoot) {
+    if (level === "O3-unchecked" && shoot.unchecked) return { row: shoot.unchecked, basis: "measured · shootout O3-unchecked" };
+    return { row: shoot, basis: "measured · shootout O3" };
+  }
   return null;
 }
 export function metricsFor({ lang, template, source, mode }) {

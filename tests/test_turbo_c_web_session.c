@@ -524,7 +524,7 @@ int main(void) {
   assert(remove(turbo_c_web_seed_marker_) == 0);
   check_branded_extra("TurboAdaTalk", &sample_profile_adatalk_,
                       &sample_language_adatalk_, "new.atalk",
-                      "Validator subclass: #Vesting", "startsStrictlyAfter");
+                      "Validator subclass: Vesting [", "startsStrictlyAfter");
   assert(remove("new.atalk") == 0);
   assert(remove(turbo_c_web_seed_marker_) == 0);
   assert(chdir(old_cwd) == 0);

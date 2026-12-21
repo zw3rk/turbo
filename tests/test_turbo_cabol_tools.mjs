@@ -85,7 +85,7 @@ test("12 editions: TOOL_LANGS, vesting canon and sample templates for uplc/carda
     ["forthano", ".4th", "RECORD VESTING-DATUM", "ENTRY SPENDING VALIDATE"],
     ["lamada", ".lama", "(define-validator vesting spending", "define-record vesting-datum"],
     ["linada", ".lina", "validator Vesting", "starts_strictly_after"],
-    ["adatalk", ".atalk", "Validator subclass: #Vesting", "startsStrictlyAfter"],
+    ["adatalk", ".atalk", "Validator subclass: Vesting [", "startsStrictlyAfter"],
   ];
   for (const [lang, ext, needle1, needle2] of NEW4) {
     assert.equal(langOfRequest({ cli: lang, file: `/workspace/vesting${ext}` }), lang);

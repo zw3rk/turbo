@@ -2700,9 +2700,20 @@ static const char *const sample_adatalk_keywords_[] = {"self",
                                                        "instanceVariableNames",
                                                        "classVariableNames",
                                                        "poolDictionaries",
-                                                       "category"};
+                                                       "category",
+                                                       "datum",
+                                                       "redeemer",
+                                                       "params",
+                                                       "opaque",
+                                                       "tag",
+                                                       "field",
+                                                       "fields"};
 static const SampleStdDoc sample_adatalk_docs_[] = {
-    {"subclass:", "Validator subclass: #Name — Validator class definition"},
+    {"subclass:", "Validator subclass: Name [ ... ] — Validator class definition"},
+    {"datum", "datum Name tag: N [ field : Type. ] — Datum declaration"},
+    {"redeemer", "redeemer Name [ Arm tag: N. ] — Redeemer declaration"},
+    {"params", "params [ field : Type. ] — Script parameters"},
+    {"opaque", "opaque — Opaque (uninterpreted) datum/redeemer"},
     {"methodsFor:", "!Class methodsFor: 'protocol'! — Method protocol"},
     {"txInfo", "self txInfo — The transaction info object"},
     {"startsStrictlyAfter:",
@@ -2782,13 +2793,50 @@ sample_adatalk_outline_parse_(const TimuiBorlandTextSnapshot *snap,
       if (it.line[p] == '"')
         continue;
       if (sample_imatch_at_(it.line, it.len, p, "Validator subclass:")) {
-        const char *hash = (const char *)memchr(it.line + p, '#', it.len - p);
-        if (hash) {
-          size_t pos = (size_t)(hash - it.line) + 1u;
+        size_t pos = p + strlen("Validator subclass:");
+        while (pos < it.len &&
+               (it.line[pos] == ' ' || it.line[pos] == '\t' ||
+                it.line[pos] == '#'))
+          ++pos;
+        if (pos < it.len &&
+            sample_intel_is_ident_start_(it.line[pos]))
           (void)sample_symbol_push_ident_(
               out, &count, cap, &it, pos, p, SAMPLE_SYM_STRUCT,
               sample_intel_is_ident_start_, sample_intel_is_ident_char_);
+      } else if (sample_imatch_at_(it.line, it.len, p, "datum ") ||
+                 sample_imatch_at_(it.line, it.len, p, "redeemer ")) {
+        /* Modern Option A declaration: push the declared type name. */
+        size_t pos = p;
+        while (pos < it.len &&
+               sample_intel_is_ident_char_(it.line[pos]))
+          ++pos;
+        while (pos < it.len &&
+               (it.line[pos] == ' ' || it.line[pos] == '\t' ||
+                it.line[pos] == '#'))
+          ++pos;
+        if (pos < it.len &&
+            sample_intel_is_ident_start_(it.line[pos]))
+          (void)sample_symbol_push_ident_(
+              out, &count, cap, &it, pos, p, SAMPLE_SYM_STRUCT,
+              sample_intel_is_ident_start_, sample_intel_is_ident_char_);
+      } else if (sample_intel_is_ident_start_(it.line[p])) {
+        /* Modern block method header (indented): keyword or unary. */
+        size_t mend =
+            sample_scan_ident_(it.line, it.len, p,
+                               sample_intel_is_ident_char_);
+        size_t q = mend;
+        bool is_method = false;
+        if (q < it.len && it.line[q] == ':')
+          is_method = true;
+        else {
+          while (q < it.len && (it.line[q] == ' ' || it.line[q] == '\t'))
+            ++q;
+          if (q < it.len && it.line[q] == '[')
+            is_method = true;
         }
+        if (is_method)
+          (void)sample_symbol_push_at_(out, &count, cap, &it, p,
+                                       mend - p, 0, SAMPLE_SYM_FUNCTION);
       } else if (it.line[0] == '!' && it.len > 1u &&
                  sample_intel_is_ident_start_(it.line[1])) {
         size_t end = sample_scan_ident_(it.line, it.len, 1u,

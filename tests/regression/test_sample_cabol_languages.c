@@ -303,23 +303,19 @@ static void cabol_all_syntax_(void) {
       "}\n";
   static const char adatalk_text[] =
       "\"adatalk comment words\"\n"
-      "Validator subclass: #Vesting\n"
-      "    instanceVariableNames: ''\n"
-      "    category: 'AdaTalk-Examples'!\n"
-      "\n"
-      "!Vesting methodsFor: 'validation'!\n"
-      "validate: datum redeeming: redeemer\n"
-      "    \"method comment here\"\n"
-      "    | tx |\n"
-      "    tx := self txInfo.\n"
-      "    ^ (tx signatories includes: datum beneficiary)\n"
-      "        and: [ tx validityRange startsStrictlyAfter: datum deadline ]\n"
-      "!\n"
-      "datumSpec\n"
-      "    ^ (RecordSpec named: #VestingDatum tag: 0)\n"
-      "        field: #beneficiary type: #Pkh;\n"
-      "        yourself\n"
-      "!\n";
+      "Validator subclass: Vesting [\n"
+      "    datum VestingDatum tag: 0 [\n"
+      "        beneficiary : Pkh.\n"
+      "    ]\n"
+      "    redeemer VestingRedeemer opaque.\n"
+      "    validate: datum redeeming: redeemer [\n"
+      "        \"method comment here\"\n"
+      "        | tx |\n"
+      "        tx := self txInfo.\n"
+      "        ^ (tx signatories includes: datum beneficiary)\n"
+      "            and: [ tx validityRange startsStrictlyAfter: datum deadline ]\n"
+      "    ]\n"
+      "]\n";
   assert(cabol && pascard && adabasic && cardalog && karda && uplcc &&
          cardaql && spada && forthano && lamada && linada && adatalk);
 
@@ -606,24 +602,22 @@ static void cabol_all_syntax_(void) {
   CHECK_ROLE(adatalk, adatalk_text, "\"adatalk comment",
              TIMUI_BORLAND_SYNTAX_COMMENT);
   CHECK_ROLE(adatalk, adatalk_text, "subclass:", TIMUI_BORLAND_SYNTAX_KEYWORD);
-  CHECK_ROLE(adatalk, adatalk_text,
-             "instanceVariableNames:", TIMUI_BORLAND_SYNTAX_KEYWORD);
-  CHECK_ROLE(adatalk, adatalk_text, "''", TIMUI_BORLAND_SYNTAX_STRING);
-  CHECK_ROLE(adatalk, adatalk_text, "'validation'",
-             TIMUI_BORLAND_SYNTAX_STRING);
+  CHECK_ROLE(adatalk, adatalk_text, "datum ", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(adatalk, adatalk_text, "tag:", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(adatalk, adatalk_text, "opaque", TIMUI_BORLAND_SYNTAX_KEYWORD);
   CHECK_ROLE(adatalk, adatalk_text, "validate:", TIMUI_BORLAND_SYNTAX_KEYWORD);
   CHECK_ROLE(adatalk, adatalk_text, "\"method comment",
              TIMUI_BORLAND_SYNTAX_COMMENT);
   CHECK_ROLE(adatalk, adatalk_text, "self txInfo",
              TIMUI_BORLAND_SYNTAX_KEYWORD);
   CHECK_ROLE(adatalk, adatalk_text, "Vesting", TIMUI_BORLAND_SYNTAX_TYPE);
-  CHECK_ROLE(adatalk, adatalk_text, "Pkh;", TIMUI_BORLAND_SYNTAX_TYPE);
-  CHECK_ROLE(adatalk, adatalk_text, "0)", TIMUI_BORLAND_SYNTAX_NUMBER);
-  CHECK_ROLE(adatalk, adatalk_text,
-             "methodsFor:", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(adatalk, adatalk_text, "Pkh.", TIMUI_BORLAND_SYNTAX_TYPE);
+  CHECK_ROLE(adatalk, adatalk_text, "0 [", TIMUI_BORLAND_SYNTAX_NUMBER);
+  CHECK_ROLE(adatalk, adatalk_text, "redeemer ", TIMUI_BORLAND_SYNTAX_KEYWORD);
   cabol_outline_has_(adatalk, adatalk_text, "Vesting");
   cabol_outline_has_(adatalk, adatalk_text, "validate");
-  cabol_outline_has_(adatalk, adatalk_text, "datumSpec");
+  cabol_outline_has_(adatalk, adatalk_text, "VestingDatum");
+  cabol_outline_has_(adatalk, adatalk_text, "VestingRedeemer");
 }
 
 typedef struct {

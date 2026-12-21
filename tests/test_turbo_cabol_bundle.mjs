@@ -83,7 +83,7 @@ test("bundleFor carries TurboForthano/TurboLamAda/TurboLinAda/TurboAdaTalk metad
     ["forthano", "TurboForthano", ".4th", "RECORD VESTING-DATUM"],
     ["lamada", "TurboLamAda", ".lama", "(define-validator vesting spending"],
     ["linada", "TurboLinAda", ".lina", "validator Vesting"],
-    ["adatalk", "TurboAdaTalk", ".atalk", "Validator subclass: #Vesting"],
+    ["adatalk", "TurboAdaTalk", ".atalk", "Validator subclass: Vesting ["],
   ];
   for (const [lang, edition, ext, needle] of NEW4) {
     const file = `vesting${ext}`;

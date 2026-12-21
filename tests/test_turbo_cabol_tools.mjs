@@ -101,12 +101,14 @@ test("12 editions: TOOL_LANGS, vesting canon and sample templates for uplc/carda
     assert.equal(made.lang, lang);
     assert.ok(made.out.endsWith(".uplc"), lang);
     const pristine = metricsFor({ lang, template: "vesting", source: CANON_VESTING_SOURCES[lang], mode: "checked" });
-    // No pinned shootout row for the new four yet: honest live-engine
-    // estimate, never CABOL's measured vesting numbers.
-    assert.equal(pristine.estimate, true, lang);
-    assert.equal(pristine.basis, "estimate (live engine)", lang);
-    assert.ok(pristine.flat > 0 && pristine.cpu > 0 && pristine.mem > 0, lang);
+    // Real pinned-pluc shootout rows for the new four (synced with cabol.dev).
+    assert.equal(pristine.estimate, false, lang);
+    assert.equal(pristine.flat, SHOOTOUT_METRICS[lang].vesting.flat, lang);
+    assert.equal(pristine.fee, SHOOTOUT_METRICS[lang].vesting.fee, lang);
     assert.ok(!(pristine.flat === 266 && pristine.cpu === 6027446 && pristine.mem === 25856), lang);
+    const unmeasured = metricsFor({ lang, template: "auction", source: "x", mode: "checked" });
+    assert.equal(unmeasured.estimate, true, `${lang} auction`);
+    assert.equal(unmeasured.basis, "estimate (live engine)", `${lang} auction`);
   }
   assert.equal(langOfRequest({ cli: "uplcc", file: "/workspace/new.upc" }), "uplc");
   assert.equal(langOfRequest({ cli: "cardaql", file: "/workspace/new.upql" }), "cardaql");
@@ -431,7 +433,7 @@ test("hardening: host.restartEngine resets bridge state for re-probe", async () 
 
 test("G4: no language silently borrows CABOL's vesting numbers as measured", () => {
   const cabolRow = { flat: 266, cpu: 6027446, mem: 25856, fee: 13894 };
-  for (const lang of ["uplc", "cardaql", "spada"]) {
+  for (const lang of ["uplc", "cardaql", "spada", "forthano", "lamada", "linada", "adatalk"]) {
     const pristine = metricsFor({ lang, template: "vesting", source: CANON_VESTING_SOURCES[lang], mode: "checked" });
     assert.equal(pristine.estimate, false, lang);
     assert.deepEqual(
@@ -440,17 +442,12 @@ test("G4: no language silently borrows CABOL's vesting numbers as measured", () 
     assert.match(pristine.basis, /measured · shootout O3/, lang);
     assert.ok(!(pristine.flat === cabolRow.flat && pristine.cpu === cabolRow.cpu), lang);
   }
-  for (const lang of ["forthano", "lamada", "linada", "adatalk"]) {
-    const pristine = metricsFor({ lang, template: "vesting", source: CANON_VESTING_SOURCES[lang], mode: "checked" });
-    assert.equal(pristine.estimate, true, lang);
-    assert.equal(pristine.basis, "estimate (live engine)", lang);
-    assert.ok(!(pristine.flat === cabolRow.flat && pristine.cpu === cabolRow.cpu
-      && pristine.mem === cabolRow.mem && pristine.fee === cabolRow.fee), lang);
+  // Languages without an auction shootout row stay honest live-engine estimates.
+  for (const lang of ["spada", "forthano", "lamada", "linada", "adatalk"]) {
+    const auction = metricsFor({ lang, template: "auction", source: "x", mode: "checked" });
+    assert.equal(auction.estimate, true, `${lang} auction`);
+    assert.equal(auction.basis, "estimate (live engine)", `${lang} auction`);
   }
-  // SPADA has no auction shootout row: still an honest estimate.
-  const spadaAuction = metricsFor({ lang: "spada", template: "auction", source: "x", mode: "checked" });
-  assert.equal(spadaAuction.estimate, true);
-  assert.equal(spadaAuction.basis, "estimate (live engine)");
   // Edited uplC vesting scales from its own shootout row, labelled estimate.
   const edited = metricsFor({ lang: "uplc", template: "vesting", source: CANON_VESTING_SOURCES.uplc + "X", mode: "checked" });
   assert.equal(edited.estimate, true);

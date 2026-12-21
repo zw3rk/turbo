@@ -108,7 +108,8 @@ test("12 editions: TOOL_LANGS, vesting canon and sample templates for uplc/carda
     assert.ok(!(pristine.flat === 266 && pristine.cpu === 6027446 && pristine.mem === 25856), lang);
     const unmeasured = metricsFor({ lang, template: "auction", source: "x", mode: "checked" });
     assert.equal(unmeasured.estimate, true, `${lang} auction`);
-    assert.equal(unmeasured.basis, "estimate (live engine)", `${lang} auction`);
+    // Auction now has a measured shootout row; a non-pristine buffer scales from it.
+    assert.equal(unmeasured.basis, "estimate · edited buffer", `${lang} auction`);
   }
   assert.equal(langOfRequest({ cli: "uplcc", file: "/workspace/new.upc" }), "uplc");
   assert.equal(langOfRequest({ cli: "cardaql", file: "/workspace/new.upql" }), "cardaql");
@@ -442,11 +443,13 @@ test("G4: no language silently borrows CABOL's vesting numbers as measured", () 
     assert.match(pristine.basis, /measured · shootout O3/, lang);
     assert.ok(!(pristine.flat === cabolRow.flat && pristine.cpu === cabolRow.cpu), lang);
   }
-  // Languages without an auction shootout row stay honest live-engine estimates.
+  // SPADA/Forthano/LamAda/LinAda/AdaTalk now carry measured auction rows
+  // (12x5 shootout); a non-pristine buffer is an honest scaled estimate.
   for (const lang of ["spada", "forthano", "lamada", "linada", "adatalk"]) {
     const auction = metricsFor({ lang, template: "auction", source: "x", mode: "checked" });
     assert.equal(auction.estimate, true, `${lang} auction`);
-    assert.equal(auction.basis, "estimate (live engine)", `${lang} auction`);
+    assert.equal(auction.basis, "estimate · edited buffer", `${lang} auction`);
+    assert.ok(Math.abs(auction.flat - SHOOTOUT_METRICS[lang].auction.flat) < 400, `${lang} auction scale`);
   }
   // Edited uplC vesting scales from its own shootout row, labelled estimate.
   const edited = metricsFor({ lang: "uplc", template: "vesting", source: CANON_VESTING_SOURCES.uplc + "X", mode: "checked" });

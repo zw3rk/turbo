@@ -59,11 +59,24 @@ test("metrics: pristine vesting is measured, edits are labelled estimates", () =
   assert.ok(arrayLang.flat > 0 && arrayLang.cpu > 0);
 });
 
-test("7 editions: TOOL_LANGS, vesting canon and sample templates for uplc/cardaql", () => {
+test("8 editions: TOOL_LANGS, vesting canon and sample templates for uplc/cardaql/spada", () => {
   assert.deepEqual(Object.keys(TOOL_LANGS).sort(),
-    ["adabasic", "cabol", "cardalog", "cardaql", "karda", "pascard", "uplc"]);
+    ["adabasic", "cabol", "cardalog", "cardaql", "karda", "pascard", "spada", "uplc"]);
   assert.deepEqual(TOOL_LANGS.uplc, { cli: "uplcc", ext: ".upc", edition: "TurboUplC" });
   assert.deepEqual(TOOL_LANGS.cardaql, { cli: "cardaql", ext: ".upql", edition: "TurboCardaQL" });
+  assert.deepEqual(TOOL_LANGS.spada, { cli: "spada", ext: ".ada", edition: "TurboSPADA" });
+  assert.equal(langOfRequest({ cli: "spada", file: "/workspace/vesting.ada" }), "spada");
+  assert.equal(langOfRequest({ file: "/workspace/vesting.ada" }), "spada");
+  assert.ok(CANON_VESTING_SOURCES.spada.includes("package Vesting is"));
+  assert.ok(CANON_VESTING_SOURCES.spada.includes("Validator_Entry => (Purpose => Spending)"));
+  for (const name of ["vesting", "escrow", "minting"])
+    assert.ok(SAMPLE_SOURCES.spada[name].length > 0, `spada ${name}`);
+  const spadaMade = compileModel(
+    { cli: "spada", verb: "compile", argv: ["spada", "compile", "/workspace/vesting.ada"], file: "/workspace/vesting.ada" },
+    CANON_VESTING_SOURCES.spada);
+  assert.equal(spadaMade.ok, true);
+  assert.equal(spadaMade.lang, "spada");
+  assert.ok(spadaMade.out.endsWith(".uplc"));
   assert.equal(langOfRequest({ cli: "uplcc", file: "/workspace/new.upc" }), "uplc");
   assert.equal(langOfRequest({ cli: "cardaql", file: "/workspace/new.upql" }), "cardaql");
   assert.equal(langOfRequest({ file: "/workspace/new.upc" }), "uplc");

@@ -10,9 +10,9 @@ import { openWorkspaceStorage } from "./storage.js?v=20261020.10";
 import { createTerminalLinks } from "./links.js?v=20261023.1";
 import { openSettingsStorage, ED_CONFIG_PATH } from "./settings.js?v=20261020.10";
 import { createWebSession } from "../runtime/session.js?v=20261023.1";
-import { migrateCabolWorkspace, readMeta, applyMetaBreakpoints, readBreakpointsFromC, normalizeThemeId } from "./cabol_workspace.js?v=20261020.10";
-import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest } from "./cabol_tools.js?v=20261217.1";
-import { bundleZipFor, downloadBlob, parseBundleZip, slugOf } from "./cabol_bundle.js?v=20261020.10";
+import { migrateCabolWorkspace, readMeta, writeMeta, applyMetaBreakpoints, readBreakpointsFromC, normalizeThemeId } from "./cabol_workspace.js?v=20261020.10";
+import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest, CANON_VESTING_SOURCES } from "./cabol_tools.js?v=20261221.01";
+import { bundleZipFor, downloadBlob, parseBundleZip, readBundleFromHash, slugOf } from "./cabol_bundle.js?v=20261221.01";
 import { signAndSubmitWithKalxas } from "./kalxas_submit.js?v=20261218.1";
 
 const screen = document.querySelector("#screen");
@@ -23,7 +23,7 @@ const restart = document.querySelector("#restart");
 const expandButton = document.querySelector("#fullscreen");
 const windowElement = document.querySelector(".window");
 const sessionNote = document.querySelector("#session-note");
-const assetRevision = "20261020.10";
+const assetRevision = "20261221.01";
 
 let inputFactoryPromise;
 let renderer;
@@ -51,7 +51,7 @@ const TURBO_PREFS_KEY = "cabol-turbo-prefs-v1";
 const EDITION_NAMES = {
   c: "Turbo C", cabol: "TurboCABOL", pascard: "TurboPasCard",
   adabasic: "TurboAdaBasic", cardalog: "TurboCardaLog", karda: "TurboKarda",
-  uplc: "TurboUplC", cardaql: "TurboCardaQL",
+  uplc: "TurboUplC", cardaql: "TurboCardaQL", spada: "TurboSPADA",
 };
 const EDITION_ALIASES = {
   c: "c", c11: "c", cabol: "cabol", turbocabol: "cabol",
@@ -61,10 +61,44 @@ const EDITION_ALIASES = {
   karda: "karda", turbokarda: "karda",
   uplc: "uplc", uplcc: "uplc", upc: "uplc", turboulplc: "uplc",
   cardaql: "cardaql", upql: "cardaql", turbocardaql: "cardaql",
+  spada: "spada", ada: "spada", turbospada: "spada",
 };
 function normalizeLang(value) {
   if (typeof value !== "string") return null;
   return EDITION_ALIASES[value.trim().toLowerCase()] || null;
+}
+const LANG_EXTS = {
+  cabol: ".cabol", pascard: ".pascard", adabasic: ".abas", cardalog: ".clog",
+  karda: ".karda", uplc: ".upc", cardaql: ".upql", spada: ".ada", c: ".c",
+};
+// The shipped turbo_c.wasm predates a SPADA C profile, and
+// _turbo_c_start_ex refuses unknown language aliases, so a TurboSPADA
+// session starts on the CABOL C profile while the .ada contract is
+// seeded/activated through the workspace below. Compile/check still
+// run the real spada frontend via the browser engine (cabol_tools).
+// Rebuild the wasm with a spada profile and drop this map entry then.
+const SESSION_LANG = { spada: "cabol" };
+function sessionLangOf(lang) { return SESSION_LANG[lang] || lang; }
+// Pending deep-link work, applied once the Wasm FS is ready:
+//  - pendingBundleImport: decoded #b=<packed> share bundle to write
+//  - pendingContractFile: ?contract=<name> file to activate/seed
+//  - pendingDeepAction:   #export / #handoff to run after start
+let pendingBundleImport = null;
+let pendingContractFile = null;
+let pendingDeepAction = null;
+function sanitizeContractParam(raw, lang) {
+  if (typeof raw !== "string" || !raw || raw.length > 128) return null;
+  const base = raw.split(/[\/]/).pop().trim().toLowerCase();
+  if (!base || base === "." || base === ".." || base.startsWith(".")) return null;
+  const stem = base.replace(/\.[a-z0-9]{1,8}$/, "").replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+  if (!stem || stem === "." || stem === "..") return null;
+  return stem + (LANG_EXTS[lang] || ".cabol");
+}
+function sanitizeBundleFile(raw, lang) {
+  if (typeof raw !== "string" || !raw || raw.length > 255) return null;
+  if (raw.includes("/") || raw.includes("\\") || raw.startsWith(".")) return null;
+  if (!raw.toLowerCase().endsWith(LANG_EXTS[lang] || "")) return null;
+  return raw;
 }
 function readTurboPrefs() {
   try {
@@ -80,6 +114,8 @@ const turboPrefs = readTurboPrefs();
 let activeLang = testMode ? "c"
   : normalizeLang(new URLSearchParams(location.search).get("lang"))
     || normalizeLang(turboPrefs.activeLang) || "cabol";
+pendingContractFile = sanitizeContractParam(
+  new URLSearchParams(location.search).get("contract"), activeLang);
 let checkUnchecked = turboPrefs.checkMode === "unchecked";
 let turboTheme = normalizeThemeId(turboPrefs.theme) || "cobalt";
 let themeState = -1;
@@ -195,6 +231,103 @@ function report(message) {
   }, 3500);
 }
 
+function activateWorkspaceFile(name, breakpoints) {
+  try {
+    const meta = readMeta() || { version: 1, active: null, files: {} };
+    const path = `/workspace/${name}`;
+    meta.files = meta.files && typeof meta.files === "object" ? meta.files : {};
+    const entry = meta.files[path] || { breakpoints: [], cursor: { line: 1, col: 1 }, template: null, scriptHash: null };
+    if (Array.isArray(breakpoints)) entry.breakpoints = breakpoints;
+    meta.files[path] = entry;
+    meta.active = path;
+    writeMeta(meta);
+  } catch { /* Meta sidecar is best-effort; the file itself is written. */ }
+}
+
+function applyPendingWorkspaceFile(moduleInstance) {
+  const FS = moduleInstance?.FS;
+  if (!FS) return;
+  try {
+    if (pendingBundleImport) {
+      const { file, source, breakpoints } = pendingBundleImport;
+      FS.writeFile(`/workspace/${file}`, source);
+      activateWorkspaceFile(file, breakpoints);
+      pendingBundleImport = null;
+      pendingContractFile = null;
+      report(`Imported shared bundle ${file} into /workspace.`);
+      return;
+    }
+    if (pendingContractFile) {
+      const name = pendingContractFile;
+      let exists = false;
+      try { FS.stat(`/workspace/${name}`); exists = true; } catch { exists = false; }
+      if (!exists && activeLang === "spada" && name === `vesting${LANG_EXTS.spada}`
+          && typeof CANON_VESTING_SOURCES?.spada === "string") {
+        FS.writeFile(`/workspace/${name}`, CANON_VESTING_SOURCES.spada);
+        exists = true;
+      }
+      if (exists) activateWorkspaceFile(name, null);
+      else report(`Contract ${name} is not in /workspace yet; the seeded example is open.`);
+      pendingContractFile = null;
+    }
+  } catch (error) {
+    report(`Deep-link import failed: ${error?.message || String(error)}`);
+  }
+}
+
+function openWalletPanel() {
+  if (!walletPanel || !walletOpen) return;
+  walletPanel.hidden = false;
+  walletOpen.setAttribute("aria-expanded", "true");
+}
+
+// Hash deep links (cabol.dev links #export/#submit/#handoff and builds
+// #b=<packed> share URLs): decode on startup and on hashchange.
+// #b= switches edition + imports the bundle into /workspace; #export
+// and #handoff run the bundle export (the handoff artifact); #submit
+// opens the CIP-30 wallet / kalxas.rest submit panel.
+function handleHashRoute() {
+  const hash = location.hash || "";
+  const bundle = readBundleFromHash(hash);
+  if (bundle) {
+    const lang = normalizeLang(bundle.lang || bundle.edition);
+    const file = lang ? sanitizeBundleFile(bundle.file, lang) : null;
+    const source = typeof bundle.source === "string" && bundle.source.length <= 262144
+      ? bundle.source : null;
+    if (!lang || !file || source === null) {
+      report("Shared bundle link could not be imported (invalid or unsupported).");
+      return;
+    }
+    const breakpoints = (Array.isArray(bundle.breakpoints) ? bundle.breakpoints : [])
+      .filter(n => Number.isSafeInteger(n) && n > 0).slice(0, 16);
+    pendingBundleImport = { lang, file, source, breakpoints };
+    pendingContractFile = null;
+    if (lang !== activeLang) {
+      activeLang = lang;
+      saveTurboPrefs();
+      syncBrands();
+      // Restart only a live session; on the startup path the imminent
+      // start() picks the pending import up in loadModule.
+      if (session.running || session.ready) {
+        session.dispose();
+        void start();
+      }
+    } else if (session.module?.FS && (session.running || session.ready)) {
+      applyPendingWorkspaceFile(session.module);
+    }
+    return;
+  }
+  if (/#export\b/.test(hash)) {
+    pendingDeepAction = "export";
+    if (session.module?.FS && session.handle) { pendingDeepAction = null; void exportBundleFromButton(); }
+  } else if (/#handoff\b/.test(hash)) {
+    pendingDeepAction = "handoff";
+    if (session.module?.FS && session.handle) { pendingDeepAction = null; void exportBundleFromButton(); }
+  } else if (/#submit\b/.test(hash)) {
+    openWalletPanel();
+  }
+}
+
 async function loadModule({ loadClassicScript }) {
   if (typeof WebAssembly !== "object" || typeof WebAssembly.instantiate !== "function" ||
       typeof WebAssembly.Memory !== "function" || typeof WebAssembly.RuntimeError !== "function") {
@@ -216,6 +349,7 @@ async function loadModule({ loadClassicScript }) {
   if (!moduleInstance.FS) throw new Error("The preview module is missing local file support. Rebuild the preview and reload.");
   // Workspace and Ed preferences restore before the C session opens.
   await ensureWorkspace(moduleInstance);
+  applyPendingWorkspaceFile(moduleInstance);
   return moduleInstance;
 }
 
@@ -255,7 +389,7 @@ async function exportBundleFromButton() {
     const meta = readMeta();
     let name = meta?.active ? meta.active.split("/").pop() : null;
     if (!name) {
-      const names = module.FS.readdir("/workspace").filter(n => /\.(cabol|pascard|abas|clog|karda|upc|upql)$/.test(n));
+      const names = module.FS.readdir("/workspace").filter(n => /\.(cabol|pascard|abas|clog|karda|upc|upql|ada)$/.test(n));
       name = names[0];
     }
     if (!name) { report("Bundle export: no contract file in /workspace yet."); return; }
@@ -332,6 +466,10 @@ async function start() {
     return;
   }
   await session.start();
+  if (pendingDeepAction) {
+    pendingDeepAction = null;
+    void exportBundleFromButton();
+  }
 }
 
 function exposeTestProbe() {
@@ -412,7 +550,7 @@ session = createWebSession({
     },
     load: loadModule,
     open: (module, cols, rows) => {
-      const langPtr = module.stringToNewUTF8(activeLang);
+      const langPtr = module.stringToNewUTF8(sessionLangOf(activeLang));
       try {
         return module._turbo_c_start_ex(cols, rows, langPtr, checkUnchecked ? 1 : 0);
       } finally { module._free(langPtr); }
@@ -582,6 +720,8 @@ window.addEventListener("pagehide", event => {
 });
 window.addEventListener("pageshow", event => { pageHidden = false; if (event.persisted) void start(); });
 window.addEventListener("resize", () => renderer?.remeasure());
+window.addEventListener("hashchange", () => handleHashRoute());
 
 exposeTestProbe();
+handleHashRoute();
 void start();

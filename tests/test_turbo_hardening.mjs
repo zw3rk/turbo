@@ -90,6 +90,9 @@ test("parseTurboOpenUrl accepts a well-formed handoff and rejects abuse", () => 
   assert.deepEqual(parseTurboOpenUrl("turbo://open?lang=cardaql&file=vesting.upql"), {
     lang: "cardaql", file: "vesting.upql", bundle: null, line: 1, col: 1, mode: "checked", breakpoints: [],
   });
+  assert.deepEqual(parseTurboOpenUrl("turbo://open?lang=spada&file=vesting.ada"), {
+    lang: "spada", file: "vesting.ada", bundle: null, line: 1, col: 1, mode: "checked", breakpoints: [],
+  });
   const bad = [
     "javascript:alert(1)", "https://evil.example/?lang=cabol",
     "turbo://open?lang=evil&file=x.cabol",

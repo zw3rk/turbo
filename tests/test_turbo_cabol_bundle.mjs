@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
-  bundleFor, bundleZipFor, crc32, hash53, parseBundleZip, sourceMap,
+  bundleFor, bundleZipFor, crc32, hash53, parseBundleZip, readBundleFromHash, sourceMap,
   validateBundleEntryName, validateBundleManifest, zipStore,
 } from "../www/turbo/cabol_bundle.js";
 import { CANON_VESTING_SOURCES, uplcFor } from "../www/turbo/cabol_tools.js";
@@ -47,6 +47,35 @@ test("bundleFor carries TurboUplC/TurboCardaQL edition metadata", () => {
   assert.equal(upql.edition, "TurboCardaQL");
   assert.equal(upql.lang, "cardaql");
   assert.equal(upql.file, "vesting.upql");
+});
+
+test("bundleFor carries TurboSPADA metadata; hash deep link round-trips", async () => {
+  const ada = bundleFor({ name: "vesting.ada", lang: "spada", template: "vesting", source: CANON_VESTING_SOURCES.spada, breakpoints: [3], mode: "checked", cursor: { line: 1, col: 1 } });
+  assert.equal(ada.edition, "TurboSPADA");
+  assert.equal(ada.lang, "spada");
+  assert.equal(ada.file, "vesting.ada");
+  // #b=<packed> share link as built by cabol.dev: base64url(JSON turbo-bundle/1)
+  const packed = Buffer.from(JSON.stringify(ada), "utf8").toString("base64url");
+  const decoded = readBundleFromHash(`#b=${packed}`);
+  assert.equal(decoded.lang, "spada");
+  assert.equal(decoded.file, "vesting.ada");
+  assert.equal(decoded.source, CANON_VESTING_SOURCES.spada);
+  assert.equal(readBundleFromHash("#b=@@@"), null);
+  assert.equal(readBundleFromHash("#export"), null);
+  assert.equal(readBundleFromHash(`#b=${Buffer.from(JSON.stringify({ format: "nope" })).toString("base64url")}`), null);
+  // A spada artifact bundle validates against the strict manifest schema.
+  const u = uplcFor({ lang: "spada", template: "vesting", source: CANON_VESTING_SOURCES.spada, mode: "checked" });
+  const bundle = await bundleZipFor({
+    name: "vesting.ada", lang: "spada", template: "vesting", source: CANON_VESTING_SOURCES.spada,
+    uplcText: u.text, provenance: u.provenance, deployable: u.deployable, reference: u.reference,
+    metrics: { flat: 266, cpu: 6027446, mem: 25856, fee: 13894, estimate: false, basis: "measured · wave4e O3" },
+    mode: "checked", breakpoints: [], cursor: { line: 1, col: 1 }, pristine: true, scenario: "V1-after-deadline-signed",
+  });
+  const parsed = await parseBundleZip(bundle.zip);
+  const manifest = JSON.parse(parsed.entries.find(e => e.name === "manifest.json").text);
+  assert.equal(manifest.contract.language, "spada");
+  assert.equal(manifest.contract.extension, ".ada");
+  assert.equal(validateBundleManifest(manifest), manifest);
 });
 
 test("zipStore + artifact bundle passes Python zipfile.testzip and verify_zip expectations", async () => {

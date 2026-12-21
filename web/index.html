@@ -14,9 +14,28 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://mainnet.kalxas.rest https://preprod.kalxas.rest https://preview.kalxas.rest https://musashi.kalxas.rest; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
     <title>turbo.cabol.dev · TurboCABOL</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <meta name="turbo-preview-revision" content="20261020.10">
-    <link rel="stylesheet" href="./terminal.css?v=20261020.10">
-    <script type="module" src="./terminal.js?v=20261020.10"></script>
+    <meta name="description" content="TurboCABOL in your browser: the CABOL language family — CABOL, PasCard, AdaBasic, CardaLog, Karda, uplC, CardaQL and SPADA — compiled to Cardano UPLC (Plutus V3) in a live Wasm IDE with workspace bundles and CIP-30 wallet submit via kalxas.rest.">
+    <link rel="canonical" href="https://turbo.cabol.dev/">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="CABOL">
+    <meta property="og:url" content="https://turbo.cabol.dev/">
+    <meta property="og:title" content="turbo.cabol.dev · TurboCABOL — 8 Languages to Cardano UPLC">
+    <meta property="og:description" content="The Turbo IDE in your browser: CABOL, PasCard, AdaBasic, CardaLog, Karda, uplC, CardaQL and SPADA compiled to Cardano UPLC (Plutus V3), with workspace bundles, share links and CIP-30 submit via kalxas.rest.">
+    <meta property="og:image" content="https://cabol.dev/og-image.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="TURBO CABOL v0.9.0 — 8 languages compiled to Cardano UPLC (Plutus V3): CABOL, PasCard, AdaBasic, CardaLog, Karda, uplC, CardaQL and SPADA">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:site" content="@angerman">
+    <meta name="twitter:creator" content="@angerman">
+    <meta name="twitter:title" content="turbo.cabol.dev · TurboCABOL — 8 Languages to Cardano UPLC">
+    <meta name="twitter:description" content="The Turbo IDE in your browser: CABOL, PasCard, AdaBasic, CardaLog, Karda, uplC, CardaQL and SPADA compiled to Cardano UPLC (Plutus V3), with workspace bundles, share links and CIP-30 submit via kalxas.rest.">
+    <meta name="twitter:image" content="https://cabol.dev/og-image.png">
+    <meta name="twitter:image:alt" content="TURBO CABOL v0.9.0 — 8 languages compiled to Cardano UPLC (Plutus V3): CABOL, PasCard, AdaBasic, CardaLog, Karda, uplC, CardaQL and SPADA">
+    <meta name="turbo-preview-revision" content="20261221.01">
+    <link rel="stylesheet" href="./terminal.css?v=20261221.01">
+    <script type="module" src="./terminal.js?v=20261221.01"></script>
   </head>
   <body>
     <main class="page">
@@ -38,6 +57,7 @@
             <button class="brand" data-lang="karda" aria-pressed="false" style="--c:#ff9b3d"><b>Turbo</b>Karda</button>
             <button class="brand" data-lang="uplc" aria-pressed="false" style="--c:#5ce1e6"><b>Turbo</b>UplC</button>
             <button class="brand" data-lang="cardaql" aria-pressed="false" style="--c:#a78bfa"><b>Turbo</b>CardaQL</button>
+            <button class="brand" data-lang="spada" aria-pressed="false" style="--c:#e0342b"><b>Turbo</b>SPADA</button>
           </div>
           <button class="bundle-export" id="bundle-export" type="button" title="Download source + .uplc + .uplc.map + manifest.json">Bundle .zip</button>
           <button class="hdr-btn" id="bundle-import-btn" type="button" title="Import a validated bundle .zip into /workspace">Import .zip</button>

@@ -30,8 +30,28 @@ const LANG_META = {
   karda: { name: "Karda", edition: "TurboKarda", ext: ".karda", cli: "karda" },
   uplc: { name: "UplC", edition: "TurboUplC", ext: ".upc", cli: "uplcc" },
   cardaql: { name: "CardaQL", edition: "TurboCardaQL", ext: ".upql", cli: "cardaql" },
+  spada: { name: "SPADA", edition: "TurboSPADA", ext: ".ada", cli: "spada" },
   c: { name: "C", edition: "Turbo C", ext: ".c", cli: "cc" },
 };
+
+// Decode a cabol.dev share bundle from a location hash (#b=<packed>),
+// mirroring readBundleFromHash in cabol.dev's index.html: the packed
+// value is base64url(JSON) of a turbo-bundle/1 record. Returns the
+// parsed record, or null for anything malformed / wrong-format /
+// oversized. Callers still validate lang/file/source before writing
+// anything to the workspace (see terminal.js handleHashRoute).
+export function readBundleFromHash(hash) {
+  const m = /[#&]b=([A-Za-z0-9_-]{1,32768})/.exec(hash || "");
+  if (!m) return null;
+  try {
+    const bin = atob(m[1].replace(/-/g, "+").replace(/_/g, "/"));
+    const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+    const parsed = JSON.parse(new TextDecoder().decode(bytes));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    if (parsed.format !== "turbo-bundle/1") return null;
+    return parsed;
+  } catch { return null; }
+}
 
 export function slugOf(file) {
   const rawName = typeof file === "string" ? file : (file.name || "contract");
@@ -364,7 +384,7 @@ function isPlainObject(v) { return v != null && typeof v === "object" && !Array.
 function boundedString(v, max) { return typeof v === "string" && v.length >= 1 && v.length <= max && !ZIP_CONTROL_RE.test(v); }
 function nonNegInt(v) { return Number.isSafeInteger(v) && v >= 0; }
 
-const MANIFEST_LANGS = new Set(["cabol", "pascard", "adabasic", "cardalog", "karda", "uplc", "cardaql", "c"]);
+const MANIFEST_LANGS = new Set(["cabol", "pascard", "adabasic", "cardalog", "karda", "uplc", "cardaql", "spada", "c"]);
 
 // Strict structural validation of a cabol-artifact-bundle/1 manifest.
 // Unknown extra keys are tolerated for forward compatibility; every

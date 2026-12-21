@@ -1125,7 +1125,7 @@ static inline int sample_bridge_handle_(const SampleBridgeRequest *req,
       body = "{\"ok\":true,\"version\":\"" SAMPLE_HANDOFF_VERSION
              "\",\"editions\":[\"TurboCABOL\",\"TurboPasCard\","
              "\"TurboAdaBasic\",\"TurboCardaLog\",\"TurboKarda\","
-             "\"TurboUplC\",\"TurboCardaQL\"]}";
+             "\"TurboUplC\",\"TurboCardaQL\",\"TurboSPADA\"]}";
     }
   } else if (!strcmp(req->path, "/v1/open")) {
     if (strcmp(req->method, "POST") != 0) {

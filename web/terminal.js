@@ -11,8 +11,8 @@ import { createTerminalLinks } from "./links.js?v=20261023.1";
 import { openSettingsStorage, ED_CONFIG_PATH } from "./settings.js?v=20261020.10";
 import { createWebSession } from "../runtime/session.js?v=20261023.1";
 import { migrateCabolWorkspace, readMeta, writeMeta, applyMetaBreakpoints, readBreakpointsFromC, normalizeThemeId } from "./cabol_workspace.js?v=20261020.10";
-import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest, CANON_VESTING_SOURCES } from "./cabol_tools.js?v=20261221.01";
-import { bundleZipFor, downloadBlob, parseBundleZip, readBundleFromHash, slugOf } from "./cabol_bundle.js?v=20261221.01";
+import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest, CANON_VESTING_SOURCES } from "./cabol_tools.js?v=20261221.02";
+import { bundleZipFor, downloadBlob, parseBundleZip, readBundleFromHash, slugOf } from "./cabol_bundle.js?v=20261221.02";
 import { signAndSubmitWithKalxas } from "./kalxas_submit.js?v=20261218.1";
 
 const screen = document.querySelector("#screen");
@@ -23,7 +23,7 @@ const restart = document.querySelector("#restart");
 const expandButton = document.querySelector("#fullscreen");
 const windowElement = document.querySelector(".window");
 const sessionNote = document.querySelector("#session-note");
-const assetRevision = "20261221.01";
+const assetRevision = "20261221.02";
 
 let inputFactoryPromise;
 let renderer;
@@ -71,14 +71,10 @@ const LANG_EXTS = {
   cabol: ".cabol", pascard: ".pascard", adabasic: ".abas", cardalog: ".clog",
   karda: ".karda", uplc: ".upc", cardaql: ".upql", spada: ".ada", c: ".c",
 };
-// The shipped turbo_c.wasm predates a SPADA C profile, and
-// _turbo_c_start_ex refuses unknown language aliases, so a TurboSPADA
-// session starts on the CABOL C profile while the .ada contract is
-// seeded/activated through the workspace below. Compile/check still
+// turbo_c.wasm now carries a native SPADA C profile, so every edition
+// (including TurboSPADA) starts on its real C profile; compile/check
 // run the real spada frontend via the browser engine (cabol_tools).
-// Rebuild the wasm with a spada profile and drop this map entry then.
-const SESSION_LANG = { spada: "cabol" };
-function sessionLangOf(lang) { return SESSION_LANG[lang] || lang; }
+function sessionLangOf(lang) { return lang; }
 // Pending deep-link work, applied once the Wasm FS is ready:
 //  - pendingBundleImport: decoded #b=<packed> share bundle to write
 //  - pendingContractFile: ?contract=<name> file to activate/seed

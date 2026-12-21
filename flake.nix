@@ -55,6 +55,17 @@
             PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}";
             PLAYWRIGHT_MODULE = "${pkgs.playwright-driver}/index.js";
             EMCC_CORES = "2";
+            # Emscripten cache lives under $HOME/.cache, never /tmp: macOS
+            # reaps >3-day-old /tmp files, gutting sysroot/include out from
+            # under sysroot_install.stamp. The guard heals a cache dir that
+            # exists without a real sysroot.
+            shellHook = ''
+              export EM_CACHE="''${XDG_CACHE_HOME:-$HOME/.cache}/turbo-emscripten-${pkgs.emscripten.version}"
+              mkdir -p "$(dirname "$EM_CACHE")"
+              if [ -d "$EM_CACHE" ] && [ ! -f "$EM_CACHE/sysroot/include/stdlib.h" ]; then
+                rm -rf "$EM_CACHE"
+              fi
+            '';
           };
         });
     };

@@ -172,6 +172,36 @@ static const char turbo_c_web_vesting_cardaql_[] =
     "              FROM tx_outputs o\n"
     "              WHERE PAYS_PKH(o, d.beneficiary)), 0) >= 0;\n";
 
+static const char turbo_c_web_vesting_spada_[] =
+    "-- Vesting: shootout ABI exact. Datum Constr 0 [Beneficiary, Deadline];\n"
+    "-- any redeemer. Accept iff beneficiary signed and validity starts\n"
+    "-- strictly after the deadline.\n"
+    "package Vesting is\n"
+    "   type Vesting_Datum is record\n"
+    "      Beneficiary : Pub_Key_Hash;\n"
+    "      Deadline    : Posix_Time;\n"
+    "   end record with Plutus_Tag => 0;\n"
+    "\n"
+    "   function Validate (Datum : in Vesting_Datum; Redeemer : in Opaque_Data)\n"
+    "     return Boolean\n"
+    "     with Pre             => (Datum.Deadline > 0),\n"
+    "          Post            => (if Validate'Result then Signed_By (Datum.Beneficiary) and then Starts_After (Datum.Deadline) else True),\n"
+    "          Global          => (Input => (Tx_Signatories, Tx_Validity_Range)),\n"
+    "          Depends         => (Validate'Result => (Datum, Tx_Signatories, Tx_Validity_Range), null => Redeemer),\n"
+    "          Validator_Entry => (Purpose => Spending);\n"
+    "end Vesting;\n"
+    "\n"
+    "package body Vesting is\n"
+    "   function Validate (Datum : in Vesting_Datum; Redeemer : in Opaque_Data)\n"
+    "     return Boolean is\n"
+    "   begin\n"
+    "      if not Signed_By (Datum.Beneficiary) then\n"
+    "         return False;\n"
+    "      end if;\n"
+    "      return Starts_After (Datum.Deadline);\n"
+    "   end Validate;\n"
+    "end Vesting;\n";
+
 static const char *turbo_c_web_template_for_(const SampleLanguageProfile *lang,
                                              size_t *len) {
   const char *text = turbo_c_web_hello_;
@@ -189,6 +219,8 @@ static const char *turbo_c_web_template_for_(const SampleLanguageProfile *lang,
     text = turbo_c_web_vesting_uplc_;
   else if (lang == &sample_language_cardaql_)
     text = turbo_c_web_vesting_cardaql_;
+  else if (lang == &sample_language_spada_)
+    text = turbo_c_web_vesting_spada_;
   if (len)
     *len = strlen(text);
   return text;

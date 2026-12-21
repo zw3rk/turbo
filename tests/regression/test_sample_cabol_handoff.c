@@ -405,6 +405,7 @@ static void check_bridge_(void) {
   CHECK(strstr(resp, "\"TurboKarda\"") != NULL);
   CHECK(strstr(resp, "\"TurboUplC\"") != NULL);
   CHECK(strstr(resp, "\"TurboCardaQL\"") != NULL);
+  CHECK(strstr(resp, "\"TurboSPADA\"") != NULL);
   CHECK(!queued);
   status = bridge_exchange_(
       "OPTIONS /v1/open HTTP/1.1\r\nOrigin: https://turbo.cabol.dev\r\n"

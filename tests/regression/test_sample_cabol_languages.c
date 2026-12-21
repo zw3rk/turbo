@@ -49,6 +49,9 @@ static TimuiBorlandSyntaxRole cabol_role_(const SampleLanguageProfile *lang,
   assert(found);
   off = (size_t)(found - text);
   cabol_snapshot_(text, &buf, &snap);
+  /* Each role probe is independent: reset the bump scratch so repeated
+   * probes over long texts cannot exhaust it (the app resets per frame). */
+  timui_borland_scratch_reset(&g_app->scratch);
   assert(lang->tokenize(NULL, &snap, &g_app->scratch, &spans, &count) ==
          TIMUI_BORLAND_OK);
   for (i = 0; i < count; ++i) {
@@ -108,6 +111,7 @@ static void cabol_all_syntax_(void) {
   const SampleLanguageProfile *karda = sample_language_by_name_("karda");
   const SampleLanguageProfile *uplcc = sample_language_by_name_("TurboUplC");
   const SampleLanguageProfile *cardaql = sample_language_by_name_("cardaql");
+  const SampleLanguageProfile *spada = sample_language_by_name_("TurboSPADA");
   static const char cabol_text[] =
       "IDENTIFICATION DIVISION.\n"
       "       *> floating comment words\n"
@@ -199,7 +203,56 @@ static void cabol_all_syntax_(void) {
       "FROM tx_outputs o WHERE PAYS_PKH(o, d.beneficiary);\n"
       "CREATE VIEW v AS SELECT 'it''s' FROM tx_outputs;\n"
       "select 1 from tx_outputs where true;\n";
-  assert(cabol && pascard && adabasic && cardalog && karda && uplcc && cardaql);
+  static const char spada_text[] =
+      "-- spada comment\n"
+      "with Ada.Text_IO; use Ada.Text_IO;\n"
+      "pragma Spark_Mode (On);\n"
+      "package Vesting is\n"
+      "   type Vesting_Datum is record\n"
+      "      Beneficiary : Pub_Key_Hash;\n"
+      "      Deadline    : Posix_Time;\n"
+      "      Amount    : Lovelace;\n"
+      "   end record;\n"
+      "   type Hash is new Pkh;\n"
+      "   subtype Amount_Range is Lovelace range 0 .. 1_000_000;\n"
+      "   function Validate (Ok : Boolean) return Boolean\n"
+      "     with Pre => Valid (Ok),\n"
+      "          Post => True,\n"
+      "          Global => null,\n"
+      "          Depends => null,\n"
+      "          Contract_Cases => (True => True);\n"
+      "   procedure Main is\n"
+      "      X : array (1 .. 3) of Integer;\n"
+      "      G : Boolean with Ghost;\n"
+      "      S : constant String := \"hi \"\"q\"\"\";\n"
+      "   begin\n"
+      "      pragma Assert (True);\n"
+      "      if not Ok and then True or else False then\n"
+      "         return;\n"
+      "      elsif Ok then\n"
+      "         null;\n"
+      "      else\n"
+      "         null;\n"
+      "      end if;\n"
+      "      for I in 1 .. 3 loop\n"
+      "         case I is\n"
+      "         when 1 => null;\n"
+      "         when others => null;\n"
+      "         end case;\n"
+      "      end loop;\n"
+      "      X (1) := 1 xor 2;\n"
+      "      X (2) := 7 mod 3;\n"
+      "      X (3) := 7 rem 3;\n"
+      "   end Main;\n"
+      "end Vesting;\n"
+      "package body Vesting is\n"
+      "   function Validate (Ok : Boolean) return Boolean is\n"
+      "   begin\n"
+      "      return True;\n"
+      "   end Validate;\n"
+      "end Vesting;\n";
+  assert(cabol && pascard && adabasic && cardalog && karda && uplcc &&
+         cardaql && spada);
 
   /* CABOL */
   CHECK_ROLE(cabol, cabol_text, "IDENTIFICATION", TIMUI_BORLAND_SYNTAX_KEYWORD);
@@ -352,6 +405,66 @@ static void cabol_all_syntax_(void) {
   cabol_outline_has_(cardaql, upql_text, "Vesting");
   cabol_outline_has_(cardaql, upql_text, "helper");
   cabol_outline_has_(cardaql, upql_text, "v");
+
+  /* TurboSPADA (.ada): SPARK/Ada 2012+, case-insensitive keywords. */
+  CHECK_ROLE(spada, spada_text, "-- spada", TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(spada, spada_text, "with Ada", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "use Ada", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "Spark_Mode", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "package Vesting",
+             TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "Vesting is", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "body Vesting", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "type Vesting_Datum",
+             TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "is record", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "record;", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "subtype Amount_Range",
+             TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "Lovelace range", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "range 0", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "Pkh;", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "Pub_Key_Hash", TIMUI_BORLAND_SYNTAX_TYPE);
+  CHECK_ROLE(spada, spada_text, "1_000_000", TIMUI_BORLAND_SYNTAX_NUMBER);
+  CHECK_ROLE(spada, spada_text, "\"hi ", TIMUI_BORLAND_SYNTAX_STRING);
+  CHECK_ROLE(spada, spada_text, "function Validate",
+             TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "procedure Main", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "return Boolean", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "Pre =>", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "Post =>", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "Global =>", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "Depends =>", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "Contract_Cases =>",
+             TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "Valid (Ok)", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "array (1", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "of Integer", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "Ghost;", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "begin\n", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "Assert (", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "if not", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "not Ok", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "and then", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "then\n", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "or else", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "elsif Ok", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "else\n", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "return;", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "for I in", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "in 1 ..", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "loop\n", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "case I is", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "when 1", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "xor 2", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "mod 3", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "rem 3", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "True", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(spada, spada_text, "False", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  cabol_outline_has_(spada, spada_text, "Vesting");
+  cabol_outline_has_(spada, spada_text, "Vesting_Datum");
+  cabol_outline_has_(spada, spada_text, "Validate");
+  cabol_outline_has_(spada, spada_text, "Main");
 }
 
 typedef struct {
@@ -603,6 +716,14 @@ static void cabol_argv0_dispatch_(void) {
          &sample_profile_cardaql_);
   assert(sample_workbench_profile_for_argv0_("TurboCardaQL") ==
          &sample_profile_cardaql_);
+  assert(sample_workbench_profile_for_argv0_("turbo_spada") ==
+         &sample_profile_spada_);
+  assert(sample_workbench_profile_for_argv0_("turbospada") ==
+         &sample_profile_spada_);
+  assert(sample_workbench_profile_for_argv0_("TurboSPADA") ==
+         &sample_profile_spada_);
+  assert(sample_workbench_profile_for_argv0_("/usr/local/bin/turbo_spada") ==
+         &sample_profile_spada_);
   assert(sample_workbench_profile_for_argv0_("turbo_c") ==
          &sample_profile_turbo_c_);
   assert(sample_workbench_profile_for_argv0_("borland_editor") ==
@@ -613,13 +734,13 @@ static void cabol_argv0_dispatch_(void) {
   assert(sample_workbench_profile_for_argv0_(NULL) == &sample_profile_turbo_c_);
 }
 
-/* Ctrl-F9 (v0.4.0): all seven family languages route Run through the
+/* Ctrl-F9 (v0.4.0): all eight family languages route Run through the
  * `run` verb into the tool window. The refusal message helper is kept
  * for profiles without a run route, exercised via a synthetic copy. */
 static void cabol_ctrlf9_all_run_(void) {
   static const char *const kAll[] = {
       "TurboCABOL", "TurboPasCard", "TurboAdaBasic", "TurboCardaLog",
-      "TurboKarda", "TurboUplC",    "TurboCardaQL"};
+      "TurboKarda", "TurboUplC",    "TurboCardaQL",  "TurboSPADA"};
   unsigned i;
   for (i = 0; i < sizeof kAll / sizeof kAll[0]; ++i) {
     const SampleLanguageProfile *lang = sample_language_by_name_(kAll[i]);
@@ -858,7 +979,9 @@ int main(int argc, char **argv) {
       {"TurboUplC", "TurboUplC", "upc", "UPLCC", "UPLCCFLAGS", "UPLC_LSP",
        "run", "UPLC_DAP", "uplc"},
       {"TurboCardaQL", "TurboCardaQL", "upql", "CARDAQL", "CARDAQLFLAGS",
-       "CARDAQL_LSP", "run", "CARDAQL_DAP", "cardaql"}};
+       "CARDAQL_LSP", "run", "CARDAQL_DAP", "cardaql"},
+      {"TurboSPADA", "TurboSPADA", "ada", "SPADA", "SPADAFLAGS", "SPADA_LSP",
+       "run", "SPADA_DAP", "spada"}};
   char path[] = "/tmp/timui-cabol-open-XXXXXX";
   int fd, sink;
   unsigned i;
@@ -867,13 +990,14 @@ int main(int argc, char **argv) {
     return 2;
   }
   /* Existing language indices 0..3 untouched; family appended at 4..8,
-   * UPLC display profile appended at 9, TurboUplC/TurboCardaQL at 10/11. */
+   * UPLC display profile appended at 9, TurboUplC/TurboCardaQL/TurboSPADA
+   * at 10/11/12. */
   assert(!strcmp(sample_all_languages_[0]->name, "C11"));
   assert(!strcmp(sample_all_languages_[1]->name, "Haskell"));
   assert(!strcmp(sample_all_languages_[2]->name, "Scheme"));
   assert(!strcmp(sample_all_languages_[3]->name, "Prolog"));
   assert(sizeof(sample_all_languages_) / sizeof(sample_all_languages_[0]) ==
-         12u);
+         13u);
   assert(!strcmp(sample_all_languages_[9]->name, "UPLC"));
   assert(sample_all_languages_[9]->compile_verb == NULL);
   assert(
@@ -885,6 +1009,8 @@ int main(int argc, char **argv) {
   assert(!strcmp(sample_all_languages_[11]->name, "CardaQL"));
   assert(sample_language_matches_path_(sample_all_languages_[10], "x.upc"));
   assert(sample_language_matches_path_(sample_all_languages_[11], "x.upql"));
+  assert(!strcmp(sample_all_languages_[12]->name, "SPADA"));
+  assert(sample_language_matches_path_(sample_all_languages_[12], "x.ada"));
   assert(sample_native_keys_ != NULL && sample_native_step_ != NULL);
 
   fd = mkstemp(path);

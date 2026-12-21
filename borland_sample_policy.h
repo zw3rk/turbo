@@ -61,6 +61,8 @@ static inline int borland_sample_number_(const char *text, uint64_t limit,
   "uplc", "uplcc", "upc", "UplC", "turbouplc", "TurboUplC"
 #define BORLAND_SAMPLE_LANG_CARDAQL_ALIASES                                    \
   "cardaql", "CARDAQL", "CardaQL", "upql", "turbocardaql", "TurboCardaQL"
+#define BORLAND_SAMPLE_LANG_SPADA_ALIASES                                      \
+  "spada", "SPADA", "Spada", "ada", "turbospada", "TurboSPADA"
 /* Deliberately no "cobol" alias: --lang cobol stays rejected. */
 #define BORLAND_SAMPLE_ALL_LANG_ALIASES                                        \
   BORLAND_SAMPLE_LANG_C11_ALIASES, BORLAND_SAMPLE_LANG_HASKELL_ALIASES,        \
@@ -68,7 +70,8 @@ static inline int borland_sample_number_(const char *text, uint64_t limit,
       BORLAND_SAMPLE_LANG_CABOL_ALIASES, BORLAND_SAMPLE_LANG_PASCARD_ALIASES,  \
       BORLAND_SAMPLE_LANG_ADABASIC_ALIASES,                                    \
       BORLAND_SAMPLE_LANG_CARDALOG_ALIASES, BORLAND_SAMPLE_LANG_KARDA_ALIASES, \
-      BORLAND_SAMPLE_LANG_UPLC_ALIASES, BORLAND_SAMPLE_LANG_CARDAQL_ALIASES
+      BORLAND_SAMPLE_LANG_UPLC_ALIASES, BORLAND_SAMPLE_LANG_CARDAQL_ALIASES,   \
+      BORLAND_SAMPLE_LANG_SPADA_ALIASES
 
 /* Validates --lang / TIMUI_LANG identifiers against built-in profiles. */
 static inline int borland_sample_lang_valid_(const char *lang) {

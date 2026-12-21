@@ -2193,6 +2193,165 @@ static size_t sample_upql_outline_parse_(const TimuiBorlandTextSnapshot *snap,
       sample_intel_is_ident_start_, sample_intel_is_ident_char_);
 }
 
+/* 5e4. TurboSPADA (.ada, spada) ---------------------------------------- */
+/* SPARK/Ada 2012+ dialect for Cardano validators (cabol/examples/spada):
+ * case-insensitive keywords; `--` line comments; "" escapes in strings. */
+static const char *const sample_spada_extensions_[] = {".ada", NULL};
+static const char *const sample_spada_aliases_[] = {
+    BORLAND_SAMPLE_LANG_SPADA_ALIASES, NULL};
+static const char *const sample_spada_keywords_[] = {"abort",
+                                                     "abs",
+                                                     "abstract",
+                                                     "aliased",
+                                                     "all",
+                                                     "and",
+                                                     "array",
+                                                     "at",
+                                                     "begin",
+                                                     "body",
+                                                     "case",
+                                                     "constant",
+                                                     "declare",
+                                                     "delay",
+                                                     "delta",
+                                                     "digits",
+                                                     "do",
+                                                     "else",
+                                                     "elsif",
+                                                     "end",
+                                                     "entry",
+                                                     "exception",
+                                                     "exit",
+                                                     "for",
+                                                     "function",
+                                                     "generic",
+                                                     "goto",
+                                                     "if",
+                                                     "in",
+                                                     "is",
+                                                     "limited",
+                                                     "loop",
+                                                     "mod",
+                                                     "new",
+                                                     "not",
+                                                     "null",
+                                                     "of",
+                                                     "or",
+                                                     "others",
+                                                     "out",
+                                                     "package",
+                                                     "pragma",
+                                                     "private",
+                                                     "procedure",
+                                                     "raise",
+                                                     "range",
+                                                     "record",
+                                                     "rem",
+                                                     "renames",
+                                                     "requeue",
+                                                     "return",
+                                                     "reverse",
+                                                     "select",
+                                                     "separate",
+                                                     "subtype",
+                                                     "tagged",
+                                                     "task",
+                                                     "terminate",
+                                                     "then",
+                                                     "type",
+                                                     "until",
+                                                     "use",
+                                                     "when",
+                                                     "while",
+                                                     "with",
+                                                     "xor",
+                                                     "pre",
+                                                     "post",
+                                                     "global",
+                                                     "depends",
+                                                     "contract_cases",
+                                                     "assert",
+                                                     "ghost",
+                                                     "spark_mode",
+                                                     "true",
+                                                     "false",
+                                                     "valid",
+                                                     "vesting",
+                                                     "lovelace",
+                                                     "pkh"};
+static const char *const sample_spada_types_[] = {
+    "Boolean", "Pub_Key_Hash", "Posix_Time", "Opaque_Data",
+    "Integer", "Positive",     "Natural",    "String"};
+static const SampleStdDoc sample_spada_docs_[] = {
+    {"Signed_By", "Signed_By (Pkh) — Tx is signed by the payment key hash"},
+    {"Starts_After",
+     "Starts_After (Deadline) — Validity strictly starts after deadline"},
+    {"Pre", "Pre => (condition) — SPARK precondition"},
+    {"Post", "Post => (condition) — SPARK postcondition"},
+    {"Global", "Global => (Input => (...)) — SPARK global contract"},
+    {"Depends", "Depends => (...) — SPARK dependency contract"},
+    {"Contract_Cases", "Contract_Cases => (...) — SPARK contract cases"},
+    {"Assert", "Assert (condition) — SPARK assertion"},
+    {"Ghost", "Ghost — SPARK ghost declaration"},
+    {"Spark_Mode", "Spark_Mode => On — SPARK mode pragma"},
+    {"Valid", "Valid (X) — SPARK validity attribute"},
+    {"True", "True — Boolean literal"},
+    {"False", "False — Boolean literal"},
+    {"Lovelace", "Lovelace — ADA amount in lovelace"},
+    {"Pkh", "Pkh — Payment key hash"}};
+static size_t sample_spada_lex_step_(const char *p, size_t len, size_t off,
+                                     bool first_nonblank, bool preceded_by_ws,
+                                     void *state,
+                                     TimuiBorlandSyntaxRole *role) {
+  unsigned char c = (unsigned char)p[off];
+  size_t end;
+  (void)first_nonblank;
+  (void)preceded_by_ws;
+  (void)state;
+  if (c == '-' && off + 1u < len && p[off + 1u] == '-') {
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return sample_scan_eol_(p, len, off);
+  }
+  if (c == '"') {
+    *role = TIMUI_BORLAND_SYNTAX_STRING;
+    return sample_scan_quoted_nobs_(p, len, off, '"', true);
+  }
+  if (c >= '0' && c <= '9') {
+    *role = TIMUI_BORLAND_SYNTAX_NUMBER;
+    return sample_lex_number_(p, len, off + 1u, "._#");
+  }
+  if (sample_intel_is_ident_start_((char)c)) {
+    end =
+        sample_scan_ident_utf8_(p, len, off + 1u, sample_intel_is_ident_char_);
+    if (sample_kw_imatch_(p + off, end - off, sample_spada_keywords_,
+                          SAMPLE_ARRAY_LEN_(sample_spada_keywords_)))
+      *role = TIMUI_BORLAND_SYNTAX_KEYWORD;
+    else if (sample_kw_imatch_(p + off, end - off, sample_spada_types_,
+                               SAMPLE_ARRAY_LEN_(sample_spada_types_)))
+      *role = TIMUI_BORLAND_SYNTAX_TYPE;
+    return end;
+  }
+  return off;
+}
+static TimuiBorlandResult sample_syntax_spada_(
+    const TimuiBorlandContext *ctx, const TimuiBorlandTextSnapshot *snap,
+    TimuiBorlandScratch *scratch, const TimuiBorlandDecoration **out_spans,
+    size_t *out_count) {
+  (void)ctx;
+  return sample_syntax_engine_(snap, scratch, out_spans, out_count,
+                               sample_spada_lex_step_);
+}
+static size_t sample_spada_outline_parse_(const TimuiBorlandTextSnapshot *snap,
+                                          SampleSymbol *out, size_t cap) {
+  static const SampleKwKind kSpadaDefs[] = {
+      {"package body", SAMPLE_SYM_HEADER}, {"package", SAMPLE_SYM_HEADER},
+      {"function", SAMPLE_SYM_FUNCTION},   {"procedure", SAMPLE_SYM_FUNCTION},
+      {"type", SAMPLE_SYM_STRUCT},         {"subtype", SAMPLE_SYM_STRUCT}};
+  return sample_kw_outline_parse_(
+      snap, out, cap, kSpadaDefs, SAMPLE_ARRAY_LEN_(kSpadaDefs),
+      sample_intel_is_ident_start_, sample_intel_is_ident_char_);
+}
+
 /* =========================================================================
  * 5e2. UPLC PROFILE (compiled term text; Inspector highlighting, §10)
  * ========================================================================= */
@@ -2347,6 +2506,15 @@ static const SampleLanguageProfile sample_language_cardaql_ =
         sample_upql_keywords_, "#cardaql", "compile", ".uplc", "run", "check",
         "CARDAQL_LSP", "CARDAQL_DAP", "cabol-dap");
 
+static const SampleLanguageProfile sample_language_spada_ =
+    SAMPLE_LANG_PROFILE_("SPADA", "spada", "cabol-lsp", "SPADA", "spada",
+                         "SPADAFLAGS", NULL, sample_spada_extensions_,
+                         sample_spada_aliases_, sample_intel_is_ident_start_,
+                         sample_intel_is_ident_char_, sample_syntax_spada_,
+                         sample_spada_outline_parse_, sample_spada_docs_,
+                         sample_spada_keywords_, "#spada", "compile", ".uplc",
+                         "run", "check", "SPADA_LSP", "SPADA_DAP", "cabol-dap");
+
 /* `.uplc` is display-only: compile_verb NULL keeps the legacy path, so the
  * no-overwrite guard in sample_compile_output_path_ never maps a `.uplc`
  * source onto itself through this profile. */
@@ -2371,7 +2539,8 @@ static const SampleLanguageProfile *const sample_all_languages_[] = {
     &sample_language_cabol_,    &sample_language_pascard_,
     &sample_language_adabasic_, &sample_language_cardalog_,
     &sample_language_karda_,    &sample_language_uplc_,
-    &sample_language_uplcc_,    &sample_language_cardaql_};
+    &sample_language_uplcc_,    &sample_language_cardaql_,
+    &sample_language_spada_};
 
 #define SAMPLE_TURBO_PROFILE_(prog, name, file, langs, nlangs, def_lang)       \
   {(prog),                                                                     \
@@ -2452,6 +2621,10 @@ static const SampleWorkbenchProfile sample_profile_cardaql_ =
     SAMPLE_BRANDED_PROFILE_("turbo_cardaql", "TurboCardaQL", "new.upql", 11u,
                             &sample_language_cardaql_);
 
+static const SampleWorkbenchProfile sample_profile_spada_ =
+    SAMPLE_BRANDED_PROFILE_("turbo_spada", "TurboSPADA", "new.ada", 12u,
+                            &sample_language_spada_);
+
 #undef SAMPLE_BRANDED_PROFILE_
 
 #undef SAMPLE_TURBO_PROFILE_
@@ -2494,7 +2667,7 @@ static const SampleWorkbenchProfile *const sample_tool_profiles_[] = {
     &sample_profile_cabol_,    &sample_profile_pascard_,
     &sample_profile_adabasic_, &sample_profile_cardalog_,
     &sample_profile_karda_,    &sample_profile_uplcc_,
-    &sample_profile_cardaql_};
+    &sample_profile_cardaql_,  &sample_profile_spada_};
 
 static inline const SampleWorkbenchProfile *
 sample_workbench_profile_for_lang_(const SampleWorkbenchProfile *base,
@@ -2549,7 +2722,9 @@ sample_workbench_profile_for_argv0_(const char *a0) {
                    {"turbo_uplc", &sample_profile_uplcc_},
                    {"turbouplc", &sample_profile_uplcc_},
                    {"turbo_cardaql", &sample_profile_cardaql_},
-                   {"turbocardaql", &sample_profile_cardaql_}};
+                   {"turbocardaql", &sample_profile_cardaql_},
+                   {"turbo_spada", &sample_profile_spada_},
+                   {"turbospada", &sample_profile_spada_}};
   const char *base = a0 ? strrchr(a0, '/') : NULL;
   size_t i, base_len;
   base = base ? base + 1 : a0;

@@ -90,6 +90,12 @@ TIMUI_INCLUDE := -I$(TIMUI_REL_DIR)
 
 # --- Web preview ------------------------------------------------------------
 EMCC            ?= emcc
+# Emscripten cache outside /tmp (macOS reaps >3-day-old /tmp files and guts
+# sysroot/include under sysroot_install.stamp). The flake shellHook exports
+# the versioned path; this default covers non-shellHook invocations. The
+# www-turbo recipes heal a gutted cache dir before invoking emcc.
+EM_CACHE        ?= $(if $(strip $(XDG_CACHE_HOME)),$(XDG_CACHE_HOME),$(HOME)/.cache)/turbo-emscripten
+export EM_CACHE
 TURBO_WEB_PORT  ?= 8000
 TURBO_WEB_DIR   := $(BLDDIR)/turbo-web
 TURBO_WEB_DEFS  := -DTURBO_C_NO_HOST -DTURBO_C_WEB_TOOL_HOST -DTIMUI_IMPLEMENTATION \
@@ -167,8 +173,8 @@ $(BLDDIR)/turbo_c: turbo_c.c $(TIMUI_APP_HEADERS) $(TIMUI_HEADERS)
 	@$(CC) $(CFLAGS) $(TIMUI_INCLUDE) -I. turbo_c.c -o $@
 build: $(BLDDIR)/turbo_c ## Build the native IDE executable
 .PHONY: build-cabol-editions
-build-cabol-editions: $(BLDDIR)/turbo_c ## Symlink branded CABOL-family editions (turbo_cabol, turbo_pascard, turbo_adabasic, turbo_cardalog, turbo_karda, turbo_uplc, turbo_cardaql) to turbo_c
-	@for name in turbo_cabol turbo_pascard turbo_adabasic turbo_cardalog turbo_karda turbo_uplc turbo_cardaql; do ln -sf turbo_c $(BLDDIR)/$$name; done
+build-cabol-editions: $(BLDDIR)/turbo_c ## Symlink branded CABOL-family editions (turbo_cabol, turbo_pascard, turbo_adabasic, turbo_cardalog, turbo_karda, turbo_uplc, turbo_cardaql, turbo_spada) to turbo_c
+	@for name in turbo_cabol turbo_pascard turbo_adabasic turbo_cardalog turbo_karda turbo_uplc turbo_cardaql turbo_spada; do ln -sf turbo_c $(BLDDIR)/$$name; done
 run-turbo-c: $(BLDDIR)/turbo_c ## Run the C IDE (BORLAND_ARGS=flags/path)
 	@./$(BLDDIR)/turbo_c $(BORLAND_ARGS)
 check-help: $(BLDDIR)/turbo_c ## Run the IDE's --help control
@@ -284,7 +290,7 @@ check-borland-sample-cabol-handoff: $(BORLAND_SAMPLE_DEPS) borland_sample_handof
 	done
 
 .PHONY: check-borland-sample-policy check-borland-sample-cabol-languages check-borland-sample-uplc-inspector
-check-borland-sample-cabol-languages: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/regression/test_sample_cabol_languages.c $(TSTDIR)/sample_native_fixture.h $(TSTDIR)/sample_fake_compiler.c ## Check branded TurboCABOL/TurboPasCard/TurboAdaBasic/TurboCardaLog/TurboKarda/TurboUplC/TurboCardaQL profiles, highlighting, outlines and compile/run argv
+check-borland-sample-cabol-languages: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/regression/test_sample_cabol_languages.c $(TSTDIR)/sample_native_fixture.h $(TSTDIR)/sample_fake_compiler.c ## Check branded TurboCABOL/TurboPasCard/TurboAdaBasic/TurboCardaLog/TurboKarda/TurboUplC/TurboCardaQL/TurboSPADA profiles, highlighting, outlines and compile/run argv
 	@mkdir -p $(BLDDIR)/borland/cabol-languages
 	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $(TSTDIR)/sample_fake_compiler.c -o $(BLDDIR)/borland/cabol-languages/sample_fake_compiler
 	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $(TIMUI_INCLUDE) $(TSTDIR)/regression/test_sample_cabol_languages.c -o $(BLDDIR)/borland/cabol-languages/test_c99
@@ -1067,6 +1073,8 @@ TURBO_WEB_WASM_DEPS := $(TIMUI_HEADERS) $(wildcard borland_sample*.h) turbo_c_ad
 www-turbo: www-turbo-static www-runtime turbo_c_web.c $(TURBO_WEB_WASM_DEPS) ## Build the Turbo C browser Wasm into www/turbo (nix develop -c make www-turbo)
 	$(TIMUI_REQUIRE)
 	@command -v $(EMCC) >/dev/null || { printf '%s\n' 'emcc not found; use nix develop -c make www-turbo'; exit 1; }
+	@mkdir -p "$$(dirname "$(EM_CACHE)")"
+	@if [ -d "$(EM_CACHE)" ] && [ ! -f "$(EM_CACHE)/sysroot/include/stdlib.h" ]; then rm -rf "$(EM_CACHE)"; fi
 	@mkdir -p $(TURBO_WEB_DIR)/release www/turbo
 	@timeout 180 $(EMCC) $(TURBO_WEB_FLAGS) -O2 turbo_c_web.c -o $(TURBO_WEB_DIR)/release/turbo_c.js
 	@cp $(TURBO_WEB_DIR)/release/turbo_c.wasm www/turbo/turbo_c.wasm
@@ -1085,6 +1093,8 @@ www-turbo: www-turbo-static www-runtime turbo_c_web.c $(TURBO_WEB_WASM_DEPS) ## 
 www-turbo-debug: www-runtime turbo_c_web.c $(TURBO_WEB_WASM_DEPS) ## Build the preview Wasm with assertions and read-only test probes
 	$(TIMUI_REQUIRE)
 	@command -v $(EMCC) >/dev/null || { printf '%s\n' 'emcc not found; use nix develop -c make www-turbo-debug'; exit 1; }
+	@mkdir -p "$$(dirname "$(EM_CACHE)")"
+	@if [ -d "$(EM_CACHE)" ] && [ ! -f "$(EM_CACHE)/sysroot/include/stdlib.h" ]; then rm -rf "$(EM_CACHE)"; fi
 	@mkdir -p $(TURBO_WEB_DIR)/debug
 	@timeout 180 $(EMCC) $(TURBO_WEB_FLAGS) -O1 -g -DTURBO_C_WEB_TESTING \
 	  -sASSERTIONS=2 -sSTACK_OVERFLOW_CHECK=2 \

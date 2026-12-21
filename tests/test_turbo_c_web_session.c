@@ -416,7 +416,7 @@ static void check_branded(void) {
   turbo_c_stop(handle);
 }
 
-/* TurboUplC/TurboCardaQL branded starts: profile + override resolve,
+/* TurboUplC/TurboCardaQL/TurboSPADA branded starts: profile + override resolve,
  * the branded default file seeds with the authentic vesting template.
  * Caller supplies a fresh workspace (seed marker removed). */
 static void check_branded_extra(const char *lang_name,
@@ -499,6 +499,11 @@ int main(void) {
                       &sample_language_cardaql_, "new.upql",
                       "VALIDITY_STARTS_AT_OR_AFTER", "PAYS_PKH");
   assert(remove("new.upql") == 0);
+  assert(remove(turbo_c_web_seed_marker_) == 0);
+  check_branded_extra("TurboSPADA", &sample_profile_spada_,
+                      &sample_language_spada_, "new.ada", "package Vesting is",
+                      "Validator_Entry");
+  assert(remove("new.ada") == 0);
   assert(remove(turbo_c_web_seed_marker_) == 0);
   assert(chdir(old_cwd) == 0);
   assert(rmdir(temp_dir) == 0);

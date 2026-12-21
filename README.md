@@ -33,6 +33,7 @@ Borland-style branded edition:
 | Karda | `.karda` | `karda` | `TurboKarda` (`build/turbo_karda`) | `karda` |
 | UplC | `.upc` | `uplc` | `TurboUplC` (`build/turbo_uplc`) | `uplcc` |
 | CardaQL | `.upql` | `cardaql` | `TurboCardaQL` (`build/turbo_cardaql`) | `cardaql` |
+| SPADA | `.ada` | `spada` | `TurboSPADA` (`build/turbo_spada`) | `spada` |
 
 Branded aliases (`TurboCABOL`, `turbocabol`, `TurboPasCard`, …, plus
 `abas`/`clog`) work with `--lang` and `TIMUI_LANG`; `--lang cobol` stays
@@ -48,29 +49,32 @@ APL/K3 verbs/adverbs where the banned SQL/q words (`select`, `from`,
 `[[plutus::validator(...)]]` attributes and Plutus types (`pkh_t`,
 `bytes28_t`, `datum_t`, …); TurboCardaQL highlights case-insensitive
 SQL-92 (`SELECT`, `CREATE VALIDATOR`, `COALESCE`, …) — SQL is permitted
-only in CardaQL. The `.uplc` UPLC Inspector profile remains display-only
+only in CardaQL. TurboSPADA highlights SPARK/Ada 2012+ (`package`,
+`Pre`/`Post`/`Global`/`Depends`/`Contract_Cases`, `--` comments, …).
+The `.uplc` UPLC Inspector profile remains display-only
 (`compile_verb = NULL`).
 
-**Compile / Run / Check (CABOL v0.4.0 uniform CLI).** All seven binaries
-(`cabol`, `pascard`, `adabasic`, `cardalog`, `karda`, `uplcc`, `cardaql`) share one subcommand
+**Compile / Run / Check (CABOL v0.4.0 uniform CLI).** All eight binaries
+(`cabol`, `pascard`, `adabasic`, `cardalog`, `karda`, `uplcc`, `cardaql`, `spada`) share one subcommand
 vocabulary — `compile`, `check`, `run` (alias `eval`), and `cost` — with
 flags accepted before or after `FILE`. Turbo uses that uniform surface
 for every edition: F9 (Make) runs
 `<cli> compile [flags…] FILE -o <stem>.uplc` as literal argv, and Ctrl-F9
 runs `<cli> run FILE [flags…]` into the tool-output window (no executable
-handoff, no `X_OK` check) for all seven languages. The C path is unchanged.
+handoff, no `X_OK` check) for all eight languages. The C path is unchanged.
 Compiler binaries and flags are env-overridable: `CABOL`/`CABOLFLAGS`
 (`cabol`), `PASCARD`/`PASCARDFLAGS` (`pascard`),
 `ADABASIC`/`ADABASICFLAGS` (`adabasic`),
 `CARDALOG`/`CARDALOGFLAGS` (`cardalog`), `KARDA`/`KARDAFLAGS` (`karda`),
-`UPLCC`/`UPLCCFLAGS` (`uplcc`), `CARDAQL`/`CARDAQLFLAGS` (`cardaql`).
+`UPLCC`/`UPLCCFLAGS` (`uplcc`), `CARDAQL`/`CARDAQLFLAGS` (`cardaql`),
+`SPADA`/`SPADAFLAGS` (`spada`).
 
-**LSP / DAP (CABOL v0.4.0).** All seven languages share the unified
+**LSP / DAP (CABOL v0.4.0).** All eight languages share the unified
 `cabol-lsp` server (`lsp_server_bin = "cabol-lsp"`), with language ids
-`cabol`, `pascard`, `adabasic`, `cardalog`, `karda`, `uplc`, and `cardaql`
+`cabol`, `pascard`, `adabasic`, `cardalog`, `karda`, `uplc`, `cardaql`, and `spada`
 matching the server's frontend dispatch. Resolution is per-language env first
 (`CABOL_LSP`, `PASCARD_LSP`, `ADABASIC_LSP`, `CARDALOG_LSP`, `KARDA_LSP`,
-`UPLC_LSP`, `CARDAQL_LSP`),
+`UPLC_LSP`, `CARDAQL_LSP`, `SPADA_LSP`),
 then the shared `CABOL_LSP` fallback, then the static `cabol-lsp` bin;
 when no server binary resolves, completion falls back to local
 outline/keyword/builtin docs with no errors. Debugging shares the

@@ -33,9 +33,9 @@
     <meta name="twitter:description" content="The Turbo IDE in your browser: CABOL, PasCard, AdaBasic, CardaLog, Karda, uplC, CardaQL, SPADA, Forthano, LamAda, LinAda, AdaTalk and Obj-uplC compiled to Cardano UPLC (Plutus V3), with workspace bundles, share links and CIP-30 submit via kalxas.rest.">
     <meta name="twitter:image" content="https://cabol.dev/og-image.png">
     <meta name="twitter:image:alt" content="TURBO CABOL v0.9.0 — 13 languages compiled to Cardano UPLC (Plutus V3): CABOL, PasCard, AdaBasic, CardaLog, Karda, uplC, CardaQL, SPADA, Forthano, LamAda, LinAda, AdaTalk and Obj-uplC">
-    <meta name="turbo-preview-revision" content="20261222.01">
-    <link rel="stylesheet" href="./terminal.css?v=20261222.01">
-    <script type="module" src="./terminal.js?v=20261222.01"></script>
+    <meta name="turbo-preview-revision" content="20261222.02">
+    <link rel="stylesheet" href="./terminal.css?v=20261222.02">
+    <script type="module" src="./terminal.js?v=20261222.02"></script>
   </head>
   <body>
     <main class="page">
@@ -49,20 +49,35 @@
             <button class="light light-green" id="fullscreen" type="button"
               aria-label="Expand editor" aria-pressed="false" title="Expand editor"></button>
           </div>
+          <select class="edition-select" id="edition-select" aria-label="Turbo edition">
+            <option value="cabol">TurboCABOL</option>
+            <option value="pascard">TurboPasCard</option>
+            <option value="adabasic">TurboAdaBasic</option>
+            <option value="cardalog">TurboCardaLog</option>
+            <option value="karda">TurboKarda</option>
+            <option value="uplc">TurboUplC</option>
+            <option value="cardaql">TurboCardaQL</option>
+            <option value="spada">TurboSPADA</option>
+            <option value="forthano">TurboForthano</option>
+            <option value="lamada">TurboLamAda</option>
+            <option value="linada">TurboLinAda</option>
+            <option value="adatalk">TurboAdaTalk</option>
+            <option value="objuplc">TurboObjUplC</option>
+          </select>
           <div class="brands" id="brands" role="group" aria-label="Turbo edition">
             <button class="brand" data-lang="cabol" aria-pressed="true" style="--c:#ffd23f"><b>Turbo</b>CABOL</button>
             <button class="brand" data-lang="pascard" aria-pressed="false" style="--c:#5ad1ff"><b>Turbo</b>PasCard</button>
             <button class="brand" data-lang="adabasic" aria-pressed="false" style="--c:#7dff7a"><b>Turbo</b>AdaBasic</button>
             <button class="brand" data-lang="cardalog" aria-pressed="false" style="--c:#ff7ad9"><b>Turbo</b>CardaLog</button>
             <button class="brand" data-lang="karda" aria-pressed="false" style="--c:#ff9b3d"><b>Turbo</b>Karda</button>
-            <button class="brand" data-lang="uplc" aria-pressed="false" style="--c:#5ce1e6"><b>Turbo</b>uplC</button>
+            <button class="brand" data-lang="uplc" aria-pressed="false" style="--c:#5ce1e6"><b>Turbo</b>UplC</button>
             <button class="brand" data-lang="cardaql" aria-pressed="false" style="--c:#a78bfa"><b>Turbo</b>CardaQL</button>
             <button class="brand" data-lang="spada" aria-pressed="false" style="--c:#e0342b"><b>Turbo</b>SPADA</button>
             <button class="brand" data-lang="forthano" aria-pressed="false" style="--c:#ffb300"><b>Turbo</b>Forthano</button>
             <button class="brand" data-lang="lamada" aria-pressed="false" style="--c:#1e88e5"><b>Turbo</b>LamAda</button>
             <button class="brand" data-lang="linada" aria-pressed="false" style="--c:#43a047"><b>Turbo</b>LinAda</button>
             <button class="brand" data-lang="adatalk" aria-pressed="false" style="--c:#8e24aa"><b>Turbo</b>AdaTalk</button>
-            <button class="brand" data-lang="objuplc" aria-pressed="false" style="--c:#ff4d6d"><b>Turbo</b>Obj-uplC</button>
+            <button class="brand" data-lang="objuplc" aria-pressed="false" style="--c:#ff4d6d"><b>Turbo</b>ObjUplC</button>
           </div>
           <button class="bundle-export" id="bundle-export" type="button" title="Download source + .uplc + .uplc.map + manifest.json">Bundle .zip</button>
           <button class="hdr-btn" id="bundle-import-btn" type="button" title="Import a validated bundle .zip into /workspace">Import .zip</button>
@@ -72,6 +87,12 @@
           <span class="wasm">▣ WASM</span>
           <a href="https://cabol.dev/" rel="noopener noreferrer">cabol.dev ↗</a>
         </header>
+        <div class="mobile-bar" id="mobile-bar" aria-label="Editor actions">
+          <button type="button" data-key="F9">Make F9</button>
+          <button type="button" data-key="F9" data-ctrl="1">Run</button>
+          <button type="button" data-key="F2">Save F2</button>
+          <button type="button" data-key="f" data-alt="1" title="File menu (Alt+F)">Files</button>
+        </div>
         <p class="session-note" id="session-note" role="status" aria-live="polite">Opening local workspace storage…</p>
         <section class="wallet-panel" id="wallet-panel" aria-label="Wallet and submit" hidden>
           <label>Network
@@ -93,7 +114,7 @@
           <textarea id="editor-input" class="input-proxy" aria-label="Turbo keyboard input"
             autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"
             rows="1" wrap="off"></textarea>
-          <div class="status" id="status" role="status" aria-live="polite">Loading preview…</div>
+          <div class="status" id="status" role="status" aria-live="polite" hidden></div>
           <button class="restart" id="restart" type="button" hidden>Restart preview</button>
         </div>
       </section>

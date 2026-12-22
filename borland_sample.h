@@ -1318,7 +1318,7 @@ sample_effective_flags_(const SampleApp *app, const SampleLanguageProfile *lang,
     return NULL;
   if (!app || app->check_mode != SAMPLE_CHECK_UNCHECKED ||
       !sample_is_family_lang_(lang))
-    return cflags;
+    return cflags ? cflags : "";
   n = snprintf(eff, cap, "%s%s%s", cflags ? cflags : "",
                cflags && cflags[0] ? " " : "", sample_unchecked_token_);
   if (n < 0 || (size_t)n >= cap)

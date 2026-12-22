@@ -589,7 +589,14 @@ export function createCabolToolHost({
     if (!response) return null;
     if (!response.ok || typeof response.uplc !== "string" || !response.uplc) {
       const diagnostics = formatEngineDiagnostics(response, file);
-      return { ok: false, live: true, lang, template, mode, file, out, cmd,
+      // Engine-internal failures (BE-INTERNAL, no user diagnostic) are not
+      // source errors: callers fall back to the measured prototype model
+      // so Make still succeeds with metrics. Genuine located diagnostics
+      // (E_* etc.) always propagate as failures.
+      const backendInternal = Array.isArray(response.diagnostics)
+        && response.diagnostics.length > 0
+        && response.diagnostics.every(d => d && (d.code === "BE-INTERNAL" || d.origin === "backend"));
+      return { ok: false, live: true, backendInternal, lang, template, mode, file, out, cmd,
         log: [`$ ${cmd}`, ...diagnostics, `${diagnostics.length} error(s). No .uplc written.`] };
     }
     let cpu = Number(response.cpu) || 0, mem = Number(response.mem) || 0;
@@ -634,7 +641,8 @@ export function createCabolToolHost({
     try {
       if (verb === "compile") {
         const source = readU8Text(host, file);
-        const live = source.trim() ? await liveCompile(req, source) : null;
+        const live0 = source.trim() ? await liveCompile(req, source) : null;
+        const live = live0 && !live0.ok && live0.backendInternal ? null : live0;
         if (live && !live.ok) return deliver(host, id, 1, live.log.join("\n") + "\n");
         if (live) {
           const outBase = live.out.startsWith("/") ? live.out : `/workspace/${live.out.split("/").pop()}`;
@@ -760,7 +768,8 @@ export function createCabolToolHost({
         const source = readU8Text(host, file);
         const lang = langOfRequest(req);
         if (source.trim()) {
-          const live = await liveCompile(req, source);
+          const live0 = await liveCompile(req, source);
+          const live = live0 && !live0.ok && live0.backendInternal ? null : live0;
           if (live && !live.ok) return deliver(host, id, 1, live.log.join("\n") + "\n");
           if (live) {
             setMetrics(host, live.metrics);

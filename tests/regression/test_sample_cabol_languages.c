@@ -1141,6 +1141,28 @@ static void cabol_check_mode_and_metrics_(const char *fake) {
   assert(cabol_line_eq_(lines, count, "--source-map"));
   g_app->check_mode = SAMPLE_CHECK_CHECKED;
 
+  /* C1 regression: unset <LANG>FLAGS env (browser WASM / native unset)
+   * must yield "" — never NULL — in Checked mode, so Make does not
+   * refuse with "Flags too long". Overflow still returns NULL. */
+  assert(unsetenv("PASCARDFLAGS") == 0);
+  cflags = sample_lang_cflags_(lang);
+  assert(cflags && !strcmp(cflags, ""));
+  g_app->check_mode = SAMPLE_CHECK_CHECKED;
+  effective = sample_effective_flags_(g_app, lang, cflags, eff, sizeof eff);
+  assert(effective && !strcmp(effective, ""));
+  effective = sample_effective_flags_(g_app, lang, NULL, eff, sizeof eff);
+  assert(effective && !strcmp(effective, ""));
+  effective = sample_compile_flags_(g_app, lang, NULL, eff, sizeof eff);
+  assert(effective == eff && !strcmp(eff, "--source-map"));
+  g_app->check_mode = SAMPLE_CHECK_UNCHECKED;
+  effective = sample_effective_flags_(g_app, lang, NULL, eff, sizeof eff);
+  assert(effective == eff && strstr(eff, "--unchecked=") == eff);
+  assert(turbo_c_job_start_verb_(&job, sample_lang_compiler_(lang), effective,
+                                 lang->compile_verb, src, out, options,
+                                 timui_now_ms()) == TURBO_C_OK);
+  cabol_run_job_(&job);
+  g_app->check_mode = SAMPLE_CHECK_CHECKED;
+
   /* CLI flags parse into BorlandSampleArgs. */
   {
     BorlandSampleArgs args;

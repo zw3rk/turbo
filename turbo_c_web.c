@@ -64,6 +64,44 @@ static const char turbo_c_web_hello_[] = "#include <stdio.h>\n\n"
                                          "}\n";
 static const char turbo_c_web_seed_marker_[] = ".timui-turbo-c-seeded";
 
+/* Per-edition seed marker: a single global marker made every edition
+ * after the first open a blank default file. Key by the profile's
+ * program name (turbo_cabol, turbo_spada, ...) so each edition seeds
+ * its own template exactly once. */
+static void turbo_c_web_seed_marker_for_(const SampleWorkbenchProfile *profile,
+                                         char *buf, size_t cap) {
+  const char *prog = profile && profile->prog_name ? profile->prog_name : "turbo_c";
+  size_t n = 0, i;
+  if (!buf || !cap)
+    return;
+  for (i = 0; turbo_c_web_seed_marker_[i] && n + 1u < cap; ++i)
+    buf[n++] = turbo_c_web_seed_marker_[i];
+  if (n + 1u < cap)
+    buf[n++] = '-';
+  for (i = 0; prog[i] && n + 1u < cap; ++i) {
+    char c = prog[i];
+    if ((c >= 'A' && c <= 'Z'))
+      c = (char)(c - 'A' + 'a');
+    buf[n++] = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
+                   ? c
+                   : '_';
+  }
+  buf[n] = '\0';
+}
+
+/* Test/cleanup helper: drop every per-edition seed marker (and the
+ * legacy global one) so temp workspaces can be removed. */
+static void turbo_c_web_seed_markers_remove_all_(void) {
+  size_t i;
+  for (i = 0; i < sizeof(sample_tool_profiles_) / sizeof(sample_tool_profiles_[0]); ++i) {
+    char marker_name[96];
+    turbo_c_web_seed_marker_for_(sample_tool_profiles_[i], marker_name,
+                                 sizeof marker_name);
+    (void)remove(marker_name);
+  }
+  (void)remove(turbo_c_web_seed_marker_);
+}
+
 /* CABOL-family vesting templates (v3-bench workload, as in the
  * cabol.dev prototype's CABOL_SNIPPETS.vesting). Seeded as the branded
  * profile's default file on a fresh workspace only. */
@@ -373,6 +411,7 @@ typedef struct {
    * end or a retried same frame cannot double-publish or skip. */
   uint64_t published_generation;
   TurboCWebSnapshot staging, published;
+  char initial_path[512];
 #ifdef TURBO_C_WEB_TESTING
   char *probe_text;
   size_t probe_capacity;
@@ -423,8 +462,10 @@ static int turbo_c_web_seed_fs_(const SampleWorkbenchProfile *profile) {
   const SampleLanguageProfile *lang =
       profile ? profile->default_language : NULL;
   const char *text = turbo_c_web_template_for_(lang, NULL);
+  char marker_name[96];
   size_t text_len = strlen(text);
-  marker = fopen(turbo_c_web_seed_marker_, "rb");
+  turbo_c_web_seed_marker_for_(profile, marker_name, sizeof marker_name);
+  marker = fopen(marker_name, "rb");
   if (marker) {
     if (fclose(marker) != 0)
       return 0;
@@ -457,7 +498,7 @@ static int turbo_c_web_seed_fs_(const SampleWorkbenchProfile *profile) {
       }
     }
   }
-  marker = fopen(turbo_c_web_seed_marker_, "wb");
+  marker = fopen(marker_name, "wb");
   if (!marker)
     return 0;
   {
@@ -468,7 +509,7 @@ static int turbo_c_web_seed_fs_(const SampleWorkbenchProfile *profile) {
       ok = 0;
     if (!ok) {
       saved_errno = errno;
-      (void)remove(turbo_c_web_seed_marker_);
+      (void)remove(marker_name);
       errno = saved_errno;
       return 0;
     }
@@ -846,6 +887,11 @@ uintptr_t turbo_c_start(int cols, int rows) {
 
 uintptr_t turbo_c_start_ex(int cols, int rows, const char *lang,
                            unsigned flags) {
+  return turbo_c_start_ex2(cols, rows, lang, flags, NULL);
+}
+
+uintptr_t turbo_c_start_ex2(int cols, int rows, const char *lang,
+                            unsigned flags, const char *initial_file) {
   static const char *const argv[] = {"turbo_c_web"};
   const SampleLanguageProfile *lang_override = NULL;
   const SampleWorkbenchProfile *profile = &sample_profile_turbo_c_;
@@ -900,9 +946,26 @@ uintptr_t turbo_c_start_ex(int cols, int rows, const char *lang,
   session->cols = cols;
   session->rows = rows;
   app->profile = profile;
-  if (borland_sample_parse_args(1, argv, profile->default_filename,
-                                &app->args) != TURBO_C_OK)
-    goto failed;
+  {
+    const char *open_path = profile->default_filename;
+    if (initial_file && initial_file[0] &&
+        turbo_c_path_valid_(initial_file) &&
+        strlen(initial_file) < sizeof session->initial_path &&
+        !strncmp(initial_file, "/workspace/", 11u) &&
+        !strchr(initial_file + 11, '/') && !strstr(initial_file, "..")) {
+      FILE *probe = fopen(initial_file, "rb");
+      if (probe) {
+        if (fclose(probe) == 0) {
+          memcpy(session->initial_path, initial_file,
+                 strlen(initial_file) + 1u);
+          open_path = session->initial_path;
+        }
+      }
+    }
+    if (borland_sample_parse_args(1, argv, open_path, &app->args) !=
+        TURBO_C_OK)
+      goto failed;
+  }
   app->lang_override = lang_override;
   app->check_mode =
       (flags & 1u) ? SAMPLE_CHECK_UNCHECKED : SAMPLE_CHECK_CHECKED;

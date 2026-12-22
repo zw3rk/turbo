@@ -219,12 +219,16 @@ test("tool host: cost returns parseable metrics; run accepts after compile", asy
 
 // --- Phase B: live engine bridge -----------------------------------------
 
-function mockEngine({ failCompile = false } = {}) {
+function mockEngine({ failCompile = false, failInternal = false } = {}) {
   const calls = [];
   return {
     calls,
     compile(lang, source, opts) {
       calls.push({ method: "compile", lang, opts });
+      if (failInternal) return { ok: false, diagnostics: [{
+        code: "BE-INTERNAL", severity: "error", message: "internal compiler error: unexpected exception during backend compile",
+        loc: null, origin: "backend",
+      }] };
       if (failCompile) return { ok: false, diagnostics: [{
         code: "E_BAD", severity: "error", message: "bad syntax",
         loc: { file: "bad.cabol", lineStart: 3, lineEnd: 3, columnStart: 7, columnEnd: 9 },
@@ -336,6 +340,21 @@ test("live direct engine: compile failure formats located diagnostics, writes no
   assert.match(mod.results[0].text, /bad\.cabol:3:7: error \[E_BAD\] bad syntax/);
   assert.equal(fs.files.has("/workspace/bad.uplc"), false);
   assert.equal(mod.metrics.length, 0);
+});
+
+test("live engine BE-INTERNAL falls back to the measured model with metrics", async () => {
+  const { CANON_VESTING_SOURCES } = await import("../web/cabol_tools.js");
+  const source = CANON_VESTING_SOURCES.cabol;
+  const fs = new FakeFS({ "/workspace/new.cabol": source });
+  const mod = fakeModule();
+  const host = createCabolToolHost({ FS: fs, module: mod, handle: 3, engine: mockEngine({ failInternal: true }) });
+  await host.handleRequest(JSON.stringify({
+    id: 11, cli: "cabol", verb: "compile", argv: ["cabol", "compile", "--source-map", "/workspace/new.cabol", "-o", "/workspace/new.uplc"],
+    file: "/workspace/new.cabol", out: "/workspace/new.uplc",
+  }));
+  assert.equal(mod.results[0].code, 0);
+  assert.equal(fs.files.has("/workspace/new.uplc"), true);
+  assert.ok(mod.metrics.length >= 1 && mod.metrics.at(-1).flat > 0);
 });
 
 test("bridge over a mock Worker: ping handshake then correlated RPC", async () => {

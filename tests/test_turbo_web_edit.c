@@ -337,7 +337,7 @@ int main(void) {
   allocation_refusals();
   ineligible_owners();
   assert(remove("new.c") == 0);
-  assert(remove(turbo_c_web_seed_marker_) == 0);
+  turbo_c_web_seed_markers_remove_all_();
   assert(chdir(cwd) == 0 && rmdir(dir) == 0);
   return 0;
 }

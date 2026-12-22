@@ -3465,7 +3465,8 @@ sample_lang_irc_channel_(const SampleLanguageProfile *lang) {
 
 static inline const char *
 sample_lang_cflags_(const SampleLanguageProfile *lang) {
-  return (lang && lang->cflags_env) ? getenv(lang->cflags_env) : NULL;
+  const char *env = (lang && lang->cflags_env) ? getenv(lang->cflags_env) : NULL;
+  return env ? env : "";
 }
 
 /* Resolved LSP server binary: the profile's env override (e.g. CABOL_LSP,

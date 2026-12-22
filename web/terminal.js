@@ -11,8 +11,8 @@ import { createTerminalLinks } from "./links.js?v=20261023.1";
 import { openSettingsStorage, ED_CONFIG_PATH } from "./settings.js?v=20261020.10";
 import { createWebSession } from "../runtime/session.js?v=20261023.1";
 import { migrateCabolWorkspace, readMeta, writeMeta, applyMetaBreakpoints, readBreakpointsFromC, normalizeThemeId } from "./cabol_workspace.js?v=20261020.10";
-import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest, CANON_VESTING_SOURCES, SAMPLE_SOURCES, seedSourceFor } from "./cabol_tools.js?v=20261222.01";
-import { bundleZipFor, downloadBlob, parseBundleZip, readBundleFromHash, slugOf } from "./cabol_bundle.js?v=20261222.01";
+import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest, CANON_VESTING_SOURCES, SAMPLE_SOURCES, seedSourceFor } from "./cabol_tools.js?v=20261222.02";
+import { bundleZipFor, downloadBlob, parseBundleZip, readBundleFromHash, slugOf } from "./cabol_bundle.js?v=20261222.02";
 import { signAndSubmitWithKalxas } from "./kalxas_submit.js?v=20261218.1";
 
 const screen = document.querySelector("#screen");
@@ -23,7 +23,7 @@ const restart = document.querySelector("#restart");
 const expandButton = document.querySelector("#fullscreen");
 const windowElement = document.querySelector(".window");
 const sessionNote = document.querySelector("#session-note");
-const assetRevision = "20261222.01";
+const assetRevision = "20261222.02";
 
 let inputFactoryPromise;
 let renderer;
@@ -90,6 +90,7 @@ function sessionLangOf(lang) { return lang; }
 let pendingBundleImport = null;
 let pendingContractFile = null;
 let pendingDeepAction = null;
+let initialContractFile = null;
 function sanitizeContractParam(raw, lang) {
   if (typeof raw !== "string" || !raw || raw.length > 128) return null;
   const base = raw.split(/[\/]/).pop().trim().toLowerCase();
@@ -115,9 +116,8 @@ function readTurboPrefs() {
 const turboPrefs = readTurboPrefs();
 // Existing browser tests drive ?test=1 against the C edition; only real
 // visits default to the branded CABOL edition.
-let activeLang = testMode ? "c"
-  : normalizeLang(new URLSearchParams(location.search).get("lang"))
-    || normalizeLang(turboPrefs.activeLang) || "cabol";
+let activeLang = normalizeLang(new URLSearchParams(location.search).get("lang"))
+  || (testMode ? "c" : normalizeLang(turboPrefs.activeLang) || "cabol");
 pendingContractFile = sanitizeContractParam(
   new URLSearchParams(location.search).get("contract"), activeLang);
 let checkUnchecked = new URLSearchParams(location.search).get("mode") === "unchecked"
@@ -141,6 +141,8 @@ function syncBrands() {
   document.querySelectorAll(".brand[data-lang]").forEach(button => {
     button.setAttribute("aria-pressed", String(button.dataset.lang === activeLang));
   });
+  const editionSelect = document.querySelector("#edition-select");
+  if (editionSelect) editionSelect.value = activeLang;
   document.title = `turbo.cabol.dev · ${editionLabel()}`;
 }
 
@@ -257,6 +259,7 @@ function applyPendingWorkspaceFile(moduleInstance) {
       const { file, source, breakpoints } = pendingBundleImport;
       FS.writeFile(`/workspace/${file}`, source);
       activateWorkspaceFile(file, breakpoints);
+      initialContractFile = file;
       pendingBundleImport = null;
       pendingContractFile = null;
       report(`Imported shared bundle ${file} into /workspace.`);
@@ -274,7 +277,7 @@ function applyPendingWorkspaceFile(moduleInstance) {
         FS.writeFile(`/workspace/${name}`, seed.source);
         exists = true;
       }
-      if (exists) activateWorkspaceFile(name, null);
+      if (exists) { activateWorkspaceFile(name, null); initialContractFile = name; }
       else report(`Contract ${name} is not in /workspace yet; the seeded example is open.`);
       pendingContractFile = null;
     }
@@ -457,7 +460,10 @@ function publish(frame) {
   links?.accept(frame);
   screen.classList.add("is-running");
   restart.hidden = true;
-  if (!status.classList.contains("notice")) status.hidden = true;
+  if (!status.classList.contains("notice")) {
+    status.hidden = true;
+    if (/Loading preview/.test(status.textContent || "")) status.textContent = "";
+  }
 }
 
 function applyResize(cols, rows, complete) {
@@ -559,9 +565,29 @@ session = createWebSession({
     load: loadModule,
     open: (module, cols, rows) => {
       const langPtr = module.stringToNewUTF8(sessionLangOf(activeLang));
+      let initialPath = null;
+      const candidate = initialContractFile
+        || (() => {
+          const meta = readMeta();
+          const active = meta?.active || "";
+          const ext = LANG_EXTS[activeLang] || "";
+          return ext && active.startsWith("/workspace/") && active.endsWith(ext)
+            ? active.split("/").pop() : null;
+        })();
+      initialContractFile = null;
+      if (candidate && module.FS) {
+        try { module.FS.stat(`/workspace/${candidate}`); initialPath = `/workspace/${candidate}`; } catch { initialPath = null; }
+      }
+      const filePtr = initialPath && typeof module._turbo_c_start_ex2 === "function"
+        ? module.stringToNewUTF8(initialPath) : 0;
       try {
-        return module._turbo_c_start_ex(cols, rows, langPtr, checkUnchecked ? 1 : 0);
-      } finally { module._free(langPtr); }
+        return filePtr || typeof module._turbo_c_start_ex2 === "function"
+          ? module._turbo_c_start_ex2(cols, rows, langPtr, checkUnchecked ? 1 : 0, filePtr)
+          : module._turbo_c_start_ex(cols, rows, langPtr, checkUnchecked ? 1 : 0);
+      } finally {
+        module._free(langPtr);
+        if (filePtr) module._free(filePtr);
+      }
     },
   },
   renderer: () => renderer,
@@ -665,16 +691,31 @@ document.querySelector("#kalxas-submit")?.addEventListener("click", () => {
   })();
 });
 
+async function switchLang(rawLang) {
+  const lang = normalizeLang(rawLang);
+  if (!lang || lang === activeLang) return;
+  activeLang = lang;
+  initialContractFile = null;
+  pendingContractFile = null;
+  saveTurboPrefs();
+  syncBrands();
+  try { await workspaceStorage?.flush?.(); } catch { /* Restart proceeds. */ }
+  session.dispose();
+  void start();
+}
 document.querySelectorAll(".brand[data-lang]").forEach(button => {
-  button.addEventListener("click", async () => {
-    const lang = normalizeLang(button.dataset.lang);
-    if (!lang || lang === activeLang) return;
-    activeLang = lang;
-    saveTurboPrefs();
-    syncBrands();
-    try { await workspaceStorage?.flush?.(); } catch { /* Restart proceeds. */ }
-    session.dispose();
-    void start();
+  button.addEventListener("click", () => { void switchLang(button.dataset.lang); });
+});
+document.querySelector("#edition-select")?.addEventListener("change", event => {
+  void switchLang(event.target.value);
+});
+document.querySelectorAll("#mobile-bar button[data-key]").forEach(button => {
+  button.addEventListener("click", () => {
+    textarea.focus();
+    textarea.dispatchEvent(new KeyboardEvent("keydown", {
+      key: button.dataset.key, bubbles: true, cancelable: true,
+      ctrlKey: button.dataset.ctrl === "1", altKey: button.dataset.alt === "1",
+    }));
   });
 });
 syncBrands();

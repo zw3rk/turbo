@@ -23,6 +23,7 @@ import { checkTurboNativeEdits } from "./turbo_native_edit_browser_case.mjs";
 import { checkTurboSettings } from "./turbo_settings_browser_case.mjs";
 import { checkTurboSingle, checkTurboSingleFile } from "./turbo_single_browser_case.mjs";
 import { checkTurboReleaseSingle } from "./turbo_release_single_case.mjs";
+import { checkTurboCheckedMake } from "./turbo_checked_make_browser_case.mjs";
 
 const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const webRoot = resolve(root, "www");
@@ -620,6 +621,8 @@ async function uiSmoke(browser) {
     await checkTurboHelpDocks(browser, server.base);
     console.log("Turbo browser: About links and cleanup");
     await checkTurboLinks(browser, server.base);
+    console.log("Turbo browser: Checked-mode F9 Make, contract deep links, edition seeding");
+    await checkTurboCheckedMake(browser, server.base);
   } finally {
     await boundedClose(() => server.close(), "local HTTP server");
   }

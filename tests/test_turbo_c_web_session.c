@@ -487,51 +487,51 @@ int main(void) {
   start_and_check("", 0u);
   file = fopen("new.c", "rb");
   assert(file == NULL && errno == ENOENT);
-  assert(remove(turbo_c_web_seed_marker_) == 0);
+  turbo_c_web_seed_markers_remove_all_();
   check_branded();
   assert(remove("new.karda") == 0);
-  assert(remove(turbo_c_web_seed_marker_) == 0);
+  turbo_c_web_seed_markers_remove_all_();
   check_branded_extra(
       "TurboUplC", &sample_profile_uplcc_, &sample_language_uplcc_, "new.upc",
       "plutus_starts_at_or_after", "[[plutus::validator(spending)]]");
   assert(remove("new.upc") == 0);
-  assert(remove(turbo_c_web_seed_marker_) == 0);
+  turbo_c_web_seed_markers_remove_all_();
   check_branded_extra("TurboCardaQL", &sample_profile_cardaql_,
                       &sample_language_cardaql_, "new.upql",
                       "VALIDITY_STARTS_AT_OR_AFTER", "PAYS_PKH");
   assert(remove("new.upql") == 0);
-  assert(remove(turbo_c_web_seed_marker_) == 0);
+  turbo_c_web_seed_markers_remove_all_();
   check_branded_extra("TurboSPADA", &sample_profile_spada_,
                       &sample_language_spada_, "new.ada", "package Vesting is",
                       "Validator_Entry");
   assert(remove("new.ada") == 0);
-  assert(remove(turbo_c_web_seed_marker_) == 0);
+  turbo_c_web_seed_markers_remove_all_();
   check_branded_extra("TurboForthano", &sample_profile_forthano_,
                       &sample_language_forthano_, "new.4th",
                       "RECORD VESTING-DATUM", "ENTRY SPENDING VALIDATE");
   assert(remove("new.4th") == 0);
-  assert(remove(turbo_c_web_seed_marker_) == 0);
+  turbo_c_web_seed_markers_remove_all_();
   check_branded_extra("TurboLamAda", &sample_profile_lamada_,
                       &sample_language_lamada_, "new.lama",
                       "(define-validator vesting spending",
                       "define-record vesting-datum");
   assert(remove("new.lama") == 0);
-  assert(remove(turbo_c_web_seed_marker_) == 0);
+  turbo_c_web_seed_markers_remove_all_();
   check_branded_extra("TurboLinAda", &sample_profile_linada_,
                       &sample_language_linada_, "new.lina", "validator Vesting",
                       "starts_strictly_after");
   assert(remove("new.lina") == 0);
-  assert(remove(turbo_c_web_seed_marker_) == 0);
+  turbo_c_web_seed_markers_remove_all_();
   check_branded_extra("TurboAdaTalk", &sample_profile_adatalk_,
                       &sample_language_adatalk_, "new.atalk",
                       "Validator subclass: Vesting [", "startsStrictlyAfter");
   assert(remove("new.atalk") == 0);
-  assert(remove(turbo_c_web_seed_marker_) == 0);
+  turbo_c_web_seed_markers_remove_all_();
   check_branded_extra("TurboObjUplC", &sample_profile_objuplc_,
                       &sample_language_objuplc_, "new.m",
                       "@validator(spending) Vesting", "validityStartsAfter");
   assert(remove("new.m") == 0);
-  assert(remove(turbo_c_web_seed_marker_) == 0);
+  turbo_c_web_seed_markers_remove_all_();
   assert(chdir(old_cwd) == 0);
   assert(rmdir(temp_dir) == 0);
   return 0;

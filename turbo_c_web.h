@@ -11,6 +11,11 @@ uintptr_t turbo_c_start(int cols, int rows);
  * Unknown aliases return 0. flags: bit0 = --unchecked check mode. */
 uintptr_t turbo_c_start_ex(int cols, int rows, const char *lang,
                            unsigned flags);
+/* Like turbo_c_start_ex, but initial_file ("/workspace/<name>", already
+ * present in the FS) opens instead of the profile default file when
+ * valid; NULL/""/invalid/missing falls back to the default file. */
+uintptr_t turbo_c_start_ex2(int cols, int rows, const char *lang,
+                            unsigned flags, const char *initial_file);
 int turbo_c_get_check_mode(uintptr_t handle);
 /* Packed theme state: bits 0-1 scheme (0 cobalt, 1 amber, 2 emerald),
  * bit 2 CRT scanlines. -1 for an invalid handle. */

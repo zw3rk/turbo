@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import {
   CANON_VESTING_SOURCES, CabolEngineBridge, compileModel, createCabolToolHost,
-  defaultWorkerUrl, formatEngineDiagnostics, isSafeSameOriginRelativeUrl, langOfRequest, lexicalErrors, metricsFor,
+  defaultWorkerUrl, fallbackErrors, formatEngineDiagnostics, isSafeSameOriginRelativeUrl, langOfRequest, lexicalErrors, metricsFor,
   pollToolRequest, runModel, SAMPLE_SOURCES, sanitizeWorkerUrl, seedSourceFor, SHOOTOUT_METRICS, TOOL_LANGS,
   uplcFor,
 } from "../www/turbo/cabol_tools.js";
@@ -207,7 +207,7 @@ test("tool host: cost returns parseable metrics; run accepts after compile", asy
     id: 2, cli: "karda", verb: "cost", argv: ["karda", "cost", "/workspace/vesting.karda"],
     file: "/workspace/vesting.karda", out: null,
   }));
-  assert.match(mod.results[1].text, /flat_bytes=\d+ cpu=\d+ mem=\d+/);
+  assert.match(mod.results[1].text, /flat_bytes=~\d+ cpu=~\d+ mem=~\d+/);
   await host.handleRequest(JSON.stringify({
     id: 3, cli: "karda", verb: "run", argv: ["karda", "run", "/workspace/vesting.karda"],
     file: "/workspace/vesting.karda", out: null,
@@ -279,7 +279,7 @@ class FakeWorker {
 }
 
 test("fallback: no engine in Node keeps Phase A estimates with a status note", async () => {
-  const fs = new FakeFS({ "/workspace/new.karda": "validator: edited\n" });
+  const fs = new FakeFS({ "/workspace/new.karda": "validator: edited;\n" });
   const mod = fakeModule();
   const host = createCabolToolHost({ FS: fs, module: mod, handle: 1 });
   await host.handleRequest(JSON.stringify({
@@ -547,7 +547,7 @@ test("G13: seedSourceFor resolves vesting/escrow/minting/mint_policy for all 13 
 // --- M-1: persistent PROTOTYPE fallback visibility + lexical surfacing ----
 
 test("M-1: every no-engine fallback result carries [PROTOTYPE], suffix not duplicated", async () => {
-  const fs = new FakeFS({ "/workspace/new.karda": "validator: edited\n" });
+  const fs = new FakeFS({ "/workspace/new.karda": "validator: edited;\n" });
   const mod = fakeModule();
   const host = createCabolToolHost({ FS: fs, module: mod, handle: 1 });
   const req = id => JSON.stringify({
@@ -617,4 +617,71 @@ test("M-1: lexicalErrors accepts every shipped sample and canon source (13 langu
   }
   assert.ok(lexicalErrors("cabol", "").length > 0);
   assert.ok(lexicalErrors("uplc", 'const char*s = "unterminated;').length > 0);
+});
+
+test("M-1: garbage exits 1 with no live engine in all 13 languages (never quiet exit 0)", async () => {
+  for (const [lang, spec] of Object.entries(TOOL_LANGS)) {
+    // fallbackErrors unit level: rejected with the honest diagnostic.
+    const errs = fallbackErrors(lang, "garbage words not valid");
+    assert.ok(errs.length > 0, lang);
+    assert.match(errs[0].msg, /Live compiler engine unavailable/, lang);
+    // host level: compile + check + cost all deliver exit 1, write nothing.
+    const file = `/workspace/garbage${spec.ext}`;
+    const fs = new FakeFS({ [file]: "garbage words not valid" });
+    const mod = fakeModule();
+    const host = createCabolToolHost({ FS: fs, module: mod, handle: 1 });
+    for (const verb of ["compile", "check", "cost"]) {
+      await host.handleRequest(JSON.stringify({
+        id: 1, cli: lang, verb, argv: [spec.cli, verb, file],
+        file, out: `/workspace/garbage.uplc`,
+      }));
+    }
+    assert.equal(mod.results.length, 3, lang);
+    for (const r of mod.results) {
+      assert.equal(r.code, 1, `${lang}: ${r.text.slice(0, 120)}`);
+      assert.match(r.text, /Live compiler engine unavailable/, lang);
+      assert.match(r.text, /\[PROTOTYPE\]/, lang);
+    }
+    assert.equal(fs.files.has("/workspace/garbage.uplc"), false, lang);
+  }
+});
+
+test("M-1: fallbackErrors accepts every shipped sample and canon source (13 languages)", () => {
+  for (const [lang, templates] of Object.entries(SAMPLE_SOURCES)) {
+    for (const [name, source] of Object.entries(templates)) {
+      assert.deepEqual(fallbackErrors(lang, source), [], `${lang}/${name}`);
+    }
+  }
+  for (const [lang, source] of Object.entries(CANON_VESTING_SOURCES)) {
+    assert.deepEqual(fallbackErrors(lang, source), [], `canon ${lang}`);
+  }
+});
+
+test("M-1: [PROTOTYPE] rides the final status line and fallback metrics carry ~", async () => {
+  const fs = new FakeFS({ "/workspace/new.karda": "validator: edited;\n" });
+  const mod = fakeModule();
+  const host = createCabolToolHost({ FS: fs, module: mod, handle: 1 });
+  await host.handleRequest(JSON.stringify({
+    id: 1, cli: "karda", verb: "compile", argv: ["karda", "compile", "/workspace/new.karda"],
+    file: "/workspace/new.karda", out: "/workspace/new.uplc",
+  }));
+  assert.equal(mod.results[0].code, 0);
+  const compileLines = mod.results[0].text.trimEnd().split("\n");
+  assert.match(compileLines.at(-1), /\[PROTOTYPE\]$/, "final compile line carries [PROTOTYPE]");
+  assert.match(mod.results[0].text, /~\d[\d,]* B Flat/, "fallback Flat metric prefixed ~");
+  await host.handleRequest(JSON.stringify({
+    id: 2, cli: "karda", verb: "cost", argv: ["karda", "cost", "/workspace/new.karda"],
+    file: "/workspace/new.karda", out: null,
+  }));
+  assert.equal(mod.results[1].code, 0);
+  const costLines = mod.results[1].text.trimEnd().split("\n");
+  assert.match(costLines.at(-1), /\[PROTOTYPE\]$/, "final cost line carries [PROTOTYPE]");
+  assert.match(mod.results[1].text, /flat_bytes=~\d+ cpu=~\d+ mem=~\d+/, "fallback cost metrics prefixed ~");
+  // runModel fallback metrics likewise (~cpu/~mem/~fee).
+  const made = compileModel(
+    { cli: "karda", verb: "compile", argv: ["karda", "compile", "/workspace/new.karda"], file: "/workspace/new.karda", out: "/workspace/new.uplc" },
+    "validator: edited;\n");
+  const ran = runModel({ file: "/workspace/new.karda" }, made);
+  assert.match(ran.log.join("\n"), /cpu ~[\d,]+   mem ~[\d,]+/);
+  assert.match(ran.log.join("\n"), /fee score  ~[\d,]+ lovelace/);
 });

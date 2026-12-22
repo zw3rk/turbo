@@ -103,7 +103,12 @@ window.__runJobs = async (jobs, workerUrl) => {
       rec.pingOk = ping.ok === true;
       for (const step of job.steps) {
         const r = await rpc(w, 'compile', {
-          lang: step.lang, source: step.source, optLevel: 3, unchecked: !!step.unchecked,
+          // Genuine unchecked: the engine's canonical form is the
+          // string list ["all"] (--unchecked=all). A bare boolean
+          // true was silently dropped by str_list_field and the
+          // "unchecked" cases compiled as checked (same Flat bytes).
+          lang: step.lang, source: step.source, optLevel: 3,
+          unchecked: step.unchecked ? ["all"] : [],
         });
         rec.steps.push({ name: step.name, kind: step.kind, ...summarize(r) });
       }
@@ -171,12 +176,28 @@ for (const [lang, templates] of Object.entries(SAMPLE_SOURCES)) {
   if (BROKEN[lang]) {
     steps.push({ name: "broken", kind: "broken", lang, source: BROKEN[lang], unchecked: false });
   }
+  // M-1 live-engine form: arbitrary garbage must fail with a real
+  // located diagnostic (worker-level exit 1), never compile.
+  steps.push({ name: "garbage", kind: "broken", lang, source: "garbage words not valid", unchecked: false });
   if (lang === "cabol") {
     // Second F9 after an edit: valid -> broken -> valid again in one worker.
     const vesting = CANON_VESTING_SOURCES.cabol;
     steps.push({ name: "edit-retry", kind: "compile", lang, source: vesting + "\n      * edited comment\n", unchecked: false });
   }
   jobs.push({ label: lang, steps });
+}
+// M-3 fresh-worker stress: obj-uplC `auction` as the FIRST compile on
+// 10 further fresh workers (alternating checked/unchecked), so a
+// ~1/15 intermittent first-compile BE-INTERNAL cannot hide.
+{
+  const auctionSource = SAMPLE_SOURCES.objuplc.auction;
+  for (let i = 1; i <= 10; i++) {
+    const unchecked = i % 2 === 0;
+    jobs.push({
+      label: `objuplc-auction-fresh-${i}`,
+      steps: [{ name: `auction${unchecked ? "-unchecked" : "-checked"}`, kind: "compile", lang: "objuplc", source: auctionSource, unchecked }],
+    });
+  }
 }
 const compileCount = jobs.reduce((n, j) => n + j.steps.filter(s => s.kind === "compile").length, 0);
 console.log(`jobs: ${jobs.length} fresh workers, ${compileCount} valid compiles, ${Object.keys(BROKEN).length} broken-source compiles`);
@@ -230,7 +251,7 @@ try {
           step.ok === true && step.hasUplc && !step.beInternal,
           JSON.stringify(step).slice(0, 300));
       } else {
-        check(`${job.label}/broken: exit-1 form (ok=false, located error, not BE-INTERNAL)`,
+        check(`${job.label}/${step.name}: exit-1 form (ok=false, located error, not BE-INTERNAL)`,
           step.ok === false && step.hasLocatedError && step.errorCodes.length > 0 && !step.beInternal,
           JSON.stringify(step).slice(0, 300));
       }
@@ -242,6 +263,24 @@ try {
   check("objuplc/auction: first compile on fresh worker passes (checked + unchecked)",
     auctionSteps.length === 2 && auctionSteps.every(s => s.ok && !s.beInternal),
     JSON.stringify(auctionSteps).slice(0, 300));
+  // Genuine unchecked: --unchecked=all changes the emitted program
+  // (checked auction Flat 1918 B vs unchecked 1466 B measured); equal
+  // Flat bytes would mean the unchecked flag was dropped again.
+  const auctionChecked = auctionSteps.find(s => s.name.endsWith("-checked"));
+  const auctionUnchecked = auctionSteps.find(s => s.name.endsWith("-unchecked"));
+  check("objuplc/auction: unchecked genuinely differs from checked (Flat bytes)",
+    !!auctionChecked && !!auctionUnchecked
+      && auctionChecked.flatBytes !== auctionUnchecked.flatBytes
+      && auctionChecked.flatBytes > 0 && auctionUnchecked.flatBytes > 0,
+    JSON.stringify({ checked: auctionChecked?.flatBytes, unchecked: auctionUnchecked?.flatBytes }));
+  // M-3 stress: 10 further fresh workers, auction first-compile each.
+  const stressJobs = result.jobs.filter(j => j.label.startsWith("objuplc-auction-fresh-"));
+  const stressSteps = stressJobs.flatMap(j => (j.steps || []).map(s => ({ job: j.label, ...s })));
+  check("objuplc/auction: 10x fresh-worker first-compiles pass, 0 BE-INTERNAL",
+    stressJobs.length === 10 && stressSteps.length === 10
+      && stressJobs.every(j => j.pingOk === true && !j.fatal)
+      && stressSteps.every(s => s.ok && s.hasUplc && !s.beInternal),
+    JSON.stringify(stressSteps).slice(0, 500));
   console.log(failures === 0
     ? `\nALL PASS: ${validTotal}/${validTotal} fresh-worker compiles, 0 BE-INTERNAL, 0 EvalError`
     : `\n${failures} FAILURE(S)`);

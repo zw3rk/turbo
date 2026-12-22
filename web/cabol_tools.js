@@ -601,13 +601,59 @@ export function lexicalErrors(lang, source) {
   }
   return [];
 }
+// Structural form for the no-live-engine fallback (M-1): lexical
+// balance alone let arbitrary garbage ("garbage words not valid")
+// compile to exit 0 in every language while the engine was down.
+// A fallback buffer is therefore accepted only when it is a known
+// shipped sample (exact trimmed match) or carries the language's
+// defining structural markers below; anything else fails closed
+// with "Live compiler engine unavailable" instead of a fake success.
+const STRUCTURAL_FORM = {
+  cabol: [/IDENTIFICATION\s+DIVISION\.|CONTRACT-ID\.|PROCEDURE\s+DIVISION\.|END\s+CONTRACT\b/i],
+  pascard: [/\b(?:program|unit)\s+[A-Za-z_][\w]*\s*;/, /\bbegin\b/i],
+  adabasic: [/\bCONTRACT\s+\w+|\bVALIDATOR\s+\w+|\bFUNCTION\b[^\n]*\bAS\b/i],
+  cardalog: [/:-/],
+  karda: [/^\s*[A-Za-z_][\w.]*\s*:/m],
+  cardaql: [/\bTARGET\s+CARDANO_UPLC_V3\s*;|\bCREATE\s+(?:TYPE|VARIANT|VALIDATOR)\b/i],
+  uplc: [/#pragma\s+target\b|typedef\s+struct\b|\[\[plutus::validator\(/],
+  spada: [/\bpackage\s+\w+\s+is\b/i],
+  forthano: [/^:\s+\S+/m],
+  lamada: [/\(module\b|define-validator\b/],
+  linada: [/\bvalidator\s+[A-Za-z_][\w]*\s*\{/],
+  adatalk: [/Validator\s+subclass:/],
+  objuplc: [/@validator\s*\(|@implementation\b|@record\b|@variant\b/],
+};
+export function hasStructuralForm(lang, source) {
+  const src = String(source);
+  if (lang === "karda") {
+    // K assignments are `name: expr;` — a bare word salad has neither
+    // the colon-led assignment nor the semicolon terminator.
+    return /^\s*[A-Za-z_][\w.]*\s*:/m.test(src) && src.includes(";");
+  }
+  const specs = STRUCTURAL_FORM[lang] || [];
+  return specs.length > 0 && specs.every(re => re.test(src));
+}
+function isKnownSample(lang, source) {
+  const text = String(source).trim();
+  if (!text) return false;
+  if (CANON_VESTING[lang] && text === CANON_VESTING[lang].trim()) return true;
+  return Object.values(SAMPLE_SOURCES[lang] || {}).some(s => typeof s === "string" && text === s.trim());
+}
+export function fallbackErrors(lang, source) {
+  const lex = lexicalErrors(lang, source);
+  if (lex.length) return lex;
+  if (!isKnownSample(lang, source) && !hasStructuralForm(lang, source)) {
+    return [{ line: 1, msg: "unrecognized source form — Live compiler engine unavailable; cannot validate or compile arbitrary buffer (prototype model) [PROTOTYPE]" }];
+  }
+  return [];
+}
 export function compileModel(req, source) {
   const lang = langOfRequest(req), template = templateOfRequest(req), mode = modeOfRequest(req);
   const file = String(req?.file || "contract"), L = TOOL_LANGS[lang];
   const slug = slugOf(file);
   const out = typeof req?.out === "string" && req.out ? req.out : `${slug}.uplc`;
   const cmd = Array.isArray(req?.argv) && req.argv.length ? req.argv.join(" ") : `${L.cli} compile ${file} -o ${out}`;
-  const errors = lexicalErrors(lang, source);
+  const errors = fallbackErrors(lang, source);
   if (errors.length) {
     return { ok: false, lang, template, mode, file, out, cmd, errors,
       log: [`$ ${cmd}`, ...errors.map(e => `${file}:${e.line}: error: ${e.msg}`), `${errors.length} error(s). No .uplc written.`] };
@@ -619,7 +665,7 @@ export function compileModel(req, source) {
     metrics: m, uplc: u,
     log: [`$ ${cmd}`,
       `  parse \u25b8 check \u25b8 optimise \u25b8 UPLC  (Plutus V3 \u00b7 PV11)${mode === "unchecked" ? "  \u00b7 ledger-trust" : ""}`,
-      `  ${out}  ${fmt(m.flat)} B Flat  \u2713 < 16 KiB`,
+      `  ${out}  ~${fmt(m.flat)} B Flat  \u2713 < 16 KiB`,
       `  ${out}.map  source map written`,
       m.estimate ? "Success: 0 errors. (edited buffer: size and budget are estimates)"
         : `Success: 0 errors, 0 warnings.  [${L.edition}]`] };
@@ -635,8 +681,8 @@ export function runModel(req, made) {
   const m = made.metrics;
   return { ok: true, cmd, scenario: scen, metrics: m,
     log: [`$ ${cmd}`, `  result     (con unit ())   ACCEPT  [${scen}]`,
-      `  ExBudget   cpu ${fmt(m.cpu)}   mem ${fmt(m.mem)}`,
-      `  fee score  ${fmt(m.fee)} lovelace  (44\u00b7B + 0.0577\u00b7mem + 0.0000721\u00b7cpu)${m.estimate ? "  ~estimate" : ""}`] };
+      `  ExBudget   cpu ~${fmt(m.cpu)}   mem ~${fmt(m.mem)}`,
+      `  fee score  ~${fmt(m.fee)} lovelace  (44\u00b7B + 0.0577\u00b7mem + 0.0000721\u00b7cpu)${m.estimate ? "  ~estimate" : ""}`] };
 }
 function readU8Text(host, path) {
   const data = host.FS.readFile(path, { encoding: "utf8" });
@@ -685,7 +731,15 @@ export function createCabolToolHost({
   const fallbackLog = log => {
     const rawReason = fallbackReason || bridge.lastError || "no live engine bundle";
     const reason = String(rawReason).replace(/[;,\s]*prototype model \(estimates\)\.?\s*$/i, "");
-    return [`  [PROTOTYPE] live CABOL engine unavailable (${reason}); prototype model (estimates).`, ...log];
+    const lines = [...log];
+    // M-1: the marker also rides the FINAL status line (Success:/cost/
+    // check result), so it stays visible after the log scrolls — a
+    // first-line-only marker scrolls off-screen and reads as a real
+    // measured result.
+    if (lines.length && !lines[lines.length - 1].includes("[PROTOTYPE]")) {
+      lines[lines.length - 1] += "  [PROTOTYPE]";
+    }
+    return [`  [PROTOTYPE] live CABOL engine unavailable (${reason}); prototype model (estimates).`, ...lines];
   };
   const engineOpts = req => ({
     optLevel: optLevelOfRequest(req), unchecked: uncheckedOfRequest(req),
@@ -843,7 +897,7 @@ export function createCabolToolHost({
           return deliver(host, id, 1,
             fallbackLog([`$ ${cmd}`, `${file}:1: error: empty source — nothing to check`, "1 error(s)."]).join("\n") + "\n");
         }
-        const lex = lexicalErrors(lang, source);
+        const lex = fallbackErrors(lang, source);
         if (lex.length) {
           clearMetrics(host);
           return deliver(host, id, 1,
@@ -907,7 +961,7 @@ export function createCabolToolHost({
               `flat_bytes=${live.metrics.flat} cpu=${live.metrics.cpu} mem=${live.metrics.mem}\n`);
           }
         }
-        const lex = lexicalErrors(lang, source);
+        const lex = fallbackErrors(lang, source);
         if (lex.length) {
           clearMetrics(host);
           return deliver(host, id, 1,
@@ -915,7 +969,8 @@ export function createCabolToolHost({
         }
         const m = metricsFor({ lang, template: templateOfRequest(req), source, mode: modeOfRequest(req) });
         setMetrics(host, m);
-        return deliver(host, id, 0, `[ESTIMATE] prototype model\nflat_bytes=${m.flat} cpu=${m.cpu} mem=${m.mem}\n`);
+        return deliver(host, id, 0,
+          fallbackLog([`$ cost ${file}`, `flat_bytes=~${m.flat} cpu=~${m.cpu} mem=~${m.mem}`]).join("\n") + "\n");
       }
       if (verb === "export") {
         const source = readU8Text(host, file);

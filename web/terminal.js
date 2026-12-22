@@ -60,14 +60,14 @@ const EDITION_ALIASES = {
   adabasic: "adabasic", abas: "adabasic", turboadabasic: "adabasic",
   cardalog: "cardalog", clog: "cardalog", turbocardalog: "cardalog",
   karda: "karda", turbokarda: "karda",
-  uplc: "uplc", uplcc: "uplc", upc: "uplc", turboulplc: "uplc",
+  uplc: "uplc", uplcc: "uplc", upc: "uplc", turbouplc: "uplc", turboulplc: "uplc",
   cardaql: "cardaql", upql: "cardaql", turbocardaql: "cardaql",
   spada: "spada", ada: "spada", turbospada: "spada",
   forthano: "forthano", "4th": "forthano", turboforthano: "forthano",
   lamada: "lamada", lama: "lamada", turbolamada: "lamada",
   linada: "linada", lina: "linada", turbolinada: "linada",
   adatalk: "adatalk", atalk: "adatalk", turboadatalk: "adatalk",
-  objuplc: "objuplc", "obj-uplc": "objuplc", turboobjuplc: "objuplc",
+  objuplc: "objuplc", "obj-uplc": "objuplc", obj_uplc: "objuplc", turboobjuplc: "objuplc",
 };
 function normalizeLang(value) {
   if (typeof value !== "string") return null;
@@ -120,7 +120,8 @@ let activeLang = testMode ? "c"
     || normalizeLang(turboPrefs.activeLang) || "cabol";
 pendingContractFile = sanitizeContractParam(
   new URLSearchParams(location.search).get("contract"), activeLang);
-let checkUnchecked = turboPrefs.checkMode === "unchecked";
+let checkUnchecked = new URLSearchParams(location.search).get("mode") === "unchecked"
+  || turboPrefs.checkMode === "unchecked";
 let turboTheme = normalizeThemeId(turboPrefs.theme) || "cobalt";
 let themeState = -1;
 const THEME_NAMES = ["cobalt", "amber", "emerald"];
@@ -396,7 +397,7 @@ async function exportBundleFromButton() {
     const meta = readMeta();
     let name = meta?.active ? meta.active.split("/").pop() : null;
     if (!name) {
-      const names = module.FS.readdir("/workspace").filter(n => /\.(cabol|pascard|abas|clog|karda|upc|upql|ada|4th|lama|lina|atalk)$/.test(n));
+      const names = module.FS.readdir("/workspace").filter(n => /\.(cabol|pascard|abas|clog|karda|upc|upql|ada|4th|lama|lina|atalk|m)$/.test(n));
       name = names[0];
     }
     if (!name) { report("Bundle export: no contract file in /workspace yet."); return; }

@@ -1220,7 +1220,7 @@ int main(int argc, char **argv) {
       {"TurboAdaTalk", "TurboAdaTalk", "atalk", "ADATALK", "ADATALKFLAGS",
        "ADATALK_LSP", "run", "ADATALK_DAP", "adatalk"},
       {"TurboObjUplC", "TurboObjUplC", "m", "OBJUPLC", "OBJUPLCFLAGS",
-       "OBJUPLC_LSP", "run", "OBJUPLC_DAP", "objuplc"}};
+       "OBJUPLC_LSP", "run", "OBJUPLC_DAP", "obj-uplc"}};
   char path[] = "/tmp/timui-cabol-open-XXXXXX";
   int fd, sink;
   unsigned i;

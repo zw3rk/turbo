@@ -88,7 +88,7 @@ Compiler binaries and flags are env-overridable: `CABOL`/`CABOLFLAGS`
 **LSP / DAP (CABOL v0.9.0).** All thirteen languages share the unified
 `cabol-lsp` server (`lsp_server_bin = "cabol-lsp"`), with language ids
 `cabol`, `pascard`, `adabasic`, `cardalog`, `karda`, `uplc`, `cardaql`, `spada`,
-`forthano`, `lamada`, `linada`, `adatalk`, and `objuplc`
+`forthano`, `lamada`, `linada`, `adatalk`, and `obj-uplc`
 matching the server's frontend dispatch. Resolution is per-language env first
 (`CABOL_LSP`, `PASCARD_LSP`, `ADABASIC_LSP`, `CARDALOG_LSP`, `KARDA_LSP`,
 `UPLC_LSP`, `CARDAQL_LSP`, `SPADA_LSP`, `FORTHANO_LSP`, `LAMADA_LSP`,

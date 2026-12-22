@@ -3158,7 +3158,7 @@ static const SampleLanguageProfile sample_language_adatalk_ =
 
 static const SampleLanguageProfile sample_language_objuplc_ =
     SAMPLE_LANG_PROFILE_(
-        "Obj-uplC", "objuplc", "cabol-lsp", "OBJUPLC", "objuplc",
+        "Obj-uplC", "obj-uplc", "cabol-lsp", "OBJUPLC", "objuplc",
         "OBJUPLCFLAGS", NULL, sample_objuplc_extensions_,
         sample_objuplc_aliases_, sample_intel_is_ident_start_,
         sample_intel_is_ident_char_, sample_syntax_objuplc_,

@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Copyright 2026 Moritz Angermann <moritz@zw3rk.com>, zw3rk pte. ltd. */
 //
-// Live-engine Node smoke test: loads the REAL unified 5-language CABOL
+// Live-engine Node smoke test: loads the REAL unified 13-language CABOL
 // browser bundle (cabol_browser_worker.bc.js) into the turbo web tool
-// host (web/cabol_tools.js) and verifies, for cabol / pascard /
-// adabasic / cardalog / karda: compile writes real .uplc + .uplc.map
+// host (web/cabol_tools.js) and verifies, for all thirteen languages
+// (cabol / pascard / adabasic / cardalog / karda / uplc / cardaql /
+// spada / forthano / lamada / linada / adatalk / objuplc): compile
+// writes real .uplc + .uplc.map
 // with live metrics (estimate=0, flat/cpu/mem > 0), run/eval returns a
 // verdict with cpu/mem > 0, check is ok on valid source and produces
 // located diagnostics on invalid source, and test runs inline tests.
@@ -21,7 +23,7 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createCabolToolHost } from "../web/cabol_tools.js";
+import { CANON_VESTING_SOURCES, SAMPLE_SOURCES, createCabolToolHost } from "../web/cabol_tools.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -186,9 +188,135 @@ property(enough_paid, [lovelace:int(40, 500)]) :- set(beneficiary, 0x${BENC}), e
 /test[underpaid_rejects;set[beneficiary;0x${BENK}];set[lovelace;0];expect[reject]]
 /prop[enough_paid;lovelace:int(40,500);set[beneficiary;0x${BENK}];expect[accept]]
 `,
+  uplc: `#pragma test "positive redeemer accepts": SET redeemer = 7; EXPECT ACCEPT
+#pragma test "zero redeemer rejects": SET redeemer = 0; EXPECT REJECT
+`,
+  cardaql: `-- @test 'after deadline accepts'
+-- @set beneficiary = 0x${BENP}
+-- @set signatory = 0x${BENP}
+-- @set deadline = 1000
+-- @set validity-lower = 2000
+-- @expect accept
+-- @end
+-- @test 'before deadline rejects'
+-- @set beneficiary = 0x${BENP}
+-- @set signatory = 0x${BENP}
+-- @set deadline = 1000
+-- @set validity-lower = 500
+-- @expect reject
+-- @end
+`,
+  spada: `-- @test 'after deadline accepts'
+-- @set beneficiary = 0x${BENP}
+-- @set signatory = 0x${BENP}
+-- @set deadline = 1000
+-- @set validity-lower = 2000
+-- @expect accept
+-- @end
+-- @test 'before deadline rejects'
+-- @set beneficiary = 0x${BENP}
+-- @set signatory = 0x${BENP}
+-- @set deadline = 1000
+-- @set validity-lower = 500
+-- @expect reject
+-- @end
+`,
+  forthano: `\\ @test 'after deadline accepts'
+\\ @set beneficiary = 0x${BENP}
+\\ @set signatory = 0x${BENP}
+\\ @set deadline = 1000
+\\ @set validity-lower = 2000
+\\ @expect accept
+\\ @end
+\\ @test 'before deadline rejects'
+\\ @set beneficiary = 0x${BENP}
+\\ @set signatory = 0x${BENP}
+\\ @set deadline = 1000
+\\ @set validity-lower = 500
+\\ @expect reject
+\\ @end
+`,
+  lamada: `; @test 'after deadline accepts'
+; @set beneficiary = 0x${BENP}
+; @set signatory = 0x${BENP}
+; @set deadline = 1000
+; @set validity-lower = 2000
+; @expect accept
+; @end
+; @test 'before deadline rejects'
+; @set beneficiary = 0x${BENP}
+; @set signatory = 0x${BENP}
+; @set deadline = 1000
+; @set validity-lower = 500
+; @expect reject
+; @end
+`,
+  linada: `// @test 'after deadline accepts'
+// @set beneficiary = 0x${BENP}
+// @set signatory = 0x${BENP}
+// @set deadline = 1000
+// @set validity-lower = 2000
+// @expect accept
+// @end
+// @test 'before deadline rejects'
+// @set beneficiary = 0x${BENP}
+// @set signatory = 0x${BENP}
+// @set deadline = 1000
+// @set validity-lower = 500
+// @expect reject
+// @end
+`,
+  adatalk: `" @test 'after deadline accepts' "
+" @set beneficiary = 0x${BENP} "
+" @set signatory = 0x${BENP} "
+" @set deadline = 1000 "
+" @set validity-lower = 2000 "
+" @expect accept "
+" @end "
+" @test 'before deadline rejects' "
+" @set beneficiary = 0x${BENP} "
+" @set signatory = 0x${BENP} "
+" @set deadline = 1000 "
+" @set validity-lower = 500 "
+" @expect reject "
+" @end "
+`,
+  objuplc: `// @test 'after deadline accepts'
+// @set beneficiary = 0x${BENP}
+// @set signatory = 0x${BENP}
+// @set deadline = 1000
+// @set validity-lower = 2000
+// @expect accept
+// @end
+// @test 'before deadline rejects'
+// @set beneficiary = 0x${BENP}
+// @set signatory = 0x${BENP}
+// @set deadline = 1000
+// @set validity-lower = 500
+// @expect reject
+// @end
+`,
 };
 
-const EXT = { cabol: ".cabol", pascard: ".pascard", adabasic: ".abas", cardalog: ".clog", karda: ".karda" };
+// The eight later languages seed from the canon/sample vesting sources
+// shipped in web/cabol_tools.js (the same texts cabol.dev embeds).
+Object.assign(CONTRACTS, {
+  uplc: `[[plutus::validator(spending)]]
+bool positive_redeemer(const ScriptContext *ctx, data_t datum, plutus_int_t redeemer) {
+    return redeemer > 0;
+}
+`,
+  cardaql: CANON_VESTING_SOURCES.cardaql,
+  spada: CANON_VESTING_SOURCES.spada,
+  forthano: CANON_VESTING_SOURCES.forthano,
+  lamada: CANON_VESTING_SOURCES.lamada,
+  linada: SAMPLE_SOURCES.linada.vesting,
+  adatalk: CANON_VESTING_SOURCES.adatalk,
+  objuplc: SAMPLE_SOURCES.objuplc.vesting,
+});
+
+const EXT = { cabol: ".cabol", pascard: ".pascard", adabasic: ".abas", cardalog: ".clog", karda: ".karda", uplc: ".upc", cardaql: ".upql", spada: ".ada", forthano: ".4th", lamada: ".lama", linada: ".lina", adatalk: ".atalk", objuplc: ".m" };
+const ALL_LANGS = ["cabol", "pascard", "adabasic", "cardalog", "karda", "uplc", "cardaql", "spada", "forthano", "lamada", "linada", "adatalk", "objuplc"];
 const INVALID = "this is not valid source @@@";
 
 class FakeFS {
@@ -214,7 +342,7 @@ function check(label, cond, detail = "") {
   if (!cond) failures++;
 }
 
-for (const lang of ["cabol", "pascard", "adabasic", "cardalog", "karda"]) {
+for (const lang of ALL_LANGS) {
   console.log(`${lang}:`);
   const file = `/workspace/contract${EXT[lang]}`;
   const uplcPath = `/workspace/contract.uplc`;
@@ -248,8 +376,10 @@ for (const lang of ["cabol", "pascard", "adabasic", "cardalog", "karda"]) {
 
   fs.files.set(file, INVALID);
   await req(4, "check");
+  // Wave P0 diagnostic format: "file:line:col: error [CODE] message"
+  // (located span + bracketed code, no colon after the severity word).
   check("check(invalid) located diagnostics, exit 1",
-    mod.results[3]?.code === 1 && /:\d+:\d+: (error|warning):/.test(mod.results[3]?.text || ""),
+    mod.results[3]?.code === 1 && /:\d+:\d+: (error|warning)(:|\s*\[)/.test(mod.results[3]?.text || ""),
     mod.results[3]?.text);
 
   fs.files.set(file, CONTRACTS[lang] + INLINE_TESTS[lang]);
@@ -364,4 +494,4 @@ for (const [name, crypto] of Object.entries(CRYPTO_PROGRAMS)) {
 }
 
 if (failures) { console.log(`\nFAIL: ${failures} live-engine check(s) failed`); process.exit(1); }
-console.log("\nPASS: live 5-language CABOL engine verified through web/cabol_tools.js (compile/run/check/test) + PV11 crypto (Sha2_256/Blake2b_256/Ed25519/secp256k1/BLS12-381)");
+console.log("\nPASS: live 13-language CABOL engine verified through web/cabol_tools.js (compile/run/check/test) + PV11 crypto (Sha2_256/Blake2b_256/Ed25519/secp256k1/BLS12-381)");

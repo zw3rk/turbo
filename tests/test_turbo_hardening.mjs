@@ -514,7 +514,7 @@ test("G13: terminal seeds escrow/minting deep links for all 13 languages", () =>
   }
 });
 
-test("G24: new-four brand accents match cabol.dev", () => {
+test("G24: new-five brand accents match cabol.dev", () => {
   const html = readFileSync(join(root, "web", "index.html"), "utf8");
   for (const [lang, accent] of [
     ["forthano", "#ffb300"], ["lamada", "#1e88e5"],

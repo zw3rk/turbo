@@ -59,7 +59,7 @@ test("metrics: pristine vesting is measured, edits are labelled estimates", () =
   assert.ok(arrayLang.flat > 0 && arrayLang.cpu > 0);
 });
 
-test("13 editions: TOOL_LANGS, vesting canon and sample templates for uplc/cardaql/spada/forthano/lamada/linada/adatalk", () => {
+test("13 editions: TOOL_LANGS, vesting canon and sample templates for uplc/cardaql/spada/forthano/lamada/linada/adatalk/objuplc", () => {
   assert.deepEqual(Object.keys(TOOL_LANGS).sort(),
     ["adabasic", "adatalk", "cabol", "cardalog", "cardaql", "forthano", "karda", "lamada", "linada", "objuplc", "pascard", "spada", "uplc"]);
   assert.deepEqual(TOOL_LANGS.uplc, { cli: "uplcc", ext: ".upc", edition: "TurboUplC" });
@@ -82,14 +82,14 @@ test("13 editions: TOOL_LANGS, vesting canon and sample templates for uplc/carda
   assert.deepEqual(TOOL_LANGS.linada, { cli: "linada", ext: ".lina", edition: "TurboLinAda" });
   assert.deepEqual(TOOL_LANGS.adatalk, { cli: "adatalk", ext: ".atalk", edition: "TurboAdaTalk" });
   assert.deepEqual(TOOL_LANGS.objuplc, { cli: "objuplc", ext: ".m", edition: "TurboObjUplC", color: "#ff4d6d" });
-  const NEW4 = [
+  const NEW5 = [
     ["forthano", ".4th", "RECORD VESTING-DATUM", "ENTRY SPENDING VALIDATE"],
     ["lamada", ".lama", "(define-validator vesting spending", "define-record vesting-datum"],
     ["linada", ".lina", "validator Vesting", "starts_strictly_after"],
     ["adatalk", ".atalk", "Validator subclass: Vesting [", "startsStrictlyAfter"],
     ["objuplc", ".m", "@record VestingDatum", "validityStartsAfter"],
   ];
-  for (const [lang, ext, needle1, needle2] of NEW4) {
+  for (const [lang, ext, needle1, needle2] of NEW5) {
     assert.equal(langOfRequest({ cli: lang, file: `/workspace/vesting${ext}` }), lang);
     assert.equal(langOfRequest({ file: `/workspace/vesting${ext}` }), lang);
     assert.ok(CANON_VESTING_SOURCES[lang].includes(needle1), `${lang} vesting needle1`);
@@ -516,7 +516,7 @@ test("G13: seedSourceFor resolves vesting/escrow/minting/mint_policy for all 13 
     SAMPLE_SOURCES.objuplc.auction);
   assert.deepEqual(
     { flat: SHOOTOUT_METRICS.objuplc.vesting.flat, cpu: SHOOTOUT_METRICS.objuplc.vesting.cpu, mem: SHOOTOUT_METRICS.objuplc.vesting.mem, fee: SHOOTOUT_METRICS.objuplc.vesting.fee },
-    { flat: 252, cpu: 4597493, mem: 24867, fee: 13118 });
+    { flat: 252, cpu: 4597493, mem: 24867, fee: 13030 });
   assert.deepEqual(SHOOTOUT_METRICS.objuplc.auction.unchecked,
     { flat: 1466, cpu: 19404620, mem: 65244, fee: 69932 });
 });

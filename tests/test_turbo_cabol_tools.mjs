@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import {
   CANON_VESTING_SOURCES, CabolEngineBridge, compileModel, createCabolToolHost,
-  defaultWorkerUrl, formatEngineDiagnostics, isSafeSameOriginRelativeUrl, langOfRequest, metricsFor,
+  defaultWorkerUrl, formatEngineDiagnostics, isSafeSameOriginRelativeUrl, langOfRequest, lexicalErrors, metricsFor,
   pollToolRequest, runModel, SAMPLE_SOURCES, sanitizeWorkerUrl, seedSourceFor, SHOOTOUT_METRICS, TOOL_LANGS,
   uplcFor,
 } from "../www/turbo/cabol_tools.js";
@@ -342,7 +342,8 @@ test("live direct engine: compile failure formats located diagnostics, writes no
   assert.equal(mod.results[0].code, 1);
   assert.match(mod.results[0].text, /bad\.cabol:3:7: error \[E_BAD\] bad syntax/);
   assert.equal(fs.files.has("/workspace/bad.uplc"), false);
-  assert.equal(mod.metrics.length, 0);
+  // L-4: stale metrics are cleared (zeroed), not left on screen.
+  assert.deepEqual(mod.metrics.at(-1), { flat: 0, cpu: 0, mem: 0, estimate: 0 });
 });
 
 test("live engine BE-INTERNAL falls back to the measured model with metrics", async () => {
@@ -541,4 +542,79 @@ test("G13: seedSourceFor resolves vesting/escrow/minting/mint_policy for all 13 
     { flat: 252, cpu: 4597493, mem: 24867, fee: 13030 });
   assert.deepEqual(SHOOTOUT_METRICS.objuplc.auction.unchecked,
     { flat: 1466, cpu: 19404620, mem: 65244, fee: 69932 });
+});
+
+// --- M-1: persistent PROTOTYPE fallback visibility + lexical surfacing ----
+
+test("M-1: every no-engine fallback result carries [PROTOTYPE], suffix not duplicated", async () => {
+  const fs = new FakeFS({ "/workspace/new.karda": "validator: edited\n" });
+  const mod = fakeModule();
+  const host = createCabolToolHost({ FS: fs, module: mod, handle: 1 });
+  const req = id => JSON.stringify({
+    id, cli: "karda", verb: "compile", argv: ["karda", "compile", "/workspace/new.karda"],
+    file: "/workspace/new.karda", out: "/workspace/new.uplc",
+  });
+  await host.handleRequest(req(1));
+  await host.handleRequest(req(2));
+  for (const r of mod.results) {
+    assert.equal(r.code, 0);
+    assert.match(r.text, /\[PROTOTYPE\] live CABOL engine unavailable/);
+    assert.equal((r.text.match(/prototype model \(estimates\)/g) || []).length, 1);
+    assert.doesNotMatch(r.text, /prototype model \(estimates\).*prototype model \(estimates\)/);
+  }
+});
+
+test("M-1: BE-INTERNAL fallback reason has no duplicated prototype suffix", async () => {
+  const fs = new FakeFS({ "/workspace/new.cabol": CANON_VESTING_SOURCES.cabol });
+  const mod = fakeModule();
+  const host = createCabolToolHost({ FS: fs, module: mod, handle: 3, engine: mockEngine({ failInternal: true }) });
+  const req = id => JSON.stringify({
+    id, cli: "cabol", verb: "compile", argv: ["cabol", "compile", "/workspace/new.cabol"],
+    file: "/workspace/new.cabol", out: "/workspace/new.uplc",
+  });
+  await host.handleRequest(req(1));
+  await host.handleRequest(req(2));
+  for (const r of mod.results) {
+    assert.equal(r.code, 0);
+    assert.match(r.text, /\[PROTOTYPE\].*BE-INTERNAL/);
+    assert.equal((r.text.match(/prototype model \(estimates\)/g) || []).length, 1);
+  }
+});
+
+test("M-1: broken source with no live engine exits 1 (never quiet exit 0) and clears metrics", async () => {
+  const fs = new FakeFS({ "/workspace/bad.lam": "(module vesting\n" });
+  const mod = fakeModule();
+  const host = createCabolToolHost({ FS: fs, module: mod, handle: 1 });
+  await host.handleRequest(JSON.stringify({
+    id: 1, cli: "lamada", verb: "compile", argv: ["lamada", "compile", "/workspace/bad.lam"],
+    file: "/workspace/bad.lam", out: "/workspace/bad.uplc",
+  }));
+  assert.equal(mod.results[0].code, 1);
+  assert.match(mod.results[0].text, /\[PROTOTYPE\]/);
+  assert.match(mod.results[0].text, /bad\.lam:1: error: unbalanced '\('/);
+  assert.equal(fs.files.has("/workspace/bad.uplc"), false);
+  assert.deepEqual(mod.metrics.at(-1), { flat: 0, cpu: 0, mem: 0, estimate: 0 });
+
+  const fs2 = new FakeFS({ "/workspace/bad2.m": "@validator(spending) X {\n" });
+  const mod2 = fakeModule();
+  const host2 = createCabolToolHost({ FS: fs2, module: mod2, handle: 1 });
+  await host2.handleRequest(JSON.stringify({
+    id: 2, cli: "objuplc", verb: "check", argv: ["objuplc", "check", "/workspace/bad2.m"],
+    file: "/workspace/bad2.m", out: null,
+  }));
+  assert.equal(mod2.results[0].code, 1);
+  assert.match(mod2.results[0].text, /\[PROTOTYPE\].*unbalanced '\{'/s);
+});
+
+test("M-1: lexicalErrors accepts every shipped sample and canon source (13 languages)", () => {
+  for (const [lang, templates] of Object.entries(SAMPLE_SOURCES)) {
+    for (const [name, source] of Object.entries(templates)) {
+      assert.deepEqual(lexicalErrors(lang, source), [], `${lang}/${name}`);
+    }
+  }
+  for (const [lang, source] of Object.entries(CANON_VESTING_SOURCES)) {
+    assert.deepEqual(lexicalErrors(lang, source), [], `canon ${lang}`);
+  }
+  assert.ok(lexicalErrors("cabol", "").length > 0);
+  assert.ok(lexicalErrors("uplc", 'const char*s = "unterminated;').length > 0);
 });

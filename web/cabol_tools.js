@@ -502,13 +502,112 @@ export function uplcFor({ lang, template, source, mode }) {
   };
 }
 function fmt(n) { return Math.round(n).toLocaleString("en-US"); }
+// Lexical surfacing for the no-live-engine fallback: the prototype model
+// cannot parse, so broken source must never silently compile to exit 0
+// when the real engine is unavailable. This conservative scanner only
+// reports empty input, unterminated strings/block comments, and
+// unbalanced (), [], {} delimiters (honouring each language's comment
+// and string syntax); anything subtler still needs the live engine.
+const LEX_SPEC = {
+  cabol: { strings: ['"'], starComment: true },
+  pascard: { block: [["{", "}"], ["(*", "*)"]], strings: ["'"] },
+  adabasic: { line: ["'"], strings: ['"'] },
+  cardalog: { line: ["%"], strings: ["'"] },
+  karda: { lineStart: [/^\s*\/\s/], symbols: "`" },
+  cardaql: { line: ["--"], strings: ["'"] },
+  uplc: { line: ["//"], block: [["/*", "*/"]], strings: ['"', "'"], backslash: true },
+  spada: { line: ["--"], strings: ['"'] },
+  forthano: { lineStart: [/^\s*\\/] },
+  lamada: { line: [";"], strings: ['"'] },
+  linada: { line: ["//"], block: [["/*", "*/"]], strings: ['"'], backslash: true },
+  adatalk: { strings: ['"'] },
+  objuplc: { line: ["//"], block: [["/*", "*/"]], strings: ['"'], backslash: true },
+};
+export function lexicalErrors(lang, source) {
+  if (!String(source).trim()) return [{ line: 1, msg: "empty source — nothing to compile" }];
+  const spec = LEX_SPEC[lang] || { strings: ['"'] };
+  const src = String(source);
+  const openFor = { ")": "(", "]": "[", "}": "{" };
+  const stack = [];
+  let line = 1, i = 0;
+  const atLineStart = (idx) => {
+    const ls = src.lastIndexOf("\n", idx - 1) + 1;
+    return spec.lineStart?.some(re => re.test(src.slice(ls, idx + 1)));
+  };
+  while (i < src.length) {
+    const ch = src[i];
+    if (ch === "\n") { line++; i++; continue; }
+    if (spec.starComment && (i === 0 || src[i - 1] === "\n")) {
+      const eol = src.indexOf("\n", i);
+      const text = src.slice(i, eol < 0 ? src.length : eol);
+      if (/^[\t ]*\*/.test(text)) { i = eol < 0 ? src.length : eol; continue; }
+    }
+    if (spec.lineStart && atLineStart(i)) {
+      const eol = src.indexOf("\n", i);
+      i = eol < 0 ? src.length : eol;
+      continue;
+    }
+    const lineHit = spec.line?.find(s => src.startsWith(s, i));
+    if (lineHit) {
+      const eol = src.indexOf("\n", i);
+      i = eol < 0 ? src.length : eol;
+      continue;
+    }
+    const blockHit = spec.block?.find(([o]) => src.startsWith(o, i));
+    if (blockHit) {
+      const [opener, closer] = blockHit;
+      const startLine = line;
+      const end = src.indexOf(closer, i + opener.length);
+      if (end < 0) return [{ line: startLine, msg: `unterminated comment '${opener}' (prototype lexical check)` }];
+      line += src.slice(i, end + closer.length).split("\n").length - 1;
+      i = end + closer.length;
+      continue;
+    }
+    if (spec.symbols?.includes(ch)) {
+      // K backtick symbols are prefix tokens (`name), not paired strings.
+      i++;
+      while (i < src.length && /[A-Za-z0-9_]/.test(src[i])) i++;
+      continue;
+    }
+    if (spec.strings?.includes(ch)) {
+      const startLine = line;
+      i++;
+      let closed = false;
+      while (i < src.length) {
+        const c = src[i];
+        if (c === "\n") { line++; i++; continue; }
+        if (spec.backslash && c === "\\") { i += 2; continue; }
+        if (c === ch) {
+          if (src[i + 1] === ch && !spec.backslash) { i += 2; continue; }
+          closed = true; i++; break;
+        }
+        i++;
+      }
+      if (!closed) return [{ line: startLine, msg: `unterminated string (prototype lexical check)` }];
+      continue;
+    }
+    if (ch === "(" || ch === "[" || ch === "{") { stack.push({ ch, line }); i++; continue; }
+    if (ch === ")" || ch === "]" || ch === "}") {
+      const top = stack.pop();
+      if (!top || top.ch !== openFor[ch])
+        return [{ line, msg: `unbalanced '${ch}' (prototype lexical check: live engine unavailable)` }];
+      i++; continue;
+    }
+    i++;
+  }
+  if (stack.length) {
+    const top = stack[stack.length - 1];
+    return [{ line: top.line, msg: `unbalanced '${top.ch}' (prototype lexical check: live engine unavailable)` }];
+  }
+  return [];
+}
 export function compileModel(req, source) {
   const lang = langOfRequest(req), template = templateOfRequest(req), mode = modeOfRequest(req);
   const file = String(req?.file || "contract"), L = TOOL_LANGS[lang];
   const slug = slugOf(file);
   const out = typeof req?.out === "string" && req.out ? req.out : `${slug}.uplc`;
   const cmd = Array.isArray(req?.argv) && req.argv.length ? req.argv.join(" ") : `${L.cli} compile ${file} -o ${out}`;
-  const errors = !source.trim() ? [{ line: 1, msg: "empty source — nothing to compile" }] : [];
+  const errors = lexicalErrors(lang, source);
   if (errors.length) {
     return { ok: false, lang, template, mode, file, out, cmd, errors,
       log: [`$ ${cmd}`, ...errors.map(e => `${file}:${e.line}: error: ${e.msg}`), `${errors.length} error(s). No .uplc written.`] };
@@ -556,6 +655,10 @@ function setMetrics(host, m) {
     module._turbo_c_set_metrics(handle, m.flat, m.cpu, m.mem, m.estimate ? 1 : 0);
   }
 }
+function clearMetrics(host) {
+  // L-4: a failed compile must not leave stale Flat/CPU/Mem on screen.
+  setMetrics(host, { flat: 0, cpu: 0, mem: 0, estimate: false });
+}
 export function createCabolToolHost({
   FS, module, handle, download = null, engine = null, engineBridge = null,
   worker = null, workerUrl = null, WorkerCtor = null, timeoutMs = null,
@@ -574,13 +677,15 @@ export function createCabolToolHost({
   // Restart-engine recovery helper (titlebar button / tests): rejects
   // pending RPCs cleanly and re-probes on the next request.
   host.restartEngine = (reason) => bridge.restart(reason);
-  let fallbackNoted = false;
   let fallbackReason = null;
+  // Persistent fallback visibility: EVERY result produced by the
+  // prototype model carries the [PROTOTYPE] marker (not a one-time
+  // session log line that scrolls away), and the reason never repeats
+  // the "; prototype model (estimates)." suffix.
   const fallbackLog = log => {
-    if (fallbackNoted) return log;
-    fallbackNoted = true;
-    const reason = fallbackReason || bridge.lastError || "no live engine bundle";
-    return [`  live CABOL engine unavailable (${reason}); prototype model (estimates).`, ...log];
+    const rawReason = fallbackReason || bridge.lastError || "no live engine bundle";
+    const reason = String(rawReason).replace(/[;,\s]*prototype model \(estimates\)\.?\s*$/i, "");
+    return [`  [PROTOTYPE] live CABOL engine unavailable (${reason}); prototype model (estimates).`, ...log];
   };
   const engineOpts = req => ({
     optLevel: optLevelOfRequest(req), unchecked: uncheckedOfRequest(req),
@@ -658,9 +763,9 @@ export function createCabolToolHost({
         const source = readU8Text(host, file);
         const live0 = source.trim() ? await liveCompile(req, source) : null;
         if (live0 && !live0.ok && live0.backendInternal)
-          fallbackReason = "engine internal error (BE-INTERNAL); prototype model (estimates)";
+          fallbackReason = "engine internal error (BE-INTERNAL)";
         const live = live0 && !live0.ok && live0.backendInternal ? null : live0;
-        if (live && !live.ok) return deliver(host, id, 1, live.log.join("\n") + "\n");
+        if (live && !live.ok) { clearMetrics(host); return deliver(host, id, 1, live.log.join("\n") + "\n"); }
         if (live) {
           const outBase = live.out.startsWith("/") ? live.out : `/workspace/${live.out.split("/").pop()}`;
           host.FS.writeFile(outBase, live.uplc.text);
@@ -670,7 +775,7 @@ export function createCabolToolHost({
           return deliver(host, id, 0, live.log.join("\n") + "\n");
         }
         const made = compileModel(req, source);
-        if (!made.ok) return deliver(host, id, 1, fallbackLog(made.log).join("\n") + "\n");
+        if (!made.ok) { clearMetrics(host); return deliver(host, id, 1, fallbackLog(made.log).join("\n") + "\n"); }
         const outBase = made.out.startsWith("/") ? made.out : `/workspace/${made.out.split("/").pop()}`;
         host.FS.writeFile(outBase, made.uplc.text);
         const map = sourceMap({ name: file.split("/").pop(), source }, made.uplc.text, made.mode);
@@ -738,6 +843,12 @@ export function createCabolToolHost({
           return deliver(host, id, 1,
             fallbackLog([`$ ${cmd}`, `${file}:1: error: empty source — nothing to check`, "1 error(s)."]).join("\n") + "\n");
         }
+        const lex = lexicalErrors(lang, source);
+        if (lex.length) {
+          clearMetrics(host);
+          return deliver(host, id, 1,
+            fallbackLog([`$ ${cmd}`, ...lex.map(e => `${file}:${e.line}: error: ${e.msg}`), `${lex.length} error(s).`]).join("\n") + "\n");
+        }
         return deliver(host, id, 0,
           fallbackLog([`$ ${cmd}`, "check: ok — 0 errors (prototype model)"]).join("\n") + "\n");
       }
@@ -787,18 +898,24 @@ export function createCabolToolHost({
         if (source.trim()) {
           const live0 = await liveCompile(req, source);
           if (live0 && !live0.ok && live0.backendInternal)
-            fallbackReason = "engine internal error (BE-INTERNAL); prototype model (estimates)";
+            fallbackReason = "engine internal error (BE-INTERNAL)";
           const live = live0 && !live0.ok && live0.backendInternal ? null : live0;
-          if (live && !live.ok) return deliver(host, id, 1, live.log.join("\n") + "\n");
+          if (live && !live.ok) { clearMetrics(host); return deliver(host, id, 1, live.log.join("\n") + "\n"); }
           if (live) {
             setMetrics(host, live.metrics);
             return deliver(host, id, 0,
               `flat_bytes=${live.metrics.flat} cpu=${live.metrics.cpu} mem=${live.metrics.mem}\n`);
           }
         }
+        const lex = lexicalErrors(lang, source);
+        if (lex.length) {
+          clearMetrics(host);
+          return deliver(host, id, 1,
+            fallbackLog([`$ cost ${file}`, ...lex.map(e => `${file}:${e.line}: error: ${e.msg}`), `${lex.length} error(s).`]).join("\n") + "\n");
+        }
         const m = metricsFor({ lang, template: templateOfRequest(req), source, mode: modeOfRequest(req) });
         setMetrics(host, m);
-        return deliver(host, id, 0, `flat_bytes=${m.flat} cpu=${m.cpu} mem=${m.mem}\n`);
+        return deliver(host, id, 0, `[ESTIMATE] prototype model\nflat_bytes=${m.flat} cpu=${m.cpu} mem=${m.mem}\n`);
       }
       if (verb === "export") {
         const source = readU8Text(host, file);

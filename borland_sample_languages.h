@@ -3189,8 +3189,8 @@ static const SampleLanguageProfile *const sample_all_languages_[] = {
     &sample_language_scheme_,   &sample_language_prolog_,
     &sample_language_cabol_,    &sample_language_pascard_,
     &sample_language_adabasic_, &sample_language_cardalog_,
-    &sample_language_karda_,    &sample_language_uplc_,
-    &sample_language_uplcc_,    &sample_language_cardaql_,
+    &sample_language_karda_,    &sample_language_uplcc_,
+    &sample_language_uplc_,    &sample_language_cardaql_,
     &sample_language_spada_,    &sample_language_forthano_,
     &sample_language_lamada_,   &sample_language_linada_,
     &sample_language_adatalk_,  &sample_language_objuplc_};

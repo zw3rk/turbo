@@ -71,7 +71,7 @@ export async function checkTurboSingle(browser, base) {
     await waitReady(page, "standalone initial load");
     assertSingleHtmlRequest(requests, "standalone initial load");
     const original = (await probe(page, "standalone initial C probe")).document;
-    assert.match(original, /#include|main\s*\(/, "standalone runs the real seeded C source");
+    assert.match(original, /IDENTIFICATION DIVISION|END CONTRACT/, "standalone ?test=1 runs the seeded CABOL source");
     const settingsBefore = await bounded(() => page.evaluate(key => localStorage.getItem(key), settingsKey),
       "standalone initial settings record");
 
@@ -180,8 +180,8 @@ export async function checkTurboSingleFile(browser, htmlPath) {
     assert.ok(requests.length <= 1, "standalone file startup performs no companion document navigation");
 
     const initial = await probe(page, "standalone direct-file initial C probe");
-    assert.match(initial.document, /#include|main\s*\(/,
-      "direct-file mode starts the real C source editor");
+    assert.match(initial.document, /IDENTIFICATION DIVISION|END CONTRACT/,
+      "direct-file mode starts the real CABOL source editor");
     const marker = `\n/* direct-file-${Date.now().toString(36)} */\n`;
     await bounded(() => page.locator("#editor-input").focus(), "direct-file editor focus");
     await bounded(() => page.keyboard.press("Control+End"), "direct-file move to source end");

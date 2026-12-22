@@ -5,6 +5,11 @@
 // must succeed across CABOL-family editions — never "Flags too long" —
 // with Flat/CPU/Mem metrics populated; ?contract= deep links and
 // brand switches must open populated files, never a blank editor.
+// R2-C1: a finished job must be consumed (Message pane clears
+// "compiler: running", metrics update, in-flight lock clears) so
+// Make -> edit -> Make compiles again; broken source must show real
+// located diagnostics, never stuck-on-running or false success.
+// R2-H2: all 13 editions incl. TurboUplC (?lang=uplc).
 
 import assert from "node:assert/strict";
 
@@ -31,11 +36,32 @@ async function waitFor(page, predicate, message, argument = null) {
   throw new Error(`Timed out waiting for ${message}`);
 }
 
-const EDITIONS = ["cabol", "lamada", "objuplc", "spada", "karda"];
+const EDITIONS = ["cabol", "pascard", "adabasic", "cardalog", "karda",
+  "uplc", "cardaql", "spada", "forthano", "lamada", "linada", "adatalk",
+  "objuplc"];
+// Unchecked-mode Make was proven on the original five; the checked
+// pass below (incl. edit->Make and broken source) covers all 13.
+const UNCHECKED_EDITIONS = ["cabol", "lamada", "objuplc", "spada", "karda"];
+
+async function pressMake(page) {
+  await page.locator("#editor-input").focus();
+  await page.keyboard.press("F9");
+}
+
+async function waitForMakeMetrics(page, label) {
+  await waitFor(page, () => {
+    const probe = window.__turboPreview.probe();
+    const screen = (window.__turboPreview.screen || []).join("\n");
+    return /Flat \d+ B │ CPU \d+ │ Mem \d+/.test(screen)
+      && !probe.status.includes("Flags too long")
+      && !screen.includes("Flags too long")
+      && !screen.includes("compiler: running");
+  }, label);
+}
 
 export async function checkTurboCheckedMake(browser, base) {
   for (const mode of ["checked", "unchecked"]) {
-    for (const lang of EDITIONS) {
+    for (const lang of (mode === "checked" ? EDITIONS : UNCHECKED_EDITIONS)) {
       const context = await browser.newContext({ viewport: { width: 1100, height: 720 } });
       try {
         const page = await context.newPage();
@@ -50,15 +76,57 @@ export async function checkTurboCheckedMake(browser, base) {
         assert.equal(ready.lang, lang, `${lang} edition active`);
         assert.equal(ready.checkMode, mode, `${lang} check mode is ${mode}`);
         assert.ok(ready.document.trim().length > 40, `${lang} opens a populated template, not blank`);
-        await page.locator("#editor-input").focus();
-        await page.keyboard.press("F9");
-        await waitFor(page, () => {
-          const probe = window.__turboPreview.probe();
-          const screen = (window.__turboPreview.screen || []).join("\n");
-          return /Flat \d+ B │ CPU \d+ │ Mem \d+/.test(screen)
-            && !probe.status.includes("Flags too long")
-            && !screen.includes("Flags too long");
-        }, `${lang} ${mode} Make metrics`);
+        await pressMake(page);
+        await waitForMakeMetrics(page, `${lang} ${mode} Make metrics`);
+        if (mode === "checked") {
+          // R2-C1: edit the buffer, then Make again — the finished
+          // first job must have cleared the in-flight lock. Wait for
+          // the edit to drain (pendingBytes/debt clear) before F9, or
+          // Make compiles the pre-edit buffer and reports stale.
+          const waitEdited = async (label, suffix) => {
+            await waitFor(page, expected => {
+              const preview = window.__turboPreview;
+              const state = preview.probe();
+              return state.document.endsWith(expected)
+                && preview.pendingBytes === 0 && state.input?.debt === false;
+            }, label, suffix);
+          };
+          await page.keyboard.press("Control+End");
+          await page.keyboard.insertText(" ");
+          await waitEdited(`${lang} edit reaches buffer`, " ");
+          const generation = await page.evaluate(() => window.__turboPreview.snapshotGeneration);
+          await pressMake(page);
+          await waitFor(page, before => {
+            const screen = (window.__turboPreview.screen || []).join("\n");
+            return window.__turboPreview.snapshotGeneration !== before
+              && /Flat \d+ B │ CPU \d+ │ Mem \d+/.test(screen)
+              && !screen.includes("compiler: running");
+          }, `${lang} second Make after edit completes`, generation);
+          const afterSecond = await page.evaluate(() =>
+            (window.__turboPreview.screen || []).join("\n"));
+          assert.ok(!afterSecond.includes("compiler: running"),
+            `${lang} second Make clears compiler: running`);
+          await waitFor(page, () => window.__turboPreview.probe().jobs?.compile === "idle",
+            `${lang} compile job idle after second Make`);
+          // Broken source: real located diagnostics, never stuck
+          // on running, never false success.
+          await page.keyboard.press("Control+End");
+          await page.keyboard.insertText("\n@@@broken@@@\n");
+          await waitEdited(`${lang} broken edit reaches buffer`, "@@@broken@@@\n");
+          await pressMake(page);
+          await waitFor(page, () => {
+            const screen = (window.__turboPreview.screen || []).join("\n");
+            const probe = window.__turboPreview.probe();
+            // The Message pane is a scrolling log, so an earlier
+            // Success line may still be visible above the new
+            // diagnostic; key on the fresh exit-1 finish + an
+            // error diagnostic, and never on stuck-on-running.
+            return /error/i.test(screen)
+              && (probe.status.includes("(exit 1)") || /error\(s\)/.test(screen))
+              && !screen.includes("compiler: running")
+              && !probe.status.includes("compiler: running");
+          }, `${lang} broken source shows visible diagnostic`);
+        }
       } finally {
         await boundedClose(context);
       }

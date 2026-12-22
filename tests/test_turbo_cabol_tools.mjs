@@ -122,7 +122,10 @@ test("13 editions: TOOL_LANGS, vesting canon and sample templates for uplc/carda
   assert.ok(upc.includes("bytes28_t") || upc.includes("pkh_t"));
   assert.ok(upc.includes("plutus_starts_after"));
   // G14: strict shootout canon (starts strictly after deadline), synced with cabol.dev.
-  assert.ok(upc.includes('#include "ledger.uph"'));
+  // R2-H2: templates are self-contained — no ledger.uph include (the
+  // browser engine has no include search path); helpers are inlined.
+  assert.ok(!upc.includes('#include "ledger.uph"'));
+  assert.ok(upc.includes("static bool signed_by"));
   assert.ok(upc.includes("plutus_int_t deadline;"));
   assert.ok(upc.includes("plutus_starts_after(ctx, d->deadline)"));
   const upql = CANON_VESTING_SOURCES.cardaql;

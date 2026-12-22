@@ -1033,6 +1033,16 @@ int turbo_c_frame(uintptr_t handle) {
     return -1;
   if (session->app->done || timui_should_quit(session->app->ui))
     return 2;
+  /* Consume finished tool jobs (native loop polls before begin): without
+   * this a completed compile never clears the in-flight lock, never
+   * reports results/diagnostics, and blocks every later Make. Poll even
+   * when the frame would block so background jobs still drain. */
+  if (!sample_job_poll_(session->app)) {
+    (void)sample_copy_str_(session->app->error, sizeof session->app->error,
+                           "Preview compiler ownership failed");
+    session->app->failed = true;
+    return -1;
+  }
   begin = timui_begin_nonblocking_result(session->app->ui, &frame);
   if (begin == TIMUI_ERR_WOULD_BLOCK)
     return 1;

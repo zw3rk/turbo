@@ -103,13 +103,16 @@ export const SHOOTOUT_METRICS = {
 const CANON_VESTING = {"adabasic":"' Vesting (v3-bench workload).\n' Datum Constr 0 [Beneficiary, Deadline]; any redeemer.\n' Accept iff the beneficiary signed and the validity lower bound is finite\n' and strictly after the deadline.\nCONTRACT Vesting\nTARGET Cardano.PlutusV3\n\nTYPE VestingDatum CONSTR 0\n  Beneficiary AS PaymentKeyHash\n  Deadline    AS PosixTime\nEND TYPE\n\nVALIDATOR SpendVesting SPENDING CONTEXT Ctx\n  DIM Datum AS VestingDatum = Ctx.Datum\n\n  REQUIRE Datum.Beneficiary IN Ctx.Signers\n  REQUIRE VALIDITY_STARTS_AFTER(Ctx.Validity, Datum.Deadline)\n  ACCEPT\nEND VALIDATOR\nEND CONTRACT\n","cabol":"       IDENTIFICATION DIVISION.\n       CONTRACT-ID. V3-BENCH-VESTING.\n       AUTHOR. \"V3-BENCH\".\n       DATE-WRITTEN. \"2026-12-07\".\n       SCRIPT-PURPOSE. SPENDING.\n      *\n      * Vesting: datum Constr 0 [beneficiary pkh28, deadline int].\n      * Accept iff the beneficiary signed and the validity lower\n      * bound is finite and strictly greater than the deadline.\n      *\n       ENVIRONMENT DIVISION.\n       CONFIGURATION SECTION.\n       COMPILER-TARGET. CARDANO-UPLC-V3.\n      *\n       DATA DIVISION.\n       LINKAGE SECTION.\n       01 SCRIPT-CONTEXT.\n       05 SCRIPT-TRANSACTION.\n          10 FILLER PIC X(1).\n      *\n       05 VESTING-REDEEMER.\n          10 FILLER           PIC X(1).\n       05 SCRIPT-INFO.\n\n       10 VESTING-DATUM.\n          15 BENEFICIARY      PIC X(28).\n          15 DEADLINE         PIC S9(18) COMP-5.\n      *\n       PROCEDURE DIVISION.\n       VALIDATE-VESTING.\n           VALIDATE SIGNATURE OF BENEFICIARY.\n           VALIDATE TIME-RANGE IS AFTER DEADLINE.\n           ACCEPT.\n\n       END CONTRACT V3-BENCH-VESTING.\n","cardalog":"% Vesting (spending): the beneficiary must have signed and the validity\n% range must start strictly after the datum's deadline.\n:- module(vesting, [spend/1]).\n:- use_module(cardano_plutus_v3).\n\n:- data vesting_datum/2 = [vesting(pkh, posix_time) -> constr(0)].\n\n:- mode(spend(in), semidet).\nspend(script_context(Tx, _Redeemer, spending_script(_OwnRef, just(RawDatum)))) :-\n    decode_data(RawDatum, vesting(Beneficiary, Deadline)),\n    tx_signed_by(Tx, Beneficiary),\n    validity_starts_after(Tx, Deadline).\n","karda":"/ Vesting (spending): the beneficiary must have signed and the validity\n/ range must start strictly after the datum's deadline.\nimports:`PlutusV3;\n\nVesting: PlutusV3.constr[0; `beneficiary`deadline ! (`pkh;`int)];\n\nhasSig: {[tx;who] (tx.sigs ? who) < #tx.sigs};\n\nclaim: {[tx;d;r;own] hasSig[tx;d.beneficiary] & tx.valid.from > d.deadline};\n\nvalidator: PlutusV3.spending[Vesting; `data; claim];\nPlutusV3.export[`validator; validator];\n","pascard":"{ Vesting (v3-bench workload).\n  Datum Constr 0 [Beneficiary : pkh28, Deadline : int]; any redeemer.\n  Accept iff the beneficiary signed and the validity lower bound is finite\n  and strictly after the deadline. }\nprogram Vesting;\nuses PlutusV3;\nplutus v3;\n\ntype\n  TVestingDatum = record [constr 0]\n    Beneficiary : TPubKeyHash;\n    Deadline    : TPosixTime;\n  end;\n\nparams Ctx: TScriptContext;\n\nvar\n  Spend : TSpendingScript;\n  Datum : TVestingDatum;\n\nbegin\n  Spend := Ctx.ScriptInfo as TSpendingScript;\n  Datum := Spend.Datum as TVestingDatum;\n\n  require(SignedBy(Ctx.TxInfo, Datum.Beneficiary));\n  require(StartsAfter(Ctx.TxInfo.Validity, Datum.Deadline));\n  accept\nend.\n"}
 Object.assign(CANON_VESTING, {
   uplc: `#pragma target cardano-uplc-v3
-#include "ledger.uph"
 
 /* Shootout ABI: Constr 0 [beneficiary, deadline]. */
 typedef struct {
     pkh_t beneficiary;
     plutus_int_t deadline;
 } VestingDatum;
+
+static bool signed_by(const ScriptContext *ctx, pkh_t who) {
+    return plutus_signed_by(ctx, who);
+}
 
 [[plutus::validator(spending)]]
 bool vesting(const ScriptContext *ctx, const VestingDatum *d, data_t redeemer) {
@@ -169,10 +172,21 @@ typedef struct {
     plutus_int_t reserve;
 } AuctionDatum;
 
+static plutus_int_t paid_lovelace(const ScriptContext *ctx, pkh_t who) {
+    plutus_int_t total = 0;
+    for (size_t i = 0; i < ctx->tx.outputs.len; i++) {
+        data_t output = ctx->tx.outputs.items[i];
+        if (plutus_pays_pkh(output, who)) {
+            total += plutus_output_lovelace(output);
+        }
+    }
+    return total;
+}
+
 [[plutus::validator(spending)]]
 bool auction(const ScriptContext *ctx, const AuctionDatum *d, data_t redeemer) {
     return plutus_starts_at_or_after(ctx, d->reserve) &&
-           plutus_pays_pkh(ctx, d->seller, d->reserve);
+           paid_lovelace(ctx, d->seller) >= d->reserve;
 }
 `,
     uplcrane: `#pragma target uplcrane-v1
@@ -185,7 +199,7 @@ extern "raylib" void CloseWindow(void);
 
 int main(void) {
     InitWindow(640, 480, "uplC on uplcrane");
-    while (!WindowShouldClose()) {
+    if (!WindowShouldClose()) {
         BeginDrawing();
         EndDrawing();
     }
@@ -338,7 +352,7 @@ Object.assign(SAMPLE_SOURCES, {
   cardalog: { vesting: CANON_VESTING.cardalog, escrow: "% Escrow (spending): Release (buyer signs, seller is paid the price) or\n% Refund (seller signs, buyer is paid the price). Payments are sums over\n% every output to the key; the index stays in the generator so identical\n% outputs both contribute.\n:- module(escrow, [spend/1]).\n:- use_module(cardano_plutus_v3).\n\n:- data escrow_datum/3 = [escrow(pkh, pkh, integer) -> constr(0)].\n:- data escrow_action/0 = [release -> constr(0), refund -> constr(1)].\n\n:- mode(spend(in), semidet).\nspend(script_context(Tx, Redeemer, spending_script(_OwnRef, just(RawDatum)))) :-\n    decode_data(RawDatum, Datum),\n    decode_data(Redeemer, Action),\n    settles(Tx, Datum, Action).\n\nsettles(Tx, escrow(Buyer, Seller, Price), release) :-\n    tx_signed_by(Tx, Buyer),\n    lovelace_paid_to(Tx, Seller, Paid),\n    Paid >= Price.\nsettles(Tx, escrow(Buyer, Seller, Price), refund) :-\n    tx_signed_by(Tx, Seller),\n    lovelace_paid_to(Tx, Buyer, Paid),\n    Paid >= Price.\n\nlovelace_paid_to(Tx, Who, Total) :-\n    sum_all(Ada, (tx_output(Tx, _Idx, Out), out_pkh(Out, Who), out_lovelace(Out, Ada)), Total).\n", minting: "% Minting policy: the baked-in owner key must have signed and the own\n% policy must mint exactly one entry: the token \"TKN\" with quantity 1.\n% Entries of other policies are ignored.\n:- module(minting, [mint/1]).\n:- use_module(cardano_plutus_v3).\n\n:- mode(mint(in), semidet).\nmint(script_context(Tx, _Redeemer, minting_script(Policy))) :-\n    tx_signed_by(Tx, pkh('0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a')),\n    count_all(I, (tx_mint(Tx, I, Pol, _, _), Pol = Policy), 1),\n    sum_all(Q, (tx_mint(Tx, _, Pol, Tok, Q), Pol = Policy,\n                Tok = asset_name('544b4e')), 1).\n" },
   karda: { vesting: CANON_VESTING.karda, escrow: "/ Escrow (spending): Release (buyer signs, seller is paid the price) or\n/ Refund (seller signs, buyer is paid the price). Payments are masked sums\n/ over every output to the key.\nimports:`PlutusV3;\n\nEscrow: PlutusV3.constr[0; `buyer`seller`price ! (`pkh;`pkh;`int)];\nAction: PlutusV3.variant[`Release`Refund ! (\n          PlutusV3.constr[0; ()!()];\n          PlutusV3.constr[1; ()!()])];\n\nhasSig:  {[tx;who] (tx.sigs ? who) < #tx.sigs};\npaidAda: {[tx;who] +/ tx.out.lovelace * tx.out.pkh = who};\n\nescrowLogic: {[tx;d;act;own]\n  $[act.tag ~ `Release;\n    hasSig[tx;d.buyer] & paidAda[tx;d.seller] >= d.price;\n    hasSig[tx;d.seller] & paidAda[tx;d.buyer] >= d.price]\n };\n\nvalidator: PlutusV3.spending[Escrow; Action; escrowLogic];\nPlutusV3.export[`validator; validator];\n", minting: "/ Minting policy: the baked-in owner key must have signed and the own policy\n/ must mint exactly one token named \"TKN\" (one entry, quantity 1).\nimports:`PlutusV3;\n\nowner:   0x0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a;\ntknName: 0x544b4e;\n\nmintLogic: {[tx;r;own]\n  ((tx.sigs ? owner) < #tx.sigs)\n    & (1 = +/ tx.mint.pol = own)\n    & (1 = +/ tx.mint.qty * (tx.mint.pol = own) * tx.mint.tok = tknName)};\n\nvalidator: PlutusV3.minting[`data; mintLogic];\nPlutusV3.export[`validator; validator];\n" },
 });
-Object.assign(SAMPLE_SOURCES.uplc, { escrow: "#pragma target cardano-uplc-v3\n#include \"ledger.uph\"\n\ntypedef struct {\n    pkh_t buyer;\n    pkh_t seller;\n    plutus_int_t price;\n} EscrowDatum;\n\nenum EscrowActionTag { Release = 0, Refund = 1 };\ntypedef struct {\n    enum EscrowActionTag tag;\n    union {\n        struct { } release;\n        struct { } refund;\n    } as;\n} EscrowAction;\n\n[[plutus::validator(spending)]]\nbool escrow(const ScriptContext *ctx, const EscrowDatum *d, const EscrowAction *action) {\n    switch (action->tag) {\n        case Release:\n            return signed_by(ctx, d->buyer)\n                && paid_lovelace(ctx, d->seller) >= d->price;\n        case Refund:\n            return signed_by(ctx, d->seller)\n                && paid_lovelace(ctx, d->buyer) >= d->price;\n    }\n    return false;\n}\n", minting: "#pragma target cardano-uplc-v3\n#include \"ledger.uph\"\n\n/* Byte literals use C escapes; these are exactly 28 bytes of 0x0a. */\nconst pkh_t owner = \"\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\";\n\n[[plutus::validator(minting)]]\nbool minting(const ScriptContext *ctx, data_t redeemer) {\n    plutus_int_t count = 0;\n    plutus_int_t matched = 0;\n    for (size_t i = 0; i < ctx->tx.mint.len; i++) {\n        if (ctx->tx.mint.items[i].policy == ctx->own_policy_id) {\n            count += 1;\n            if (ctx->tx.mint.items[i].token == \"TKN\"\n                    && ctx->tx.mint.items[i].quantity == 1) {\n                matched += 1;\n            }\n        }\n    }\n    return signed_by(ctx, owner) && count == 1 && matched == 1;\n}\n" });
+Object.assign(SAMPLE_SOURCES.uplc, { escrow: "#pragma target cardano-uplc-v3\ntypedef struct {\n    pkh_t buyer;\n    pkh_t seller;\n    plutus_int_t price;\n} EscrowDatum;\n\nenum EscrowActionTag { Release = 0, Refund = 1 };\ntypedef struct {\n    enum EscrowActionTag tag;\n    union {\n        struct { } release;\n        struct { } refund;\n    } as;\n} EscrowAction;\n\nstatic bool signed_by(const ScriptContext *ctx, pkh_t who) {\n    return plutus_signed_by(ctx, who);\n}\n\nstatic plutus_int_t paid_lovelace(const ScriptContext *ctx, pkh_t who) {\n    plutus_int_t total = 0;\n    for (size_t i = 0; i < ctx->tx.outputs.len; i++) {\n        data_t output = ctx->tx.outputs.items[i];\n        if (plutus_pays_pkh(output, who)) {\n            total += plutus_output_lovelace(output);\n        }\n    }\n    return total;\n}\n\n[[plutus::validator(spending)]]\nbool escrow(const ScriptContext *ctx, const EscrowDatum *d, const EscrowAction *action) {\n    switch (action->tag) {\n        case Release:\n            return signed_by(ctx, d->buyer)\n                && paid_lovelace(ctx, d->seller) >= d->price;\n        case Refund:\n            return signed_by(ctx, d->seller)\n                && paid_lovelace(ctx, d->buyer) >= d->price;\n    }\n    return false;\n}\n", minting: "#pragma target cardano-uplc-v3\n/* Byte literals use C escapes; these are exactly 28 bytes of 0x0a. */\nconst pkh_t owner = \"\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\\x0a\";\n\nstatic bool signed_by(const ScriptContext *ctx, pkh_t who) {\n    return plutus_signed_by(ctx, who);\n}\n\n[[plutus::validator(minting)]]\nbool minting(const ScriptContext *ctx, data_t redeemer) {\n    plutus_int_t count = 0;\n    plutus_int_t matched = 0;\n    for (size_t i = 0; i < ctx->tx.mint.len; i++) {\n        if (ctx->tx.mint.items[i].policy == ctx->own_policy_id) {\n            count += 1;\n            if (ctx->tx.mint.items[i].token == \"TKN\"\n                    && ctx->tx.mint.items[i].quantity == 1) {\n                matched += 1;\n            }\n        }\n    }\n    return signed_by(ctx, owner) && count == 1 && matched == 1;\n}\n" });
 Object.assign(SAMPLE_SOURCES.cardaql, { escrow: "-- v3-bench ABI: Constr 0 [buyer, seller, price]; Release tag 0, Refund tag 1.\nTARGET CARDANO_UPLC_V3;\nCREATE TYPE EscrowDatum AS (buyer BYTES(28), seller BYTES(28), price INT);\nCREATE VARIANT EscrowAction AS (Release(), Refund());\nCREATE VALIDATOR Escrow (SPENDING)\n  DATUM d EscrowDatum REDEEMER r EscrowAction AS\n  ASSERT authorized_payment:\n    CASE\n      WHEN r IS Release() THEN\n        EXISTS (SELECT 1 FROM tx_signatories s WHERE s.pkh = d.buyer)\n        AND COALESCE((SELECT SUM(o.lovelace) FROM tx_outputs o\n                      WHERE PAYS_PKH(o, d.seller)), 0) >= d.price\n      WHEN r IS Refund() THEN\n        EXISTS (SELECT 1 FROM tx_signatories s WHERE s.pkh = d.seller)\n        AND COALESCE((SELECT SUM(o.lovelace) FROM tx_outputs o\n                      WHERE PAYS_PKH(o, d.buyer)), 0) >= d.price\n    END;\n", minting: "-- v3-bench: owner is 0a*28; exactly one entry, TKN quantity 1, under own policy.\nTARGET CARDANO_UPLC_V3;\nCREATE VALIDATOR MintToken (MINTING) AS\n  ASSERT owner_signed:\n    EXISTS (SELECT 1 FROM tx_signatories s\n            WHERE s.pkh = X'0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a');\n  ASSERT single_own_asset:\n    (SELECT COUNT(*) FROM tx_mint m WHERE m.policy_id = own_mint.policy_id) = 1;\n  ASSERT mint_one_token:\n    COALESCE((SELECT SUM(m.qty) FROM tx_mint m\n              WHERE m.policy_id = own_mint.policy_id\n                AND m.asset_name = X'544b4e'), 0) = 1;\n" });
 const OUTLINE_UPLC = {"escrow":"(program 1.1.0\n  (lam ctx\n    [ (lam d\n        (case [ (builtin unConstrData) redeemer ]\n          (lam _release\n            [ (lam paid\n                (force [ [ [ (force (builtin ifThenElse))\n                  [ [ (builtin lessThanInteger) paid ] price ] ]\n                  (delay (error)) ] (delay (con unit ())) ]))\n              [ (lam outs [ fold_lovelace_to seller outs ]) \u2026 ] ])\n          (lam _refund\n            [ \u2026 buyer \u2026 ])))\n      [ (builtin unConstrData) ctx ] ]))","minting":"(program 1.1.0\n  (lam ctx\n    [ (lam own\n        [ (lam mint\n            (force [ [ [ (force (builtin ifThenElse))\n              [ [ (builtin equalsInteger) (con integer 1) ]\n                [ count_policy own mint ] ] ]\n              (delay [ check_tkn (con bytestring #544b4e) \u2026 ]) ]\n              (delay (error)) ]))\n          [ (builtin unMapData) \u2026 ] ])\n      [ (builtin unBData) \u2026 ] ]))","vesting":"(program 1.1.0\n  (lam ctx\n    [ (lam info\n        [ (lam datum\n            (force\n              [ [ [ (force (builtin ifThenElse))\n                    [ [ (builtin lessThanInteger)\n                        [ (builtin unIData) [ (builtin headList) [ (builtin tailList) datum ] ] ] ]\n                      [ (builtin unIData) [ (builtin headList) (lam lb \u2026) ] ] ] ]\n                  (delay\n                    [ (lam sigs [ (force (builtin chooseList)) sigs (error) \u2026 ])\n                      [ (builtin unListData) [ (builtin headList) \u2026 ] ] ]) ]\n                (delay (error)) ]))\n          [ (builtin unConstrData) \u2026 ] ])\n      [ (builtin unConstrData) ctx ] ]))"};
 
@@ -561,10 +575,11 @@ export function createCabolToolHost({
   // pending RPCs cleanly and re-probes on the next request.
   host.restartEngine = (reason) => bridge.restart(reason);
   let fallbackNoted = false;
+  let fallbackReason = null;
   const fallbackLog = log => {
     if (fallbackNoted) return log;
     fallbackNoted = true;
-    const reason = bridge.lastError || "no live engine bundle";
+    const reason = fallbackReason || bridge.lastError || "no live engine bundle";
     return [`  live CABOL engine unavailable (${reason}); prototype model (estimates).`, ...log];
   };
   const engineOpts = req => ({
@@ -595,7 +610,7 @@ export function createCabolToolHost({
       // (E_* etc.) always propagate as failures.
       const backendInternal = Array.isArray(response.diagnostics)
         && response.diagnostics.length > 0
-        && response.diagnostics.every(d => d && (d.code === "BE-INTERNAL" || d.origin === "backend"));
+        && response.diagnostics.every(d => d && d.code === "BE-INTERNAL");
       return { ok: false, live: true, backendInternal, lang, template, mode, file, out, cmd,
         log: [`$ ${cmd}`, ...diagnostics, `${diagnostics.length} error(s). No .uplc written.`] };
     }
@@ -642,6 +657,8 @@ export function createCabolToolHost({
       if (verb === "compile") {
         const source = readU8Text(host, file);
         const live0 = source.trim() ? await liveCompile(req, source) : null;
+        if (live0 && !live0.ok && live0.backendInternal)
+          fallbackReason = "engine internal error (BE-INTERNAL); prototype model (estimates)";
         const live = live0 && !live0.ok && live0.backendInternal ? null : live0;
         if (live && !live.ok) return deliver(host, id, 1, live.log.join("\n") + "\n");
         if (live) {
@@ -769,6 +786,8 @@ export function createCabolToolHost({
         const lang = langOfRequest(req);
         if (source.trim()) {
           const live0 = await liveCompile(req, source);
+          if (live0 && !live0.ok && live0.backendInternal)
+            fallbackReason = "engine internal error (BE-INTERNAL); prototype model (estimates)";
           const live = live0 && !live0.ok && live0.backendInternal ? null : live0;
           if (live && !live.ok) return deliver(host, id, 1, live.log.join("\n") + "\n");
           if (live) {

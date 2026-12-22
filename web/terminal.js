@@ -115,9 +115,12 @@ function readTurboPrefs() {
 }
 const turboPrefs = readTurboPrefs();
 // Existing browser tests drive ?test=1 against the C edition; only real
-// visits default to the branded CABOL edition.
+// visits default to the branded CABOL edition. The self-contained
+// standalone.html is a real visit surface, so even ?test=1 there
+// defaults cleanly to CABOL (its F9 must show engine metrics).
+const onStandalonePage = /(^|\/)standalone(\.html)?$/.test(location.pathname);
 let activeLang = normalizeLang(new URLSearchParams(location.search).get("lang"))
-  || (testMode ? "c" : normalizeLang(turboPrefs.activeLang) || "cabol");
+  || (testMode && !onStandalonePage ? "c" : normalizeLang(turboPrefs.activeLang) || "cabol");
 pendingContractFile = sanitizeContractParam(
   new URLSearchParams(location.search).get("contract"), activeLang);
 let checkUnchecked = new URLSearchParams(location.search).get("mode") === "unchecked"

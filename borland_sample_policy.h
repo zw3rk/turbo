@@ -71,6 +71,8 @@ static inline int borland_sample_number_(const char *text, uint64_t limit,
   "linada", "LINADA", "LinAda", "lina", "turbolinada", "TurboLinAda"
 #define BORLAND_SAMPLE_LANG_ADATALK_ALIASES                                    \
   "adatalk", "ADATALK", "AdaTalk", "atalk", "turboadatalk", "TurboAdaTalk"
+#define BORLAND_SAMPLE_LANG_OBJUPLC_ALIASES                                    \
+  "objuplc", "OBJUPLC", "Obj-uplC", "obj-uplc", "turboobjuplc", "TurboObjUplC"
 /* Deliberately no "cobol" alias: --lang cobol stays rejected. */
 #define BORLAND_SAMPLE_ALL_LANG_ALIASES                                        \
   BORLAND_SAMPLE_LANG_C11_ALIASES, BORLAND_SAMPLE_LANG_HASKELL_ALIASES,        \
@@ -81,7 +83,7 @@ static inline int borland_sample_number_(const char *text, uint64_t limit,
       BORLAND_SAMPLE_LANG_UPLC_ALIASES, BORLAND_SAMPLE_LANG_CARDAQL_ALIASES,   \
       BORLAND_SAMPLE_LANG_SPADA_ALIASES, BORLAND_SAMPLE_LANG_FORTHANO_ALIASES, \
       BORLAND_SAMPLE_LANG_LAMADA_ALIASES, BORLAND_SAMPLE_LANG_LINADA_ALIASES,  \
-      BORLAND_SAMPLE_LANG_ADATALK_ALIASES
+      BORLAND_SAMPLE_LANG_ADATALK_ALIASES, BORLAND_SAMPLE_LANG_OBJUPLC_ALIASES
 
 /* Validates --lang / TIMUI_LANG identifiers against built-in profiles. */
 static inline int borland_sample_lang_valid_(const char *lang) {

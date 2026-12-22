@@ -292,6 +292,24 @@ static const char turbo_c_web_vesting_adatalk_[] =
     "]\n"
 ;
 
+static const char turbo_c_web_vesting_objuplc_[] =
+    "// Vesting: shootout ABI exact. Datum Constr 0 [beneficiary, deadline];\n"
+    "// any redeemer. Strictly after deadline, the beneficiary must sign.\n"
+    "@record VestingDatum { Pkh beneficiary; PosixTime deadline; }\n"
+    "@opaque OpaqueRedeemer;\n"
+    "@validator(spending) Vesting\n"
+    "@implementation Vesting\n"
+    "- (Bool)validate:(VestingDatum)datum redeeming:(OpaqueRedeemer)redeemer {\n"
+    "  TxInfo tx = [self txInfo];\n"
+    "  if ([tx validityStartsAfter:datum.deadline]) {\n"
+    "    require([tx isSignedBy:datum.beneficiary]);\n"
+    "    return true;\n"
+    "  }\n"
+    "  return false;\n"
+    "}\n"
+    "@end\n"
+;
+
 static const char *turbo_c_web_template_for_(const SampleLanguageProfile *lang,
                                              size_t *len) {
   const char *text = turbo_c_web_hello_;
@@ -319,6 +337,8 @@ static const char *turbo_c_web_template_for_(const SampleLanguageProfile *lang,
     text = turbo_c_web_vesting_linada_;
   else if (lang == &sample_language_adatalk_)
     text = turbo_c_web_vesting_adatalk_;
+  else if (lang == &sample_language_objuplc_)
+    text = turbo_c_web_vesting_objuplc_;
   if (len)
     *len = strlen(text);
   return text;

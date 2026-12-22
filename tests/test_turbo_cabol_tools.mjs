@@ -59,9 +59,9 @@ test("metrics: pristine vesting is measured, edits are labelled estimates", () =
   assert.ok(arrayLang.flat > 0 && arrayLang.cpu > 0);
 });
 
-test("12 editions: TOOL_LANGS, vesting canon and sample templates for uplc/cardaql/spada/forthano/lamada/linada/adatalk", () => {
+test("13 editions: TOOL_LANGS, vesting canon and sample templates for uplc/cardaql/spada/forthano/lamada/linada/adatalk", () => {
   assert.deepEqual(Object.keys(TOOL_LANGS).sort(),
-    ["adabasic", "adatalk", "cabol", "cardalog", "cardaql", "forthano", "karda", "lamada", "linada", "pascard", "spada", "uplc"]);
+    ["adabasic", "adatalk", "cabol", "cardalog", "cardaql", "forthano", "karda", "lamada", "linada", "objuplc", "pascard", "spada", "uplc"]);
   assert.deepEqual(TOOL_LANGS.uplc, { cli: "uplcc", ext: ".upc", edition: "TurboUplC" });
   assert.deepEqual(TOOL_LANGS.cardaql, { cli: "cardaql", ext: ".upql", edition: "TurboCardaQL" });
   assert.deepEqual(TOOL_LANGS.spada, { cli: "spada", ext: ".ada", edition: "TurboSPADA" });
@@ -81,11 +81,13 @@ test("12 editions: TOOL_LANGS, vesting canon and sample templates for uplc/carda
   assert.deepEqual(TOOL_LANGS.lamada, { cli: "lamada", ext: ".lama", edition: "TurboLamAda" });
   assert.deepEqual(TOOL_LANGS.linada, { cli: "linada", ext: ".lina", edition: "TurboLinAda" });
   assert.deepEqual(TOOL_LANGS.adatalk, { cli: "adatalk", ext: ".atalk", edition: "TurboAdaTalk" });
+  assert.deepEqual(TOOL_LANGS.objuplc, { cli: "objuplc", ext: ".m", edition: "TurboObjUplC", color: "#ff4d6d" });
   const NEW4 = [
     ["forthano", ".4th", "RECORD VESTING-DATUM", "ENTRY SPENDING VALIDATE"],
     ["lamada", ".lama", "(define-validator vesting spending", "define-record vesting-datum"],
     ["linada", ".lina", "validator Vesting", "starts_strictly_after"],
     ["adatalk", ".atalk", "Validator subclass: Vesting [", "startsStrictlyAfter"],
+    ["objuplc", ".m", "@record VestingDatum", "validityStartsAfter"],
   ];
   for (const [lang, ext, needle1, needle2] of NEW4) {
     assert.equal(langOfRequest({ cli: lang, file: `/workspace/vesting${ext}` }), lang);
@@ -435,7 +437,7 @@ test("hardening: host.restartEngine resets bridge state for re-probe", async () 
 
 test("G4: no language silently borrows CABOL's vesting numbers as measured", () => {
   const cabolRow = { flat: 266, cpu: 6027446, mem: 25856, fee: 13894 };
-  for (const lang of ["uplc", "cardaql", "spada", "forthano", "lamada", "linada", "adatalk"]) {
+  for (const lang of ["uplc", "cardaql", "spada", "forthano", "lamada", "linada", "adatalk", "objuplc"]) {
     const pristine = metricsFor({ lang, template: "vesting", source: CANON_VESTING_SOURCES[lang], mode: "checked" });
     assert.equal(pristine.estimate, false, lang);
     const srow = SHOOTOUT_METRICS[lang].vesting;
@@ -451,9 +453,9 @@ test("G4: no language silently borrows CABOL's vesting numbers as measured", () 
     assert.match(unc.basis, /measured · shootout O3-unchecked/, `${lang} unchecked basis`);
     assert.ok(!(pristine.flat === cabolRow.flat && pristine.cpu === cabolRow.cpu), lang);
   }
-  // SPADA/Forthano/LamAda/LinAda/AdaTalk now carry measured auction rows
-  // (12x5 shootout); a non-pristine buffer is an honest scaled estimate.
-  for (const lang of ["spada", "forthano", "lamada", "linada", "adatalk"]) {
+  // SPADA/Forthano/LamAda/LinAda/AdaTalk/Obj-uplC now carry measured auction rows
+  // (13x5 shootout); a non-pristine buffer is an honest scaled estimate.
+  for (const lang of ["spada", "forthano", "lamada", "linada", "adatalk", "objuplc"]) {
     const auction = metricsFor({ lang, template: "auction", source: "x", mode: "checked" });
     assert.equal(auction.estimate, true, `${lang} auction`);
     assert.equal(auction.basis, "estimate · edited buffer", `${lang} auction`);
@@ -493,9 +495,9 @@ test("G5: formatEngineDiagnostics renders code, help, notes and related spans", 
   assert.deepEqual(formatEngineDiagnostics({}, "x.karda"), ["x.karda: error: request failed"]);
 });
 
-// --- G13: escrow/minting deep links seed for all twelve editions ----------
+// --- G13: escrow/minting deep links seed for all thirteen editions ----------
 
-test("G13: seedSourceFor resolves vesting/escrow/minting/mint_policy for all 12 languages", () => {
+test("G13: seedSourceFor resolves vesting/escrow/minting/mint_policy for all 13 languages", () => {
   for (const [lang, meta] of Object.entries(TOOL_LANGS)) {
     for (const stem of ["vesting", "escrow", "minting", "mint_policy"]) {
       const seed = seedSourceFor(lang, `${stem}${meta.ext}`);
@@ -507,4 +509,14 @@ test("G13: seedSourceFor resolves vesting/escrow/minting/mint_policy for all 12 
     assert.equal(seedSourceFor(lang, `escrow${meta.ext}`).template, "escrow", lang);
     assert.equal(seedSourceFor(lang, "unknown" + meta.ext), null, lang);
   }
+  // Obj-uplC additionally seeds treasury_split/auction verbatim.
+  assert.equal(seedSourceFor("objuplc", "treasury_split.m").source,
+    SAMPLE_SOURCES.objuplc.treasury_split);
+  assert.equal(seedSourceFor("objuplc", "auction.m").source,
+    SAMPLE_SOURCES.objuplc.auction);
+  assert.deepEqual(
+    { flat: SHOOTOUT_METRICS.objuplc.vesting.flat, cpu: SHOOTOUT_METRICS.objuplc.vesting.cpu, mem: SHOOTOUT_METRICS.objuplc.vesting.mem, fee: SHOOTOUT_METRICS.objuplc.vesting.fee },
+    { flat: 252, cpu: 4597493, mem: 24867, fee: 13118 });
+  assert.deepEqual(SHOOTOUT_METRICS.objuplc.auction.unchecked,
+    { flat: 1466, cpu: 19404620, mem: 65244, fee: 69932 });
 });

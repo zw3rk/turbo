@@ -1127,7 +1127,7 @@ static inline int sample_bridge_handle_(const SampleBridgeRequest *req,
              "\"TurboAdaBasic\",\"TurboCardaLog\",\"TurboKarda\","
              "\"TurboUplC\",\"TurboCardaQL\",\"TurboSPADA\","
              "\"TurboForthano\",\"TurboLamAda\",\"TurboLinAda\","
-             "\"TurboAdaTalk\"]}";
+             "\"TurboAdaTalk\",\"TurboObjUplC\"]}";
     }
   } else if (!strcmp(req->path, "/v1/open")) {
     if (strcmp(req->method, "POST") != 0) {

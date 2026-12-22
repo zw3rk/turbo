@@ -93,7 +93,7 @@ test("parseTurboOpenUrl accepts a well-formed handoff and rejects abuse", () => 
   assert.deepEqual(parseTurboOpenUrl("turbo://open?lang=spada&file=vesting.ada"), {
     lang: "spada", file: "vesting.ada", bundle: null, line: 1, col: 1, mode: "checked", breakpoints: [],
   });
-  for (const [lang, file] of [["forthano", "vesting.4th"], ["lamada", "vesting.lama"], ["linada", "vesting.lina"], ["adatalk", "vesting.atalk"]]) {
+  for (const [lang, file] of [["forthano", "vesting.4th"], ["lamada", "vesting.lama"], ["linada", "vesting.lina"], ["adatalk", "vesting.atalk"], ["objuplc", "vesting.m"]]) {
     assert.deepEqual(parseTurboOpenUrl(`turbo://open?lang=${lang}&file=${file}`), {
       lang, file, bundle: null, line: 1, col: 1, mode: "checked", breakpoints: [],
     });
@@ -103,6 +103,8 @@ test("parseTurboOpenUrl accepts a well-formed handoff and rejects abuse", () => 
     "turbo://open?lang=lamada&file=vesting.lina",
     "turbo://open?lang=linada&file=vesting.atalk",
     "turbo://open?lang=adatalk&file=vesting.4th",
+    "turbo://open?lang=objuplc&file=vesting.atalk",
+    "turbo://open?lang=adatalk&file=vesting.m",
     "turbo://open?lang=forthano&file=vesting.ada",
   ]) assert.throws(() => parseTurboOpenUrl(mismatch), /turbo:\/\/open/, mismatch);
   const bad = [
@@ -495,14 +497,14 @@ test("kalxas submit: evil endpoint, cross-network endpoint and bad hex refused p
 
 // --- G13/G23/G24: deep-link seeding + brand/version sync -------------------
 
-test("G13: terminal seeds escrow/minting deep links for all 12 languages", () => {
+test("G13: terminal seeds escrow/minting deep links for all 13 languages", () => {
   const terminal = readFileSync(join(root, "web", "terminal.js"), "utf8");
   assert.match(terminal, /SAMPLE_SOURCES/);
   assert.match(terminal, /seedSourceFor\(activeLang, name\)/);
   const exts = {
     cabol: ".cabol", pascard: ".pascard", adabasic: ".abas", cardalog: ".clog",
     karda: ".karda", uplc: ".upc", cardaql: ".upql", spada: ".ada",
-    forthano: ".4th", lamada: ".lama", linada: ".lina", adatalk: ".atalk",
+    forthano: ".4th", lamada: ".lama", linada: ".lina", adatalk: ".atalk", objuplc: ".m",
   };
   for (const [lang, ext] of Object.entries(exts)) {
     assert.ok(seedSourceFor(lang, `escrow${ext}`)?.source.length > 0, `${lang} escrow`);
@@ -516,7 +518,7 @@ test("G24: new-four brand accents match cabol.dev", () => {
   const html = readFileSync(join(root, "web", "index.html"), "utf8");
   for (const [lang, accent] of [
     ["forthano", "#ffb300"], ["lamada", "#1e88e5"],
-    ["linada", "#43a047"], ["adatalk", "#8e24aa"],
+    ["linada", "#43a047"], ["adatalk", "#8e24aa"], ["objuplc", "#ff4d6d"],
   ]) {
     assert.ok(html.includes(`data-lang="${lang}"`) && html.includes(`--c:${accent}`),
       `${lang} ${accent}`);
@@ -527,5 +529,5 @@ test("G24: new-four brand accents match cabol.dev", () => {
 test("G23: web shell carries no stale version labels", () => {
   const bridge = readFileSync(join(root, "web", "cabol_engine_bridge.js"), "utf8");
   assert.doesNotMatch(bridge, /8-language|v0\.5\.0/);
-  assert.match(bridge, /12-language CABOL v0\.9\.0/);
+  assert.match(bridge, /13-language CABOL v0\.9\.0/);
 });

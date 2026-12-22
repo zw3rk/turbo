@@ -54,11 +54,11 @@ export function escapeHtml(value) {
     .replaceAll("'", "&#39;");
 }
 
-export const TURBO_OPEN_LANGS = Object.freeze(["cabol", "pascard", "adabasic", "cardalog", "karda", "uplc", "cardaql", "spada", "forthano", "lamada", "linada", "adatalk"]);
+export const TURBO_OPEN_LANGS = Object.freeze(["cabol", "pascard", "adabasic", "cardalog", "karda", "uplc", "cardaql", "spada", "forthano", "lamada", "linada", "adatalk", "objuplc"]);
 const TURBO_OPEN_EXTS = {
   cabol: ".cabol", pascard: ".pascard", adabasic: ".abas", cardalog: ".clog", karda: ".karda",
   uplc: ".upc", cardaql: ".upql", spada: ".ada", forthano: ".4th",
-  lamada: ".lama", linada: ".lina", adatalk: ".atalk",
+  lamada: ".lama", linada: ".lina", adatalk: ".atalk", objuplc: ".m",
 };
 const TURBO_OPEN_PARAMS = new Set(["lang", "file", "bundle", "line", "col", "mode", "bp"]);
 const MAX_TURBO_URL_CHARS = 2048;

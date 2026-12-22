@@ -20,7 +20,7 @@ Entry point: `nix develop -c make help`.
 ## CABOL-family languages & branded editions
 
 Alongside C11, Haskell, Chez Scheme, and Prolog, Turbo carries first-class
-profiles for all twelve CABOL-family smart-contract languages from the
+profiles for all thirteen CABOL-family smart-contract languages from the
 [cabol](https://github.com/zw3rk/cabol) project, each with a dedicated
 Borland-style branded edition:
 
@@ -38,6 +38,7 @@ Borland-style branded edition:
 | LamAda | `.lama` | `lamada` | `TurboLamAda` (`build/turbo_lamada`) | `lamada` |
 | LinAda | `.lina` | `linada` | `TurboLinAda` (`build/turbo_linada`) | `linada` |
 | AdaTalk | `.atalk` | `adatalk` | `TurboAdaTalk` (`build/turbo_adatalk`) | `adatalk` |
+| Obj-uplC | `.m` | `objuplc` | `TurboObjUplC` (`build/turbo_objuplc`) | `objuplc` |
 
 Branded aliases (`TurboCABOL`, `turbocabol`, `TurboPasCard`, …, plus
 `abas`/`clog`) work with `--lang` and `TIMUI_LANG`; `--lang cobol` stays
@@ -61,18 +62,20 @@ Scheme (`define-validator`, hygienic `define-syntax-rule` macros, `;`
 comments); TurboLinAda highlights ownership forms (`validator`,
 `OwnInput` discharge, `//` comments); TurboAdaTalk highlights
 Smalltalk-80 (`Validator subclass:`, keyword selectors, `"..."`
-comments, `'...'` symbols).
+comments, `'...'` symbols); TurboObjUplC highlights Objective-C forms
+(`@validator`, `@record`, `@variant`, `[...]` message sends, `//`
+comments).
 The `.uplc` UPLC Inspector profile remains display-only
 (`compile_verb = NULL`).
 
-**Compile / Run / Check (CABOL v0.9.0 uniform CLI).** All twelve binaries
-(`cabol`, `pascard`, `adabasic`, `cardalog`, `karda`, `uplcc`, `cardaql`, `spada`, `forthano`, `lamada`, `linada`, `adatalk`) share one subcommand
+**Compile / Run / Check (CABOL v0.9.0 uniform CLI).** All thirteen binaries
+(`cabol`, `pascard`, `adabasic`, `cardalog`, `karda`, `uplcc`, `cardaql`, `spada`, `forthano`, `lamada`, `linada`, `adatalk`, `objuplc`) share one subcommand
 vocabulary — `compile`, `check`, `run` (alias `eval`), and `cost` — with
 flags accepted before or after `FILE`. Turbo uses that uniform surface
 for every edition: F9 (Make) runs
 `<cli> compile [flags…] FILE -o <stem>.uplc` as literal argv, and Ctrl-F9
 runs `<cli> run FILE [flags…]` into the tool-output window (no executable
-handoff, no `X_OK` check) for all twelve languages. The C path is unchanged.
+handoff, no `X_OK` check) for all thirteen languages. The C path is unchanged.
 Compiler binaries and flags are env-overridable: `CABOL`/`CABOLFLAGS`
 (`cabol`), `PASCARD`/`PASCARDFLAGS` (`pascard`),
 `ADABASIC`/`ADABASICFLAGS` (`adabasic`),
@@ -80,16 +83,16 @@ Compiler binaries and flags are env-overridable: `CABOL`/`CABOLFLAGS`
 `UPLCC`/`UPLCCFLAGS` (`uplcc`), `CARDAQL`/`CARDAQLFLAGS` (`cardaql`),
 `SPADA`/`SPADAFLAGS` (`spada`),
 `FORTHANO`/`FORTHANOFLAGS` (`forthano`), `LAMADA`/`LAMADAFLAGS` (`lamada`),
-`LINADA`/`LINADAFLAGS` (`linada`), `ADATALK`/`ADATALKFLAGS` (`adatalk`).
+`LINADA`/`LINADAFLAGS` (`linada`), `ADATALK`/`ADATALKFLAGS` (`adatalk`), `OBJUPLC`/`OBJUPLCFLAGS` (`objuplc`).
 
-**LSP / DAP (CABOL v0.9.0).** All twelve languages share the unified
+**LSP / DAP (CABOL v0.9.0).** All thirteen languages share the unified
 `cabol-lsp` server (`lsp_server_bin = "cabol-lsp"`), with language ids
 `cabol`, `pascard`, `adabasic`, `cardalog`, `karda`, `uplc`, `cardaql`, `spada`,
-`forthano`, `lamada`, `linada`, and `adatalk`
+`forthano`, `lamada`, `linada`, `adatalk`, and `objuplc`
 matching the server's frontend dispatch. Resolution is per-language env first
 (`CABOL_LSP`, `PASCARD_LSP`, `ADABASIC_LSP`, `CARDALOG_LSP`, `KARDA_LSP`,
 `UPLC_LSP`, `CARDAQL_LSP`, `SPADA_LSP`, `FORTHANO_LSP`, `LAMADA_LSP`,
-`LINADA_LSP`, `ADATALK_LSP`),
+`LINADA_LSP`, `ADATALK_LSP`, `OBJUPLC_LSP`),
 then the shared `CABOL_LSP` fallback, then the static `cabol-lsp` bin;
 when no server binary resolves, completion falls back to local
 outline/keyword/builtin docs with no errors. Debugging shares the
@@ -154,7 +157,7 @@ not edit `web/runtime/` by hand; app-specific shell modules live in `web/`.
   never committed), `www-turbo` also serves it as
   `www/turbo/cabol_browser_worker.bc.js`. The web tool host
   (`web/cabol_tools.js` + `web/cabol_engine_bridge.js`) then runs
-  compile/run/eval/check/test/cost for all twelve CABOL-family languages
+  compile/run/eval/check/test/cost for all thirteen CABOL-family languages
   through that live engine in a Web Worker — real `.uplc`/`.uplc.map`
   and Flat/CPU/Mem metrics (`estimate = 0`) in the UPLC Inspector and
   status bar. The worker URL defaults to `./cabol_browser_worker.bc.js`

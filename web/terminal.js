@@ -11,8 +11,8 @@ import { createTerminalLinks } from "./links.js?v=20261023.1";
 import { openSettingsStorage, ED_CONFIG_PATH } from "./settings.js?v=20261020.10";
 import { createWebSession } from "../runtime/session.js?v=20261023.1";
 import { migrateCabolWorkspace, readMeta, writeMeta, applyMetaBreakpoints, readBreakpointsFromC, normalizeThemeId } from "./cabol_workspace.js?v=20261020.10";
-import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest, CANON_VESTING_SOURCES, SAMPLE_SOURCES, seedSourceFor } from "./cabol_tools.js?v=20261221.03";
-import { bundleZipFor, downloadBlob, parseBundleZip, readBundleFromHash, slugOf } from "./cabol_bundle.js?v=20261221.03";
+import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest, CANON_VESTING_SOURCES, SAMPLE_SOURCES, seedSourceFor } from "./cabol_tools.js?v=20261222.01";
+import { bundleZipFor, downloadBlob, parseBundleZip, readBundleFromHash, slugOf } from "./cabol_bundle.js?v=20261222.01";
 import { signAndSubmitWithKalxas } from "./kalxas_submit.js?v=20261218.1";
 
 const screen = document.querySelector("#screen");
@@ -23,7 +23,7 @@ const restart = document.querySelector("#restart");
 const expandButton = document.querySelector("#fullscreen");
 const windowElement = document.querySelector(".window");
 const sessionNote = document.querySelector("#session-note");
-const assetRevision = "20261221.03";
+const assetRevision = "20261222.01";
 
 let inputFactoryPromise;
 let renderer;
@@ -52,7 +52,7 @@ const EDITION_NAMES = {
   c: "Turbo C", cabol: "TurboCABOL", pascard: "TurboPasCard",
   adabasic: "TurboAdaBasic", cardalog: "TurboCardaLog", karda: "TurboKarda",
   uplc: "TurboUplC", cardaql: "TurboCardaQL", spada: "TurboSPADA",
-  forthano: "TurboForthano", lamada: "TurboLamAda", linada: "TurboLinAda", adatalk: "TurboAdaTalk",
+  forthano: "TurboForthano", lamada: "TurboLamAda", linada: "TurboLinAda", adatalk: "TurboAdaTalk", objuplc: "TurboObjUplC",
 };
 const EDITION_ALIASES = {
   c: "c", c11: "c", cabol: "cabol", turbocabol: "cabol",
@@ -67,6 +67,7 @@ const EDITION_ALIASES = {
   lamada: "lamada", lama: "lamada", turbolamada: "lamada",
   linada: "linada", lina: "linada", turbolinada: "linada",
   adatalk: "adatalk", atalk: "adatalk", turboadatalk: "adatalk",
+  objuplc: "objuplc", "obj-uplc": "objuplc", turboobjuplc: "objuplc",
 };
 function normalizeLang(value) {
   if (typeof value !== "string") return null;
@@ -75,7 +76,7 @@ function normalizeLang(value) {
 const LANG_EXTS = {
   cabol: ".cabol", pascard: ".pascard", adabasic: ".abas", cardalog: ".clog",
   karda: ".karda", uplc: ".upc", cardaql: ".upql", spada: ".ada",
-  forthano: ".4th", lamada: ".lama", linada: ".lina", adatalk: ".atalk", c: ".c",
+  forthano: ".4th", lamada: ".lama", linada: ".lina", adatalk: ".atalk", objuplc: ".m", c: ".c",
 };
 // turbo_c.wasm now carries a native C profile for every CABOL-family
 // edition (including TurboSPADA and the Stage 2A editions), so each

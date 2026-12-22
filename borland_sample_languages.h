@@ -2709,7 +2709,8 @@ static const char *const sample_adatalk_keywords_[] = {"self",
                                                        "field",
                                                        "fields"};
 static const SampleStdDoc sample_adatalk_docs_[] = {
-    {"subclass:", "Validator subclass: Name [ ... ] — Validator class definition"},
+    {"subclass:",
+     "Validator subclass: Name [ ... ] — Validator class definition"},
     {"datum", "datum Name tag: N [ field : Type. ] — Datum declaration"},
     {"redeemer", "redeemer Name [ Arm tag: N. ] — Redeemer declaration"},
     {"params", "params [ field : Type. ] — Script parameters"},
@@ -2794,12 +2795,10 @@ sample_adatalk_outline_parse_(const TimuiBorlandTextSnapshot *snap,
         continue;
       if (sample_imatch_at_(it.line, it.len, p, "Validator subclass:")) {
         size_t pos = p + strlen("Validator subclass:");
-        while (pos < it.len &&
-               (it.line[pos] == ' ' || it.line[pos] == '\t' ||
-                it.line[pos] == '#'))
+        while (pos < it.len && (it.line[pos] == ' ' || it.line[pos] == '\t' ||
+                                it.line[pos] == '#'))
           ++pos;
-        if (pos < it.len &&
-            sample_intel_is_ident_start_(it.line[pos]))
+        if (pos < it.len && sample_intel_is_ident_start_(it.line[pos]))
           (void)sample_symbol_push_ident_(
               out, &count, cap, &it, pos, p, SAMPLE_SYM_STRUCT,
               sample_intel_is_ident_start_, sample_intel_is_ident_char_);
@@ -2807,23 +2806,19 @@ sample_adatalk_outline_parse_(const TimuiBorlandTextSnapshot *snap,
                  sample_imatch_at_(it.line, it.len, p, "redeemer ")) {
         /* Modern Option A declaration: push the declared type name. */
         size_t pos = p;
-        while (pos < it.len &&
-               sample_intel_is_ident_char_(it.line[pos]))
+        while (pos < it.len && sample_intel_is_ident_char_(it.line[pos]))
           ++pos;
-        while (pos < it.len &&
-               (it.line[pos] == ' ' || it.line[pos] == '\t' ||
-                it.line[pos] == '#'))
+        while (pos < it.len && (it.line[pos] == ' ' || it.line[pos] == '\t' ||
+                                it.line[pos] == '#'))
           ++pos;
-        if (pos < it.len &&
-            sample_intel_is_ident_start_(it.line[pos]))
+        if (pos < it.len && sample_intel_is_ident_start_(it.line[pos]))
           (void)sample_symbol_push_ident_(
               out, &count, cap, &it, pos, p, SAMPLE_SYM_STRUCT,
               sample_intel_is_ident_start_, sample_intel_is_ident_char_);
       } else if (sample_intel_is_ident_start_(it.line[p])) {
         /* Modern block method header (indented): keyword or unary. */
         size_t mend =
-            sample_scan_ident_(it.line, it.len, p,
-                               sample_intel_is_ident_char_);
+            sample_scan_ident_(it.line, it.len, p, sample_intel_is_ident_char_);
         size_t q = mend;
         bool is_method = false;
         if (q < it.len && it.line[q] == ':')
@@ -2835,8 +2830,8 @@ sample_adatalk_outline_parse_(const TimuiBorlandTextSnapshot *snap,
             is_method = true;
         }
         if (is_method)
-          (void)sample_symbol_push_at_(out, &count, cap, &it, p,
-                                       mend - p, 0, SAMPLE_SYM_FUNCTION);
+          (void)sample_symbol_push_at_(out, &count, cap, &it, p, mend - p, 0,
+                                       SAMPLE_SYM_FUNCTION);
       } else if (it.line[0] == '!' && it.len > 1u &&
                  sample_intel_is_ident_start_(it.line[1])) {
         size_t end = sample_scan_ident_(it.line, it.len, 1u,
@@ -2858,6 +2853,107 @@ sample_adatalk_outline_parse_(const TimuiBorlandTextSnapshot *snap,
     }
   }
   return count;
+}
+/* 5e9. TurboObjUplC (.m, objuplc) --------------------------------------- */
+/* Objective-C-flavored dialect for Cardano validators
+ * (cabol/examples/obj_uplc): `//` comments, `@record`/`@variant`/
+ * `@validator` directives, `[...]` message sends and `require(...)`. */
+static const char *const sample_objuplc_extensions_[] = {".m", NULL};
+static const char *const sample_objuplc_aliases_[] = {
+    BORLAND_SAMPLE_LANG_OBJUPLC_ALIASES, NULL};
+static const char *const sample_objuplc_keywords_[] = {
+    "validator", "implementation", "end",    "record", "variant",
+    "opaque",    "params",         "encode", "decode", "require",
+    "switch",    "case",           "for",    "in",     "return",
+    "if",        "else",           "true",   "false",  "void"};
+static const char *const sample_objuplc_types_[] = {
+    "Bool", "Int",  "Pkh",    "Lovelace", "PosixTime", "PolicyId",  "AssetName",
+    "Bps",  "Data", "TxInfo", "TxOut",    "MintEntry", "ScriptHash"};
+static const SampleStdDoc sample_objuplc_docs_[] = {
+    {"@validator", "@validator(spending) Name — Validator declaration"},
+    {"@implementation", "@implementation Name — Implementation block"},
+    {"@record", "@record Name { ... } — Datum/record declaration"},
+    {"@variant", "@variant Name { ... } — Redeemer/variant declaration"},
+    {"@opaque", "@opaque Name — Opaque (uninterpreted) datum/redeemer"},
+    {"@params", "@params { ... } — Script parameters"},
+    {"@encode", "@encode(value) — Encode a value to Plutus Data"},
+    {"@decode", "@decode(data) — Decode Plutus Data"},
+    {"@end", "@end — End of the implementation block"},
+    {"require", "require(cond) — Abort unless cond holds"}};
+static size_t sample_objuplc_lex_step_(const char *p, size_t len, size_t off,
+                                       bool first_nonblank, bool preceded_by_ws,
+                                       void *state,
+                                       TimuiBorlandSyntaxRole *role) {
+  unsigned char c = (unsigned char)p[off];
+  size_t end;
+  (void)first_nonblank;
+  (void)preceded_by_ws;
+  (void)state;
+  if (c == '/' && off + 1u < len && p[off + 1u] == '/') {
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return sample_scan_eol_(p, len, off);
+  }
+  if (c == '/' && off + 1u < len && p[off + 1u] == '*') {
+    *role = TIMUI_BORLAND_SYNTAX_COMMENT;
+    return sample_scan_block2_(p, len, off, "*/");
+  }
+  if (c == '"') {
+    *role = TIMUI_BORLAND_SYNTAX_STRING;
+    return sample_lex_quoted_(p, len, off, '"');
+  }
+  if (c == '@' && off + 1u < len && sample_intel_is_ident_start_(p[off + 1u])) {
+    end =
+        sample_scan_ident_utf8_(p, len, off + 2u, sample_intel_is_ident_char_);
+    if (sample_kw_match_(p + off + 1u, end - off - 1u, sample_objuplc_keywords_,
+                         SAMPLE_ARRAY_LEN_(sample_objuplc_keywords_)))
+      *role = TIMUI_BORLAND_SYNTAX_KEYWORD;
+    else
+      *role = TIMUI_BORLAND_SYNTAX_TYPE;
+    return end;
+  }
+  if (c >= '0' && c <= '9') {
+    *role = TIMUI_BORLAND_SYNTAX_NUMBER;
+    return sample_lex_number_(p, len, off + 1u, "._");
+  }
+  if (sample_intel_is_ident_start_((char)c)) {
+    end =
+        sample_scan_ident_utf8_(p, len, off + 1u, sample_intel_is_ident_char_);
+    if (sample_kw_match_(p + off, end - off, sample_objuplc_keywords_,
+                         SAMPLE_ARRAY_LEN_(sample_objuplc_keywords_)))
+      *role = TIMUI_BORLAND_SYNTAX_KEYWORD;
+    else if (sample_kw_match_(p + off, end - off, sample_objuplc_types_,
+                              SAMPLE_ARRAY_LEN_(sample_objuplc_types_)) ||
+             (c >= 'A' && c <= 'Z'))
+      *role = TIMUI_BORLAND_SYNTAX_TYPE;
+    return end;
+  }
+  return off;
+}
+static TimuiBorlandResult sample_syntax_objuplc_(
+    const TimuiBorlandContext *ctx, const TimuiBorlandTextSnapshot *snap,
+    TimuiBorlandScratch *scratch, const TimuiBorlandDecoration **out_spans,
+    size_t *out_count) {
+  (void)ctx;
+  return sample_syntax_engine_(snap, scratch, out_spans, out_count,
+                               sample_objuplc_lex_step_);
+}
+static size_t
+sample_objuplc_outline_parse_(const TimuiBorlandTextSnapshot *snap,
+                              SampleSymbol *out, size_t cap) {
+  static const SampleKwKind kObjUplcDefs[] = {
+      {"@record", SAMPLE_SYM_STRUCT},
+      {"@variant", SAMPLE_SYM_ENUM},
+      {"@opaque", SAMPLE_SYM_STRUCT},
+      {"@implementation", SAMPLE_SYM_HEADER},
+      {"@validator(spending)", SAMPLE_SYM_HEADER},
+      {"@validator(minting)", SAMPLE_SYM_HEADER},
+      {"@validator(certifying)", SAMPLE_SYM_HEADER},
+      {"@validator(rewarding)", SAMPLE_SYM_HEADER},
+      {"@validator(voting)", SAMPLE_SYM_HEADER},
+      {"@validator(proposing)", SAMPLE_SYM_HEADER}};
+  return sample_kw_outline_parse_(
+      snap, out, cap, kObjUplcDefs, SAMPLE_ARRAY_LEN_(kObjUplcDefs),
+      sample_intel_is_ident_start_, sample_intel_is_ident_char_);
 }
 
 /* =========================================================================
@@ -3060,6 +3156,16 @@ static const SampleLanguageProfile sample_language_adatalk_ =
         sample_adatalk_docs_, sample_adatalk_keywords_, "#adatalk", "compile",
         ".uplc", "run", "check", "ADATALK_LSP", "ADATALK_DAP", "cabol-dap");
 
+static const SampleLanguageProfile sample_language_objuplc_ =
+    SAMPLE_LANG_PROFILE_(
+        "Obj-uplC", "objuplc", "cabol-lsp", "OBJUPLC", "objuplc",
+        "OBJUPLCFLAGS", NULL, sample_objuplc_extensions_,
+        sample_objuplc_aliases_, sample_intel_is_ident_start_,
+        sample_intel_is_ident_char_, sample_syntax_objuplc_,
+        sample_objuplc_outline_parse_, sample_objuplc_docs_,
+        sample_objuplc_keywords_, "#objuplc", "compile", ".uplc", "run",
+        "check", "OBJUPLC_LSP", "OBJUPLC_DAP", "cabol-dap");
+
 /* `.uplc` is display-only: compile_verb NULL keeps the legacy path, so the
  * no-overwrite guard in sample_compile_output_path_ never maps a `.uplc`
  * source onto itself through this profile. */
@@ -3087,7 +3193,7 @@ static const SampleLanguageProfile *const sample_all_languages_[] = {
     &sample_language_uplcc_,    &sample_language_cardaql_,
     &sample_language_spada_,    &sample_language_forthano_,
     &sample_language_lamada_,   &sample_language_linada_,
-    &sample_language_adatalk_};
+    &sample_language_adatalk_,  &sample_language_objuplc_};
 
 #define SAMPLE_TURBO_PROFILE_(prog, name, file, langs, nlangs, def_lang)       \
   {(prog),                                                                     \
@@ -3188,6 +3294,10 @@ static const SampleWorkbenchProfile sample_profile_adatalk_ =
     SAMPLE_BRANDED_PROFILE_("turbo_adatalk", "TurboAdaTalk", "new.atalk", 16u,
                             &sample_language_adatalk_);
 
+static const SampleWorkbenchProfile sample_profile_objuplc_ =
+    SAMPLE_BRANDED_PROFILE_("turbo_objuplc", "TurboObjUplC", "new.m", 17u,
+                            &sample_language_objuplc_);
+
 #undef SAMPLE_BRANDED_PROFILE_
 
 #undef SAMPLE_TURBO_PROFILE_
@@ -3232,7 +3342,8 @@ static const SampleWorkbenchProfile *const sample_tool_profiles_[] = {
     &sample_profile_karda_,    &sample_profile_uplcc_,
     &sample_profile_cardaql_,  &sample_profile_spada_,
     &sample_profile_forthano_, &sample_profile_lamada_,
-    &sample_profile_linada_,   &sample_profile_adatalk_};
+    &sample_profile_linada_,   &sample_profile_adatalk_,
+    &sample_profile_objuplc_};
 
 static inline const SampleWorkbenchProfile *
 sample_workbench_profile_for_lang_(const SampleWorkbenchProfile *base,
@@ -3253,7 +3364,8 @@ sample_workbench_profile_for_lang_(const SampleWorkbenchProfile *base,
  * turbo_karda/turbokarda, turbo_uplc/turbouplc, turbo_cardaql/turbocardaql,
  * turbo_spada/turbospada, turbo_forthano/turboforthano,
  * turbo_lamada/turbolamada, turbo_linada/turbolinada,
- * turbo_adatalk/turboadatalk launch their branded profile; anything else
+ * turbo_adatalk/turboadatalk, turbo_objuplc/turboobjuplc launch their
+ * branded profile; anything else
  * (including NULL/empty) falls back to Turbo C. */
 static inline bool sample_argv0_name_eq_(const char *base, size_t base_len,
                                          const char *name) {
@@ -3300,7 +3412,9 @@ sample_workbench_profile_for_argv0_(const char *a0) {
                    {"turbo_linada", &sample_profile_linada_},
                    {"turbolinada", &sample_profile_linada_},
                    {"turbo_adatalk", &sample_profile_adatalk_},
-                   {"turboadatalk", &sample_profile_adatalk_}};
+                   {"turboadatalk", &sample_profile_adatalk_},
+                   {"turbo_objuplc", &sample_profile_objuplc_},
+                   {"turboobjuplc", &sample_profile_objuplc_}};
   const char *base = a0 ? strrchr(a0, '/') : NULL;
   size_t i, base_len;
   base = base ? base + 1 : a0;

@@ -118,6 +118,8 @@ static void cabol_all_syntax_(void) {
   const SampleLanguageProfile *linada = sample_language_by_name_("TurboLinAda");
   const SampleLanguageProfile *adatalk =
       sample_language_by_name_("TurboAdaTalk");
+  const SampleLanguageProfile *objuplc =
+      sample_language_by_name_("TurboObjUplC");
   static const char cabol_text[] =
       "IDENTIFICATION DIVISION.\n"
       "       *> floating comment words\n"
@@ -313,11 +315,29 @@ static void cabol_all_syntax_(void) {
       "        | tx |\n"
       "        tx := self txInfo.\n"
       "        ^ (tx signatories includes: datum beneficiary)\n"
-      "            and: [ tx validityRange startsStrictlyAfter: datum deadline ]\n"
+      "            and: [ tx validityRange startsStrictlyAfter: datum deadline "
+      "]\n"
       "    ]\n"
       "]\n";
+  static const char objuplc_text[] =
+      "// objuplc comment words\n"
+      "@record VestingDatum { Pkh beneficiary; PosixTime deadline; }\n"
+      "@opaque OpaqueRedeemer;\n"
+      "@validator(spending) Vesting\n"
+      "@implementation Vesting\n"
+      "- (Bool)validate:(VestingDatum)datum redeeming:(OpaqueRedeemer)redeemer "
+      "{\n"
+      "  TxInfo tx = [self txInfo];\n"
+      "  if ([tx validityStartsAfter:datum.deadline]) {\n"
+      "    require([tx isSignedBy:datum.beneficiary]);\n"
+      "    return true;\n"
+      "  }\n"
+      "  return false;\n"
+      "}\n"
+      "@end\n";
   assert(cabol && pascard && adabasic && cardalog && karda && uplcc &&
-         cardaql && spada && forthano && lamada && linada && adatalk);
+         cardaql && spada && forthano && lamada && linada && adatalk &&
+         objuplc);
 
   /* CABOL */
   CHECK_ROLE(cabol, cabol_text, "IDENTIFICATION", TIMUI_BORLAND_SYNTAX_KEYWORD);
@@ -618,6 +638,22 @@ static void cabol_all_syntax_(void) {
   cabol_outline_has_(adatalk, adatalk_text, "validate");
   cabol_outline_has_(adatalk, adatalk_text, "VestingDatum");
   cabol_outline_has_(adatalk, adatalk_text, "VestingRedeemer");
+  CHECK_ROLE(objuplc, objuplc_text, "// objuplc comment",
+             TIMUI_BORLAND_SYNTAX_COMMENT);
+  CHECK_ROLE(objuplc, objuplc_text, "@record", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(objuplc, objuplc_text, "@opaque", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(objuplc, objuplc_text, "@validator", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(objuplc, objuplc_text, "@implementation",
+             TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(objuplc, objuplc_text, "@end", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(objuplc, objuplc_text, "require", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(objuplc, objuplc_text, "true", TIMUI_BORLAND_SYNTAX_KEYWORD);
+  CHECK_ROLE(objuplc, objuplc_text, "VestingDatum", TIMUI_BORLAND_SYNTAX_TYPE);
+  CHECK_ROLE(objuplc, objuplc_text, "Pkh", TIMUI_BORLAND_SYNTAX_TYPE);
+  CHECK_ROLE(objuplc, objuplc_text, "Bool", TIMUI_BORLAND_SYNTAX_TYPE);
+  cabol_outline_has_(objuplc, objuplc_text, "VestingDatum");
+  cabol_outline_has_(objuplc, objuplc_text, "OpaqueRedeemer");
+  cabol_outline_has_(objuplc, objuplc_text, "Vesting");
 }
 
 typedef struct {
@@ -811,7 +847,7 @@ static void cabol_compile_output_guard_(void) {
   assert(strcmp(out, "contract.uplc"));
   assert(sample_compile_output_path_(cabol, "foo.cabol", out, sizeof out));
   assert(!strcmp(out, "foo.uplc"));
-  for (i = 4u; i < 17u; ++i) {
+  for (i = 4u; i < 18u; ++i) {
     const SampleLanguageProfile *lang = sample_all_languages_[i];
     if (i == 9u)
       continue; /* UPLC display profile has no compile_out_ext. */
@@ -907,6 +943,14 @@ static void cabol_argv0_dispatch_(void) {
          &sample_profile_adatalk_);
   assert(sample_workbench_profile_for_argv0_("TurboAdaTalk") ==
          &sample_profile_adatalk_);
+  assert(sample_workbench_profile_for_argv0_("turbo_objuplc") ==
+         &sample_profile_objuplc_);
+  assert(sample_workbench_profile_for_argv0_("turboobjuplc") ==
+         &sample_profile_objuplc_);
+  assert(sample_workbench_profile_for_argv0_("TurboObjUplC") ==
+         &sample_profile_objuplc_);
+  assert(sample_workbench_profile_for_argv0_("/usr/local/bin/turbo_objuplc") ==
+         &sample_profile_objuplc_);
   assert(sample_workbench_profile_for_argv0_("turbo_c") ==
          &sample_profile_turbo_c_);
   assert(sample_workbench_profile_for_argv0_("borland_editor") ==
@@ -917,14 +961,15 @@ static void cabol_argv0_dispatch_(void) {
   assert(sample_workbench_profile_for_argv0_(NULL) == &sample_profile_turbo_c_);
 }
 
-/* Ctrl-F9 (v0.4.0): all twelve family languages route Run through the
+/* Ctrl-F9 (v0.4.0): all thirteen family languages route Run through the
  * `run` verb into the tool window. The refusal message helper is kept
  * for profiles without a run route, exercised via a synthetic copy. */
 static void cabol_ctrlf9_all_run_(void) {
   static const char *const kAll[] = {
       "TurboCABOL",    "TurboPasCard", "TurboAdaBasic", "TurboCardaLog",
       "TurboKarda",    "TurboUplC",    "TurboCardaQL",  "TurboSPADA",
-      "TurboForthano", "TurboLamAda",  "TurboLinAda",   "TurboAdaTalk"};
+      "TurboForthano", "TurboLamAda",  "TurboLinAda",   "TurboAdaTalk",
+      "TurboObjUplC"};
   unsigned i;
   for (i = 0; i < sizeof kAll / sizeof kAll[0]; ++i) {
     const SampleLanguageProfile *lang = sample_language_by_name_(kAll[i]);
@@ -1173,7 +1218,9 @@ int main(int argc, char **argv) {
       {"TurboLinAda", "TurboLinAda", "lina", "LINADA", "LINADAFLAGS",
        "LINADA_LSP", "run", "LINADA_DAP", "linada"},
       {"TurboAdaTalk", "TurboAdaTalk", "atalk", "ADATALK", "ADATALKFLAGS",
-       "ADATALK_LSP", "run", "ADATALK_DAP", "adatalk"}};
+       "ADATALK_LSP", "run", "ADATALK_DAP", "adatalk"},
+      {"TurboObjUplC", "TurboObjUplC", "m", "OBJUPLC", "OBJUPLCFLAGS",
+       "OBJUPLC_LSP", "run", "OBJUPLC_DAP", "objuplc"}};
   char path[] = "/tmp/timui-cabol-open-XXXXXX";
   int fd, sink;
   unsigned i;
@@ -1183,13 +1230,13 @@ int main(int argc, char **argv) {
   }
   /* Existing language indices 0..3 untouched; family appended at 4..8,
    * UPLC display profile appended at 9, TurboUplC/TurboCardaQL/TurboSPADA
-   * at 10/11/12, Stage 2A editions at 13/14/15/16. */
+   * at 10/11/12, Stage 2A editions at 13/14/15/16, TurboObjUplC at 17. */
   assert(!strcmp(sample_all_languages_[0]->name, "C11"));
   assert(!strcmp(sample_all_languages_[1]->name, "Haskell"));
   assert(!strcmp(sample_all_languages_[2]->name, "Scheme"));
   assert(!strcmp(sample_all_languages_[3]->name, "Prolog"));
   assert(sizeof(sample_all_languages_) / sizeof(sample_all_languages_[0]) ==
-         17u);
+         18u);
   assert(!strcmp(sample_all_languages_[9]->name, "UPLC"));
   assert(sample_all_languages_[9]->compile_verb == NULL);
   assert(
@@ -1211,6 +1258,8 @@ int main(int argc, char **argv) {
   assert(sample_language_matches_path_(sample_all_languages_[15], "x.lina"));
   assert(!strcmp(sample_all_languages_[16]->name, "AdaTalk"));
   assert(sample_language_matches_path_(sample_all_languages_[16], "x.atalk"));
+  assert(!strcmp(sample_all_languages_[17]->name, "Obj-uplC"));
+  assert(sample_language_matches_path_(sample_all_languages_[17], "x.m"));
   assert(sample_native_keys_ != NULL && sample_native_step_ != NULL);
 
   fd = mkstemp(path);

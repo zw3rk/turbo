@@ -170,7 +170,13 @@ int main(void) {
                    {"AdaTalk", "demo.atalk"},
                    {"atalk", "demo.atalk"},
                    {"turboadatalk", "demo.atalk"},
-                   {"TurboAdaTalk", "demo.atalk"}};
+                   {"TurboAdaTalk", "demo.atalk"},
+                   {"objuplc", "demo.m"},
+                   {"OBJUPLC", "demo.m"},
+                   {"Obj-uplC", "demo.m"},
+                   {"obj-uplc", "demo.m"},
+                   {"turboobjuplc", "demo.m"},
+                   {"TurboObjUplC", "demo.m"}};
     size_t fi;
     for (fi = 0; fi < sizeof kFamily / sizeof kFamily[0]; ++fi) {
       const char *fargs[] = {"sample", "--lang", kFamily[fi].lang,
@@ -191,6 +197,7 @@ int main(void) {
       const char *eq_linada[] = {"sample", "--lang=TurboLinAda", "demo.lina"};
       const char *eq_adatalk[] = {"sample", "--lang=TurboAdaTalk",
                                   "demo.atalk"};
+      const char *eq_objuplc[] = {"sample", "--lang=TurboObjUplC", "demo.m"};
       CHECK(borland_sample_parse_args(3, eq_args, "untitled.c", &parsed) ==
             TURBO_C_OK);
       CHECK(parsed.lang && !strcmp(parsed.lang, "TurboKarda"));
@@ -215,6 +222,9 @@ int main(void) {
       CHECK(borland_sample_parse_args(3, eq_adatalk, "untitled.c", &parsed) ==
             TURBO_C_OK);
       CHECK(parsed.lang && !strcmp(parsed.lang, "TurboAdaTalk"));
+      CHECK(borland_sample_parse_args(3, eq_objuplc, "untitled.c", &parsed) ==
+            TURBO_C_OK);
+      CHECK(parsed.lang && !strcmp(parsed.lang, "TurboObjUplC"));
     }
     saved = parsed;
     {

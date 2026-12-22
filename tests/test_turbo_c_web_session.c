@@ -527,6 +527,11 @@ int main(void) {
                       "Validator subclass: Vesting [", "startsStrictlyAfter");
   assert(remove("new.atalk") == 0);
   assert(remove(turbo_c_web_seed_marker_) == 0);
+  check_branded_extra("TurboObjUplC", &sample_profile_objuplc_,
+                      &sample_language_objuplc_, "new.m",
+                      "@validator(spending) Vesting", "validityStartsAfter");
+  assert(remove("new.m") == 0);
+  assert(remove(turbo_c_web_seed_marker_) == 0);
   assert(chdir(old_cwd) == 0);
   assert(rmdir(temp_dir) == 0);
   return 0;

@@ -35,6 +35,7 @@ const LANG_META = {
   lamada: { name: "LamAda", edition: "TurboLamAda", ext: ".lama", cli: "lamada" },
   linada: { name: "LinAda", edition: "TurboLinAda", ext: ".lina", cli: "linada" },
   adatalk: { name: "AdaTalk", edition: "TurboAdaTalk", ext: ".atalk", cli: "adatalk" },
+  objuplc: { name: "Obj-uplC", edition: "TurboObjUplC", ext: ".m", cli: "objuplc" },
   c: { name: "C", edition: "Turbo C", ext: ".c", cli: "cc" },
 };
 
@@ -388,7 +389,7 @@ function isPlainObject(v) { return v != null && typeof v === "object" && !Array.
 function boundedString(v, max) { return typeof v === "string" && v.length >= 1 && v.length <= max && !ZIP_CONTROL_RE.test(v); }
 function nonNegInt(v) { return Number.isSafeInteger(v) && v >= 0; }
 
-const MANIFEST_LANGS = new Set(["cabol", "pascard", "adabasic", "cardalog", "karda", "uplc", "cardaql", "spada", "forthano", "lamada", "linada", "adatalk", "c"]);
+const MANIFEST_LANGS = new Set(["cabol", "pascard", "adabasic", "cardalog", "karda", "uplc", "cardaql", "spada", "forthano", "lamada", "linada", "adatalk", "objuplc", "c"]);
 
 // Strict structural validation of a cabol-artifact-bundle/1 manifest.
 // Unknown extra keys are tolerated for forward compatibility; every

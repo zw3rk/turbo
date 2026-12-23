@@ -606,6 +606,40 @@ test("M-1: broken source with no live engine exits 1 (never quiet exit 0) and cl
   assert.match(mod2.results[0].text, /\[PROTOTYPE\].*unbalanced '\{'/s);
 });
 
+test("L-4: failed compile clears stale metrics and invalidates the previous build", async () => {
+  const fs = new FakeFS({ "/workspace/vest.lam": CANON_VESTING_SOURCES.lamada });
+  const mod = fakeModule();
+  const host = createCabolToolHost({ FS: fs, module: mod, handle: 1 });
+  const compile = id => host.handleRequest(JSON.stringify({
+    id, cli: "lamada", verb: "compile", argv: ["lamada", "compile", "/workspace/vest.lam"],
+    file: "/workspace/vest.lam", out: "/workspace/vest.uplc",
+  }));
+  await compile(1);
+  assert.equal(mod.results.at(-1).code, 0);
+  assert.ok(mod.metrics.at(-1).flat > 0 && mod.metrics.at(-1).cpu > 0, "good compile sets metrics");
+  assert.ok(host.madeByOut.get("/workspace/vest.uplc"), "good compile caches build");
+  // Break the source: the next compile fails and must not keep stale numbers.
+  fs.files.set("/workspace/vest.lam", "(module vesting\n");
+  await compile(2);
+  assert.equal(mod.results.at(-1).code, 1);
+  assert.match(mod.results.at(-1).text, /COMPILE FAILED/);
+  assert.deepEqual(mod.metrics.at(-1), { flat: 0, cpu: 0, mem: 0, estimate: 0 });
+  assert.equal(host.madeByOut.get("/workspace/vest.uplc"), undefined, "stale build invalidated");
+  assert.equal((mod.results.at(-1).text.match(/prototype model \(estimates\)/g) || []).length, 1);
+  // A failing check after a good compile clears metrics too.
+  fs.files.set("/workspace/vest.lam", CANON_VESTING_SOURCES.lamada);
+  await compile(3);
+  assert.ok(mod.metrics.at(-1).flat > 0);
+  fs.files.set("/workspace/vest.lam", "(module vesting\n");
+  await host.handleRequest(JSON.stringify({
+    id: 4, cli: "lamada", verb: "check", argv: ["lamada", "check", "/workspace/vest.lam"],
+    file: "/workspace/vest.lam", out: null,
+  }));
+  assert.equal(mod.results.at(-1).code, 1);
+  assert.deepEqual(mod.metrics.at(-1), { flat: 0, cpu: 0, mem: 0, estimate: 0 });
+  assert.equal(host.madeByOut.get("/workspace/vest.uplc"), undefined);
+});
+
 test("M-1: lexicalErrors accepts every shipped sample and canon source (13 languages)", () => {
   for (const [lang, templates] of Object.entries(SAMPLE_SOURCES)) {
     for (const [name, source] of Object.entries(templates)) {

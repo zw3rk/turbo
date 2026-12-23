@@ -103,6 +103,350 @@ function describeHttpFailure(status) {
   return `kalxas submit endpoint returned HTTP ${status}; nothing was submitted`;
 }
 
+// --- Minimal fail-closed CBOR (CIP-30 witness-set merge) --------------------
+// CIP-30 api.signTx() returns ONLY a CBOR transaction_witness_set (a map),
+// not a complete signed transaction. mergeWitnessSetIntoTx() splices those
+// witness entries into the unsigned tx's witness set (element 1) while
+// preserving the tx_body element byte-for-byte, so the tx hash and the
+// signatures computed over it stay valid. Some mock wallets instead return
+// a full [body, witness_set, is_valid, aux] array; that shape is accepted
+// only when its body bytes are byte-identical to the unsigned body.
+// Anything malformed, truncated, trailing, indefinite at the tx/witness
+// level, or body-mismatched is rejected (fail closed).
+
+function cborToBytes(value, what) {
+  if (value instanceof Uint8Array) return value;
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  if (typeof value === "string") return hexToBytes(value);
+  throw new Error(`kalxas submit: ${what} must be bytes or hex`);
+}
+
+function parseCborItem(bytes, offset, depth = 0) {
+  if (depth > 64) throw new Error("kalxas submit: CBOR nesting too deep");
+  const start = offset;
+  if (offset >= bytes.length) throw new Error("kalxas submit: truncated CBOR");
+  const initial = bytes[offset++];
+  const major = initial >> 5;
+  const info = initial & 0x1f;
+  let arg;
+  let indefinite = false;
+  if (info < 24) arg = info;
+  else if (info === 24) {
+    if (offset >= bytes.length) throw new Error("kalxas submit: truncated CBOR");
+    arg = bytes[offset++];
+  } else if (info === 25) {
+    if (major === 7) { // float16 payload
+      if (offset + 2 > bytes.length) throw new Error("kalxas submit: truncated CBOR");
+      offset += 2; arg = 0;
+    } else {
+      if (offset + 2 > bytes.length) throw new Error("kalxas submit: truncated CBOR");
+      arg = (bytes[offset] << 8) | bytes[offset + 1]; offset += 2;
+    }
+  } else if (info === 26) {
+    if (major === 7) {
+      if (offset + 4 > bytes.length) throw new Error("kalxas submit: truncated CBOR");
+      offset += 4; arg = 0;
+    } else {
+      if (offset + 4 > bytes.length) throw new Error("kalxas submit: truncated CBOR");
+      arg = ((bytes[offset] * 0x1000000) + ((bytes[offset + 1] << 16) | (bytes[offset + 2] << 8) | bytes[offset + 3])) >>> 0;
+      offset += 4;
+    }
+  } else if (info === 27) {
+    if (major === 7) {
+      if (offset + 8 > bytes.length) throw new Error("kalxas submit: truncated CBOR");
+      offset += 8; arg = 0;
+    } else {
+      if (offset + 8 > bytes.length) throw new Error("kalxas submit: truncated CBOR");
+      let v = 0n;
+      for (let i = 0; i < 8; i++) v = (v << 8n) | BigInt(bytes[offset + i]);
+      arg = v; offset += 8;
+    }
+  } else if (info === 31) {
+    if (major === 7) { // break
+      return { major, arg: null, start, end: offset, indefinite: false, items: null, pairs: null };
+    }
+    indefinite = true; arg = null;
+  } else {
+    throw new Error("kalxas submit: malformed CBOR (reserved additional information)");
+  }
+  const node = { major, arg, start, end: offset, indefinite, items: null, pairs: null };
+  if (major === 2 || major === 3) {
+    if (indefinite) {
+      node.items = [];
+      for (;;) {
+        if (offset >= bytes.length) throw new Error("kalxas submit: truncated CBOR (unterminated indefinite string)");
+        if (bytes[offset] === 0xff) { offset++; break; }
+        const chunk = parseCborItem(bytes, offset, depth + 1);
+        if (chunk.major !== major) throw new Error("kalxas submit: malformed CBOR (indefinite string chunk type)");
+        node.items.push(chunk); offset = chunk.end;
+      }
+    } else {
+      const len = typeof arg === "bigint" ? Number(arg) : arg;
+      if (!Number.isSafeInteger(len) || len < 0 || offset + len > bytes.length) {
+        throw new Error("kalxas submit: truncated CBOR (byte/text string overruns input)");
+      }
+      offset += len;
+    }
+  } else if (major === 4) {
+    node.items = [];
+    if (indefinite) {
+      for (;;) {
+        if (offset >= bytes.length) throw new Error("kalxas submit: truncated CBOR (unterminated indefinite array)");
+        if (bytes[offset] === 0xff) { offset++; break; }
+        const item = parseCborItem(bytes, offset, depth + 1);
+        node.items.push(item); offset = item.end;
+      }
+    } else {
+      const len = typeof arg === "bigint" ? Number(arg) : arg;
+      if (!Number.isSafeInteger(len) || len < 0) throw new Error("kalxas submit: malformed CBOR (array length)");
+      for (let i = 0; i < len; i++) {
+        const item = parseCborItem(bytes, offset, depth + 1);
+        node.items.push(item); offset = item.end;
+      }
+    }
+  } else if (major === 5) {
+    node.pairs = [];
+    if (indefinite) {
+      for (;;) {
+        if (offset >= bytes.length) throw new Error("kalxas submit: truncated CBOR (unterminated indefinite map)");
+        if (bytes[offset] === 0xff) { offset++; break; }
+        const key = parseCborItem(bytes, offset, depth + 1); offset = key.end;
+        const val = parseCborItem(bytes, offset, depth + 1); offset = val.end;
+        node.pairs.push([key, val]);
+      }
+    } else {
+      const len = typeof arg === "bigint" ? Number(arg) : arg;
+      if (!Number.isSafeInteger(len) || len < 0) throw new Error("kalxas submit: malformed CBOR (map length)");
+      for (let i = 0; i < len; i++) {
+        const key = parseCborItem(bytes, offset, depth + 1); offset = key.end;
+        const val = parseCborItem(bytes, offset, depth + 1); offset = val.end;
+        node.pairs.push([key, val]);
+      }
+    }
+  } else if (major === 6) {
+    const inner = parseCborItem(bytes, offset, depth + 1);
+    node.items = [inner]; offset = inner.end;
+  }
+  node.end = offset;
+  return node;
+}
+
+function parseWholeCbor(bytes, what) {
+  const node = parseCborItem(bytes, 0);
+  if (node.end !== bytes.length) {
+    throw new Error(`kalxas submit: ${what} has trailing bytes after the CBOR item`);
+  }
+  return node;
+}
+
+function encodeCborHeader(major, arg) {
+  const mt = major << 5;
+  const n = typeof arg === "bigint" ? arg : BigInt(arg);
+  if (n < 24n) return Uint8Array.of(mt | Number(n));
+  if (n < 0x100n) return Uint8Array.of(mt | 24, Number(n));
+  if (n < 0x10000n) return Uint8Array.of(mt | 25, Number(n >> 8n), Number(n & 0xffn));
+  if (n < 0x100000000n) {
+    return Uint8Array.of(mt | 26, Number(n >> 24n), Number((n >> 16n) & 0xffn), Number((n >> 8n) & 0xffn), Number(n & 0xffn));
+  }
+  const out = new Uint8Array(9); out[0] = mt | 27;
+  for (let i = 0; i < 8; i++) out[8 - i] = Number((n >> BigInt(i * 8)) & 0xffn);
+  return out;
+}
+
+function concatBytes(parts) {
+  let total = 0;
+  for (const p of parts) total += p.length;
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) { out.set(p, off); off += p.length; }
+  return out;
+}
+
+function bytesEqual(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function rawOf(bytes, node) { return bytes.slice(node.start, node.end); }
+
+function keyId(bytes, node) {
+  return BufferSourceHex(rawOf(bytes, node));
+}
+
+// Merge a CIP-30 signTx result into an unsigned transaction.
+// Returns the complete signed transaction as Uint8Array bytes.
+export function mergeWitnessSetIntoTx(unsignedTxBytes, witnessSetBytes) {
+  const txBytes = cborToBytes(unsignedTxBytes, "unsigned transaction");
+  const signedBytes = cborToBytes(witnessSetBytes, "wallet signTx result");
+  if (!txBytes.length || !signedBytes.length) {
+    throw new Error("kalxas submit: empty transaction or witness set");
+  }
+  const tx = parseWholeCbor(txBytes, "unsigned transaction");
+  if (tx.major !== 4 || tx.indefinite || !tx.items || (tx.items.length !== 3 && tx.items.length !== 4)) {
+    throw new Error("kalxas submit: unsigned transaction must be a CBOR array of 3 or 4 elements [body, witness_set, ...]");
+  }
+  const unsignedWs = tx.items[1];
+  if (!unsignedWs || unsignedWs.major !== 5 || unsignedWs.indefinite) {
+    throw new Error("kalxas submit: unsigned transaction witness_set (element 1) must be a definite CBOR map");
+  }
+  const signed = parseWholeCbor(signedBytes, "wallet signTx result");
+  // Full signed-tx array (some mock wallets): accept only a byte-identical body.
+  if (signed.major === 4 && !signed.indefinite && signed.items && (signed.items.length === 3 || signed.items.length === 4)) {
+    const signedBody = rawOf(signedBytes, signed.items[0]);
+    const unsignedBody = rawOf(txBytes, tx.items[0]);
+    if (!bytesEqual(signedBody, unsignedBody)) {
+      throw new Error("kalxas submit: signed transaction body differs from the unsigned transaction body; refusing to submit");
+    }
+    if (!signed.items[1] || signed.items[1].major !== 5) {
+      throw new Error("kalxas submit: signed transaction witness_set (element 1) must be a CBOR map");
+    }
+    return signedBytes.slice();
+  }
+  // Standard CIP-30: a transaction_witness_set map.
+  if (signed.major !== 5 || signed.indefinite || !signed.pairs) {
+    throw new Error("kalxas submit: wallet signTx result is neither a transaction_witness_set map nor a full signed transaction array");
+  }
+  const entries = new Map(); // keyRawHex -> {keyRaw, valueRaw}
+  for (const [k, v] of unsignedWs.pairs) {
+    const id = keyId(txBytes, k);
+    if (entries.has(id)) throw new Error("kalxas submit: duplicate key in unsigned transaction witness_set");
+    entries.set(id, { keyRaw: rawOf(txBytes, k), valueRaw: rawOf(txBytes, v), valueNode: v, valueBytes: txBytes });
+  }
+  for (const [k, v] of signed.pairs) {
+    if (k.major !== 0 || k.indefinite) {
+      throw new Error("kalxas submit: transaction_witness_set keys must be CBOR unsigned integers");
+    }
+    const id = keyId(signedBytes, k);
+    const existing = entries.get(id);
+    if (!existing) {
+      entries.set(id, { keyRaw: rawOf(signedBytes, k), valueRaw: rawOf(signedBytes, v), valueNode: v, valueBytes: signedBytes });
+      continue;
+    }
+    // Both sides arrays (e.g. key 0 vkey witnesses): concatenate elements.
+    if (existing.valueNode.major === 4 && !existing.valueNode.indefinite &&
+        v.major === 4 && !v.indefinite) {
+      const parts = [encodeCborHeader(4, existing.valueNode.items.length + v.items.length)];
+      for (const item of existing.valueNode.items) parts.push(rawOf(existing.valueBytes, item));
+      for (const item of v.items) parts.push(rawOf(signedBytes, item));
+      const merged = concatBytes(parts);
+      entries.set(id, { keyRaw: existing.keyRaw, valueRaw: merged, valueNode: null, valueBytes: merged });
+      continue;
+    }
+    throw new Error(`kalxas submit: duplicate witness_set key ${String(k.arg)} with non-array values; refusing to merge`);
+  }
+  const wsParts = [encodeCborHeader(5, entries.size)];
+  for (const e of entries.values()) wsParts.push(e.keyRaw, e.valueRaw);
+  const mergedWs = concatBytes(wsParts);
+  const txParts = [encodeCborHeader(4, tx.items.length), rawOf(txBytes, tx.items[0]), mergedWs];
+  for (let i = 2; i < tx.items.length; i++) txParts.push(rawOf(txBytes, tx.items[i]));
+  return concatBytes(txParts);
+}
+
+function decodeCborValue(bytes, node) {
+  if (node.major === 0) return typeof node.arg === "bigint" ? Number(node.arg) : node.arg;
+  if (node.major === 1) return -1 - (typeof node.arg === "bigint" ? Number(node.arg) : node.arg);
+  if (node.major === 2 || node.major === 3) {
+    if (node.indefinite) {
+      const parts = node.items.map(n => decodeCborValue(bytes, n));
+      return node.major === 2 ? concatBytes(parts) : parts.join("");
+    }
+    const info = bytes[node.start] & 0x1f;
+    const hdrLen = 1 + (info === 24 ? 1 : info === 25 ? 2 : info === 26 ? 4 : info === 27 ? 8 : 0);
+    const payload = bytes.slice(node.start + hdrLen, node.end);
+    return node.major === 2 ? payload : new TextDecoder().decode(payload);
+  }
+  if (node.major === 4) return node.items.map(n => decodeCborValue(bytes, n));
+  if (node.major === 5) {
+    const obj = {};
+    for (const [k, v] of node.pairs) obj[String(decodeCborValue(bytes, k))] = decodeCborValue(bytes, v);
+    return obj;
+  }
+  if (node.major === 6) return decodeCborValue(bytes, node.items[0]);
+  return null;
+}
+
+const TX_ID_RE = /^[0-9a-fA-F]{64}$/;
+
+function txIdFromCbor(bytes) {
+  try {
+    const node = parseWholeCbor(bytes, "submit response");
+    if (node.major === 2 && !node.indefinite) {
+      const hdrLen = 1 + ((bytes[node.start] & 0x1f) === 24 ? 1 : (bytes[node.start] & 0x1f) === 25 ? 2 : (bytes[node.start] & 0x1f) === 26 ? 4 : (bytes[node.start] & 0x1f) === 27 ? 8 : 0);
+      const payload = bytes.slice(node.start + hdrLen, node.end);
+      return payload.length === 32 ? BufferSourceHex(payload) : null;
+    }
+    if (node.major === 3) {
+      const v = decodeCborValue(bytes, node);
+      return typeof v === "string" && TX_ID_RE.test(v.trim()) ? v.trim() : null;
+    }
+    if (node.major === 5) {
+      const v = decodeCborValue(bytes, node);
+      const candidate = v?.txId ?? v?.tx_id ?? null;
+      if (typeof candidate === "string" && TX_ID_RE.test(candidate)) return candidate;
+      if (candidate instanceof Uint8Array && candidate.length === 32) return BufferSourceHex(candidate);
+    }
+  } catch { /* fall through to rejection */ }
+  return null;
+}
+
+function txIdFromJsonValue(body) {
+  if (typeof body === "string") {
+    const t = body.trim();
+    return TX_ID_RE.test(t) ? t : null;
+  }
+  if (body && typeof body === "object") {
+    const candidate = body.txId ?? body.tx_id ?? null;
+    if (typeof candidate === "string" && TX_ID_RE.test(candidate)) return candidate;
+    if (candidate instanceof Uint8Array && candidate.length === 32) return BufferSourceHex(candidate);
+  }
+  return null;
+}
+
+// Fail closed on 2xx: only a JSON/CBOR response carrying a valid 64-hex
+// txId counts as acceptance. A 200 text/plain (or HTML) banner from a
+// catch-all host that has no /api/v0/tx/submit route is NOT acceptance.
+async function acceptedTxIdFromResponse(response) {
+  let ctype = "";
+  try { ctype = String(response?.headers?.get?.("content-type") || "").toLowerCase(); } catch { ctype = ""; }
+  if (ctype.includes("text/plain") || ctype.includes("text/html")) {
+    let snippet = "";
+    try { if (typeof response.text === "function") snippet = String(await response.text()).trim().slice(0, 160); } catch { /* ignore */ }
+    return { ok: false, ctype, snippet,
+      error: `kalxas submit endpoint did not accept transaction (returned unexpected ${ctype.includes("text/html") ? "text/html" : "text/plain"}${snippet ? ` banner: ${JSON.stringify(snippet)}` : ""} — /api/v0/tx/submit not deployed on this host); nothing was submitted` };
+  }
+  if (ctype.includes("application/cbor")) {
+    let bytes = null;
+    try {
+      if (typeof response.arrayBuffer === "function") bytes = new Uint8Array(await response.arrayBuffer());
+      else if (typeof response.text === "function") bytes = hexToBytes(String(await response.text()));
+    } catch { bytes = null; }
+    const txId = bytes ? txIdFromCbor(bytes) : null;
+    return txId
+      ? { ok: true, txId }
+      : { ok: false, ctype, error: "kalxas submit endpoint did not accept transaction (application/cbor response carried no valid 64-hex txId — /api/v0/tx/submit not deployed on this host); nothing was submitted" };
+  }
+  // JSON (or headerless mock): require a valid 64-hex txId.
+  let body = null;
+  let parsed = false;
+  if (typeof response?.text === "function") {
+    try {
+      const text = String(await response.text());
+      const trimmed = text.trim();
+      if (TX_ID_RE.test(trimmed)) return { ok: true, txId: trimmed };
+      body = JSON.parse(trimmed); parsed = true;
+    } catch { parsed = false; }
+  }
+  if (!parsed && typeof response?.json === "function") {
+    try { body = await response.json(); parsed = true; } catch { parsed = false; }
+  }
+  const txId = parsed ? txIdFromJsonValue(body) : null;
+  if (txId) return { ok: true, txId };
+  return { ok: false, ctype,
+    error: `kalxas submit endpoint did not accept transaction (unexpected ${ctype || "unrecognized"} response with no valid 64-hex txId — /api/v0/tx/submit not deployed on this host); nothing was submitted` };
+}
+
 // Sign with a CIP-30 wallet and submit. `confirm(message)` is mandatory
 // and fail-closed: without it nothing is signed. Mainnet additionally
 // requires a second confirmation carrying MAINNET_CONFIRM_TEXT.
@@ -142,13 +486,23 @@ export async function signAndSubmitWithKalxas({
   } catch (error) {
     return { ok: false, error: `wallet rejected signing: ${error?.message || String(error)}` };
   }
-  const signedBytes = hexToBytes(String(signedHex));
+  // CIP-30 signTx returns only a witness-set map: merge it into the
+  // unsigned tx (body bytes preserved). A byte-identical echo (mock
+  // wallets in tests) passes through; anything else unmergeable fails
+  // closed before any submission attempt.
+  let signedBytes;
+  try {
+    const rawSigned = hexToBytes(String(signedHex));
+    signedBytes = bytesEqual(rawSigned, txBytes) ? txBytes : mergeWitnessSetIntoTx(txBytes, rawSigned);
+  } catch (error) {
+    return { ok: false, network: net.name, error: `wallet signTx result could not be merged into the unsigned transaction: ${error?.message || String(error)}; nothing was submitted` };
+  }
   if (submitViaWallet) {
     if (typeof api.submitTx !== "function") {
       return { ok: false, error: "wallet does not expose submitTx(); submit via the kalxas endpoint instead" };
     }
     try {
-      const txId = await api.submitTx(String(signedHex));
+      const txId = await api.submitTx(BufferSourceHex(signedBytes));
       return { ok: true, via: "wallet", txId: txId ?? null, network: net.name };
     } catch (error) {
       return { ok: false, error: `wallet submit failed: ${error?.message || String(error)}` };
@@ -171,12 +525,11 @@ export async function signAndSubmitWithKalxas({
   }
   const status = Number(response?.status) || 0;
   if (status >= 200 && status < 300) {
-    let txId = null;
-    try {
-      const body = await response.json();
-      txId = body?.txId ?? body?.tx_id ?? null;
-    } catch { /* body optional */ }
-    return { ok: true, via: "kalxas", status, txId, network: net.name, endpoint: url };
+    const accepted = await acceptedTxIdFromResponse(response);
+    if (!accepted.ok) {
+      return { ok: false, status, network: net.name, endpoint: url, error: accepted.error };
+    }
+    return { ok: true, via: "kalxas", status, txId: accepted.txId, network: net.name, endpoint: url };
   }
   return { ok: false, status, network: net.name, endpoint: url, error: describeHttpFailure(status) };
 }

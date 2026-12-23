@@ -490,6 +490,20 @@ export function seedSourceFor(lang, filename) {
   }
   return null;
 }
+// L-3: a ?contract= deep link must never silently swap templates. When
+// the requested contract has no seed for the requested language, this
+// returns the visible notice the caller must surface (status bar /
+// message pane) instead of quietly opening the seeded example.
+// Returns null when a seed exists (nothing to announce).
+export function contractSeedNotice(lang, filename) {
+  if (seedSourceFor(lang, filename)) return null;
+  const edition = TOOL_LANGS[lang]?.edition || lang || "this language";
+  const base = String(filename || "").split("/").pop().replace(/\.[^.]+$/, "").toLowerCase();
+  const known = TEMPLATES.includes(base) || base === "mint_policy";
+  return known
+    ? `Contract "${base}" is not available for ${edition} (no ${base} template for this language); showing the seeded example instead — the requested contract was NOT loaded.`
+    : `Unknown contract "${base}" for ${edition} (no such template); showing the seeded example instead — the requested contract was NOT loaded.`;
+}
 export function uplcFor({ lang, template, source, mode }) {
   const ref = template === "vesting" ? REF_UPLC[lang] : null;
   if (ref && mode === "checked" && isPristine(lang, template, source)) {
@@ -643,7 +657,7 @@ export function fallbackErrors(lang, source) {
   const lex = lexicalErrors(lang, source);
   if (lex.length) return lex;
   if (!isKnownSample(lang, source) && !hasStructuralForm(lang, source)) {
-    return [{ line: 1, msg: "unrecognized source form — Live compiler engine unavailable; cannot validate or compile arbitrary buffer (prototype model) [PROTOTYPE]" }];
+    return [{ line: 1, msg: "unrecognized source form — Live compiler engine unavailable; cannot validate or compile arbitrary buffer" }];
   }
   return [];
 }
@@ -656,7 +670,7 @@ export function compileModel(req, source) {
   const errors = fallbackErrors(lang, source);
   if (errors.length) {
     return { ok: false, lang, template, mode, file, out, cmd, errors,
-      log: [`$ ${cmd}`, ...errors.map(e => `${file}:${e.line}: error: ${e.msg}`), `${errors.length} error(s). No .uplc written.`] };
+      log: [`$ ${cmd}`, ...errors.map(e => `${file}:${e.line}: error: ${e.msg}`), `${errors.length} error(s). No .uplc written.`, "COMPILE FAILED — previous metrics cleared."] };
   }
   const pristine = isPristine(lang, template, source);
   const m = metricsFor({ lang, template, source, mode });
@@ -703,7 +717,26 @@ function setMetrics(host, m) {
 }
 function clearMetrics(host) {
   // L-4: a failed compile must not leave stale Flat/CPU/Mem on screen.
+  // Zero metrics invalidate the C-side display (valid=false → "—").
   setMetrics(host, { flat: 0, cpu: 0, mem: 0, estimate: false });
+}
+function invalidateMade(host, file) {
+  // L-4: drop the previous successful build for this file so run/export
+  // cannot reuse stale deployable UPLC/metrics after a failed compile.
+  try {
+    const slug = slugOf(String(file || ""));
+    if (!slug) return;
+    const outBase = `/workspace/${slug}.uplc`;
+    host.madeByOut?.delete(outBase);
+    if (typeof host.FS?.unlink === "function") {
+      try { host.FS.unlink(outBase); } catch { /* already gone */ }
+      try { host.FS.unlink(outBase + ".map"); } catch { /* already gone */ }
+    }
+  } catch { /* invalidation is best-effort */ }
+}
+function failRequest(host, file) {
+  clearMetrics(host);
+  invalidateMade(host, file);
 }
 export function createCabolToolHost({
   FS, module, handle, download = null, engine = null, engineBridge = null,
@@ -771,7 +804,7 @@ export function createCabolToolHost({
         && response.diagnostics.length > 0
         && response.diagnostics.every(d => d && d.code === "BE-INTERNAL");
       return { ok: false, live: true, backendInternal, lang, template, mode, file, out, cmd,
-        log: [`$ ${cmd}`, ...diagnostics, `${diagnostics.length} error(s). No .uplc written.`] };
+        log: [`$ ${cmd}`, ...diagnostics, `${diagnostics.length} error(s). No .uplc written.`, "COMPILE FAILED — previous metrics cleared."] };
     }
     let cpu = Number(response.cpu) || 0, mem = Number(response.mem) || 0;
     let verdict = null, trace = null;
@@ -819,7 +852,7 @@ export function createCabolToolHost({
         if (live0 && !live0.ok && live0.backendInternal)
           fallbackReason = "engine internal error (BE-INTERNAL)";
         const live = live0 && !live0.ok && live0.backendInternal ? null : live0;
-        if (live && !live.ok) { clearMetrics(host); return deliver(host, id, 1, live.log.join("\n") + "\n"); }
+        if (live && !live.ok) { failRequest(host, file); return deliver(host, id, 1, live.log.join("\n") + "\n"); }
         if (live) {
           const outBase = live.out.startsWith("/") ? live.out : `/workspace/${live.out.split("/").pop()}`;
           host.FS.writeFile(outBase, live.uplc.text);
@@ -829,7 +862,7 @@ export function createCabolToolHost({
           return deliver(host, id, 0, live.log.join("\n") + "\n");
         }
         const made = compileModel(req, source);
-        if (!made.ok) { clearMetrics(host); return deliver(host, id, 1, fallbackLog(made.log).join("\n") + "\n"); }
+        if (!made.ok) { failRequest(host, file); return deliver(host, id, 1, fallbackLog(made.log).join("\n") + "\n"); }
         const outBase = made.out.startsWith("/") ? made.out : `/workspace/${made.out.split("/").pop()}`;
         host.FS.writeFile(outBase, made.uplc.text);
         const map = sourceMap({ name: file.split("/").pop(), source }, made.uplc.text, made.mode);
@@ -849,8 +882,9 @@ export function createCabolToolHost({
           if (ev) {
             const cmd = `pluc --costs-stdout ${slug}.uplc`;
             if (ev.ok === false) {
+              failRequest(host, file);
               const lines = formatEngineDiagnostics(ev, file);
-              return deliver(host, id, 1, [`$ ${cmd}`, ...lines].join("\n") + "\n");
+              return deliver(host, id, 1, [`$ ${cmd}`, ...lines, "COMPILE FAILED — previous metrics cleared."].join("\n") + "\n");
             }
             const cpu = Number(ev.cpu) || 0, mem = Number(ev.mem) || 0;
             const flat = made?.metrics?.flat || 0;
@@ -872,6 +906,7 @@ export function createCabolToolHost({
         }
         const r = runModel(req, made || null);
         if (r.ok) setMetrics(host, r.metrics);
+        else failRequest(host, file);
         return deliver(host, id, r.ok ? 0 : 1, fallbackLog(r.log).join("\n") + "\n");
       }
       if (verb === "check") {
@@ -881,9 +916,10 @@ export function createCabolToolHost({
         const res = source.trim() ? await bridge.check(lang, source, engineOpts(req)) : null;
         if (res) {
           if (res.ok === false) {
+            failRequest(host, file);
             const lines = formatEngineDiagnostics(res, file);
             return deliver(host, id, 1,
-              [`$ ${cmd}`, ...lines, `${lines.length} error(s).`].join("\n") + "\n");
+              [`$ ${cmd}`, ...lines, `${lines.length} error(s).`, "COMPILE FAILED — previous metrics cleared."].join("\n") + "\n");
           }
           const symbols = Array.isArray(res.symbols)
             ? res.symbols.map(s => typeof s === "string" ? s : (s?.name || "")).filter(Boolean) : [];
@@ -894,17 +930,18 @@ export function createCabolToolHost({
           return deliver(host, id, 0, log.join("\n") + "\n");
         }
         if (!source.trim()) {
+          failRequest(host, file);
           return deliver(host, id, 1,
-            fallbackLog([`$ ${cmd}`, `${file}:1: error: empty source — nothing to check`, "1 error(s)."]).join("\n") + "\n");
+            fallbackLog([`$ ${cmd}`, `${file}:1: error: empty source — nothing to check`, "1 error(s).", "COMPILE FAILED — previous metrics cleared."]).join("\n") + "\n");
         }
         const lex = fallbackErrors(lang, source);
         if (lex.length) {
-          clearMetrics(host);
+          failRequest(host, file);
           return deliver(host, id, 1,
-            fallbackLog([`$ ${cmd}`, ...lex.map(e => `${file}:${e.line}: error: ${e.msg}`), `${lex.length} error(s).`]).join("\n") + "\n");
+            fallbackLog([`$ ${cmd}`, ...lex.map(e => `${file}:${e.line}: error: ${e.msg}`), `${lex.length} error(s).`, "COMPILE FAILED — previous metrics cleared."]).join("\n") + "\n");
         }
         return deliver(host, id, 0,
-          fallbackLog([`$ ${cmd}`, "check: ok — 0 errors (prototype model)"]).join("\n") + "\n");
+          fallbackLog([`$ ${cmd}`, "check: ok — 0 errors"]).join("\n") + "\n");
       }
       if (verb === "test") {
         const source = readU8Text(host, file);
@@ -944,7 +981,7 @@ export function createCabolToolHost({
           return deliver(host, id, failedRun ? 1 : 0, log.join("\n") + "\n");
         }
         return deliver(host, id, 1,
-          fallbackLog([`$ ${cmd}`, "test: live CABOL engine unavailable — inline tests not run (prototype model)."]).join("\n") + "\n");
+          fallbackLog([`$ ${cmd}`, "test: live CABOL engine unavailable — inline tests not run."]).join("\n") + "\n");
       }
       if (verb === "cost") {
         const source = readU8Text(host, file);
@@ -954,7 +991,7 @@ export function createCabolToolHost({
           if (live0 && !live0.ok && live0.backendInternal)
             fallbackReason = "engine internal error (BE-INTERNAL)";
           const live = live0 && !live0.ok && live0.backendInternal ? null : live0;
-          if (live && !live.ok) { clearMetrics(host); return deliver(host, id, 1, live.log.join("\n") + "\n"); }
+          if (live && !live.ok) { failRequest(host, file); return deliver(host, id, 1, live.log.join("\n") + "\n"); }
           if (live) {
             setMetrics(host, live.metrics);
             return deliver(host, id, 0,
@@ -963,9 +1000,9 @@ export function createCabolToolHost({
         }
         const lex = fallbackErrors(lang, source);
         if (lex.length) {
-          clearMetrics(host);
+          failRequest(host, file);
           return deliver(host, id, 1,
-            fallbackLog([`$ cost ${file}`, ...lex.map(e => `${file}:${e.line}: error: ${e.msg}`), `${lex.length} error(s).`]).join("\n") + "\n");
+            fallbackLog([`$ cost ${file}`, ...lex.map(e => `${file}:${e.line}: error: ${e.msg}`), `${lex.length} error(s).`, "COMPILE FAILED — previous metrics cleared."]).join("\n") + "\n");
         }
         const m = metricsFor({ lang, template: templateOfRequest(req), source, mode: modeOfRequest(req) });
         setMetrics(host, m);
@@ -1018,7 +1055,8 @@ export function createCabolToolHost({
       }
       return deliver(host, id, 1, `tool host: unsupported verb ${verb || "(none)"}\n`);
     } catch (error) {
-      return deliver(host, id, 1, `tool host: ${error?.message || String(error)}\n`);
+      failRequest(host, file);
+      return deliver(host, id, 1, `tool host: ${error?.message || String(error)}\nCOMPILE FAILED — previous metrics cleared.\n`);
     }
   };
   return host;

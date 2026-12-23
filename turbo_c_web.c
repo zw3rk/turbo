@@ -1289,5 +1289,9 @@ void turbo_c_set_metrics(uintptr_t handle, unsigned long flat, double cpu,
   session->app->metrics.cpu = cpu > 0.0 ? (unsigned long long)cpu : 0ull;
   session->app->metrics.mem = mem > 0.0 ? (unsigned long long)mem : 0ull;
   session->app->metrics.estimate = estimate != 0;
-  session->app->metrics.valid = true;
+  /* L-4: all-zero metrics invalidate the display ("—") instead of
+     showing stale or zero numbers after a failed compile. A genuine
+     compile never reports flat/cpu/mem all zero. */
+  session->app->metrics.valid =
+      !(flat == 0 && session->app->metrics.cpu == 0 && session->app->metrics.mem == 0);
 }

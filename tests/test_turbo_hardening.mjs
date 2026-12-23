@@ -24,7 +24,7 @@ import {
   assertSafeSameOriginRelativeUrl, escapeHtml, isSafeSameOriginRelativeUrl, parseTurboOpenUrl,
 } from "../www/turbo/security.js";
 import {
-  KALXAS_NETWORKS, MAINNET_CONFIRM_TEXT, MUSASHI_NETWORK_MAGIC,
+  KALXAS_NETWORKS, MAINNET_CONFIRM_TEXT, MUSASHI_NETWORK_MAGIC, mergeWitnessSetIntoTx,
   signAndSubmitWithKalxas, submitUrlForNetwork, validateKalxasSubmitUrl,
 } from "../www/turbo/kalxas_submit.js";
 import { CANON_VESTING_SOURCES, createCabolToolHost, seedSourceFor, uplcFor } from "../www/turbo/cabol_tools.js";
@@ -343,7 +343,7 @@ test("direct-engine hang is bounded by the RPC timeout; tool host exposes restar
 
 // --- kalxas.rest 4-network submit ---------------------------------------------
 
-function mockWallet({ networkId = 0, magic = 164, rejectSign = false } = {}) {
+function mockWallet({ networkId = 0, magic = 164, rejectSign = false, signResult = null } = {}) {
   const calls = { signTx: [], getNetworkId: 0, getNetworkMagic: 0 };
   return {
     calls,
@@ -352,14 +352,23 @@ function mockWallet({ networkId = 0, magic = 164, rejectSign = false } = {}) {
     async signTx(hex, partial) {
       calls.signTx.push({ hex, partial });
       if (rejectSign) throw new Error("user declined in wallet");
-      return hex;
+      return signResult ?? hex;
     },
     async submitTx(hex) { calls.submitTx = hex; return "wallettx"; },
   };
 }
-const okFetch = (status = 200, body = { txId: "tx-1" }) => {
+const VALID_TXID = "ab".repeat(32);
+const okFetch = (status = 200, body = { txId: VALID_TXID }) => {
   const calls = [];
-  const fn = async (url, init) => { calls.push({ url, init }); return { status, json: async () => body }; };
+  const fn = async (url, init) => {
+    calls.push({ url, init });
+    return {
+      status,
+      headers: { get: name => (String(name).toLowerCase() === "content-type" ? "application/json" : null) },
+      text: async () => JSON.stringify(body),
+      json: async () => body,
+    };
+  };
   fn.calls = calls;
   return fn;
 };
@@ -401,7 +410,7 @@ test("kalxas submit: musashi happy path posts signed CBOR to the allowlisted hos
   });
   assert.equal(result.ok, true);
   assert.equal(result.network, "musashi");
-  assert.equal(result.txId, "tx-1");
+  assert.equal(result.txId, VALID_TXID);
   assert.equal(seen.length, 1); // testnet: single confirmation
   assert.equal(api.calls.signTx.length, 1);
   assert.equal(fetchImpl.calls[0].url, "https://musashi.kalxas.rest/api/v0/tx/submit");
@@ -493,6 +502,134 @@ test("kalxas submit: evil endpoint, cross-network endpoint and bad hex refused p
     signAndSubmitWithKalxas({ api, txCborHex: "xyz", network: "musashi", fetchImpl: okFetch(), confirm: () => true }),
     /even-length hex/);
   assert.equal(api.calls.signTx.length, 0);
+});
+
+// --- CIP-30 signTx witness-set merge (Bug A) --------------------------------
+// Unsigned tx: [bstr(dead), {}, false]; wallet returns ONLY a witness-set
+// map {0: [[vkey28, sig64]]} per CIP-30.
+const CIP_UNSIGNED = "83" + "42dead" + "a0" + "f4";
+const VKEY_WITNESS = "82" + "581c" + "aa".repeat(28) + "5840" + "bb".repeat(64);
+const CIP_WS_MAP = "a1" + "00" + "81" + VKEY_WITNESS;
+const hexOf = bytes => [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
+
+test("CIP-30 merge: witness-set map spliced in, tx_body bytes byte-identical", () => {
+  const merged = mergeWitnessSetIntoTx(CIP_UNSIGNED, CIP_WS_MAP);
+  assert.equal(hexOf(merged), "83" + "42dead" + CIP_WS_MAP + "f4");
+  // Body element (bytes 1..3) unchanged, so tx hash/signatures stay valid.
+  assert.equal(hexOf(merged.slice(1, 4)), "42dead");
+  // Existing unsigned entries are kept and array values concatenated.
+  const unsignedWithWit = "83" + "42dead" + "a1" + "00" + "81" + VKEY_WITNESS + "f4";
+  const merged2 = mergeWitnessSetIntoTx(unsignedWithWit, CIP_WS_MAP);
+  assert.equal(hexOf(merged2), "83" + "42dead" + "a1" + "00" + "82" + VKEY_WITNESS + VKEY_WITNESS + "f4");
+  // Full-array mock result with identical body is accepted verbatim.
+  const fullSigned = "83" + "42dead" + CIP_WS_MAP + "f4";
+  assert.equal(hexOf(mergeWitnessSetIntoTx(CIP_UNSIGNED, fullSigned)), fullSigned);
+  // Bytes input (not hex) works too.
+  assert.equal(hexOf(mergeWitnessSetIntoTx(new Uint8Array(Buffer.from(CIP_UNSIGNED, "hex")), new Uint8Array(Buffer.from(CIP_WS_MAP, "hex")))), hexOf(merged));
+});
+
+test("CIP-30 merge: malformed CBOR and body mismatch are rejected fail-closed", () => {
+  assert.throws(() => mergeWitnessSetIntoTx(CIP_UNSIGNED, "a100"), /truncated CBOR/, "truncated ws");
+  assert.throws(() => mergeWitnessSetIntoTx(CIP_UNSIGNED, CIP_WS_MAP + "00"), /trailing bytes/, "trailing");
+  assert.throws(() => mergeWitnessSetIntoTx(CIP_UNSIGNED, "00"), /neither a transaction_witness_set/, "bare int");
+  assert.throws(() => mergeWitnessSetIntoTx(CIP_UNSIGNED, "bf" + "00" + "81" + "80" + "ff"), /transaction_witness_set map nor/, "indefinite map");
+  assert.throws(() => mergeWitnessSetIntoTx(CIP_UNSIGNED, "a1" + "6161" + "80"), /unsigned integers/, "text key");
+  assert.throws(() => mergeWitnessSetIntoTx(CIP_UNSIGNED, "83" + "42beef" + CIP_WS_MAP + "f4"), /body differs/, "body mismatch");
+  assert.throws(() => mergeWitnessSetIntoTx("83" + "42dead" + "80" + "f4", CIP_WS_MAP), /witness_set \(element 1\) must be a definite/, "unsigned ws not map");
+  assert.throws(() => mergeWitnessSetIntoTx(CIP_UNSIGNED, "not-hex!"), /even-length hex/, "non-hex");
+});
+
+test("CIP-30 submit: wallet witness map is merged before POST, body bytes posted unchanged", async () => {
+  const api = mockWallet({ networkId: 0, magic: 164, signResult: CIP_WS_MAP });
+  const fetchImpl = okFetch(200);
+  const result = await signAndSubmitWithKalxas({
+    api, txCborHex: CIP_UNSIGNED, network: "musashi", fetchImpl, confirm: () => true,
+  });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(hexOf(fetchImpl.calls[0].init.body), "83" + "42dead" + CIP_WS_MAP + "f4");
+});
+
+test("CIP-30 submit: unmergeable wallet result submits nothing", async () => {
+  const api = mockWallet({ networkId: 0, magic: 164, signResult: "a100" });
+  const fetchImpl = okFetch(200);
+  const result = await signAndSubmitWithKalxas({
+    api, txCborHex: CIP_UNSIGNED, network: "musashi", fetchImpl, confirm: () => true,
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /could not be merged/);
+  assert.equal(fetchImpl.calls.length, 0);
+});
+
+// --- Fail-closed 2xx handling (Bug B) ----------------------------------------
+
+test("kalxas submit: 200 text/plain catch-all banner is NOT acceptance", async () => {
+  const banner = "preprod.kalxas.rest — Cardanoscan-compatible Kalxas API; use /api/v1/...";
+  const fetchImpl = async () => ({
+    status: 200,
+    headers: { get: () => "text/plain; charset=utf-8" },
+    text: async () => banner,
+    json: async () => { throw new Error("not json"); },
+  });
+  const result = await signAndSubmitWithKalxas({
+    api: mockWallet({ networkId: 0, magic: 1 }), txCborHex: TX, network: "preprod",
+    fetchImpl, confirm: () => true,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 200);
+  assert.match(result.error, /did not accept transaction/);
+  assert.match(result.error, /text\/plain/);
+  assert.match(result.error, /not deployed on this host/);
+});
+
+test("kalxas submit: 2xx without a valid 64-hex txId is rejected; bare/cbor txId accepted", async () => {
+  const noTxId = await signAndSubmitWithKalxas({
+    api: mockWallet({ networkId: 0, magic: 1 }), txCborHex: TX, network: "preprod",
+    fetchImpl: okFetch(200, {}), confirm: () => true,
+  });
+  assert.equal(noTxId.ok, false);
+  assert.match(noTxId.error, /did not accept transaction/);
+  const badTxId = await signAndSubmitWithKalxas({
+    api: mockWallet({ networkId: 0, magic: 1 }), txCborHex: TX, network: "preprod",
+    fetchImpl: okFetch(200, { txId: "tx-1" }), confirm: () => true,
+  });
+  assert.equal(badTxId.ok, false, "non-64-hex txId must not count as acceptance");
+  const bare = await signAndSubmitWithKalxas({
+    api: mockWallet({ networkId: 0, magic: 1 }), txCborHex: TX, network: "preprod",
+    fetchImpl: async () => ({
+      status: 200, headers: { get: () => "application/json" },
+      text: async () => `"${VALID_TXID}"`, json: async () => VALID_TXID,
+    }),
+    confirm: () => true,
+  });
+  assert.equal(bare.ok, true);
+  assert.equal(bare.txId, VALID_TXID);
+  const cborBytes = new Uint8Array(Buffer.from("5820" + VALID_TXID, "hex"));
+  const cborOk = await signAndSubmitWithKalxas({
+    api: mockWallet({ networkId: 0, magic: 1 }), txCborHex: TX, network: "preprod",
+    fetchImpl: async () => ({
+      status: 201, headers: { get: () => "application/cbor" },
+      arrayBuffer: async () => cborBytes.buffer,
+    }),
+    confirm: () => true,
+  });
+  assert.equal(cborOk.ok, true, JSON.stringify(cborOk));
+  assert.equal(cborOk.txId, VALID_TXID);
+});
+
+// --- L-3: ?contract= fallback notice -----------------------------------------
+
+test("L-3: contractSeedNotice names the unavailable template/language, null when seeded", async () => {
+  const { contractSeedNotice } = await import("../www/turbo/cabol_tools.js");
+  assert.equal(contractSeedNotice("objuplc", "treasury_split.m"), null);
+  assert.equal(contractSeedNotice("uplc", "auction.upc"), null);
+  assert.equal(contractSeedNotice("cabol", "vesting.cabol"), null);
+  assert.match(contractSeedNotice("uplc", "treasury_split.upc"),
+    /Contract "treasury_split" is not available for TurboUplC.*NOT loaded/);
+  assert.match(contractSeedNotice("cabol", "auction.cabol"),
+    /not available for TurboCABOL/);
+  assert.match(contractSeedNotice("cabol", "bogus.cabol"), /Unknown contract "bogus"/);
+  const terminal = readFileSync(join(root, "web", "terminal.js"), "utf8");
+  assert.match(terminal, /contractSeedNotice\(activeLang, name\)/);
 });
 
 // --- G13/G23/G24: deep-link seeding + brand/version sync -------------------

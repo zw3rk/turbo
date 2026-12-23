@@ -11,7 +11,7 @@ import { createTerminalLinks } from "./links.js?v=20261023.1";
 import { openSettingsStorage, ED_CONFIG_PATH } from "./settings.js?v=20261020.10";
 import { createWebSession } from "../runtime/session.js?v=20261023.1";
 import { migrateCabolWorkspace, readMeta, writeMeta, applyMetaBreakpoints, readBreakpointsFromC, normalizeThemeId } from "./cabol_workspace.js?v=20261020.10";
-import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest, CANON_VESTING_SOURCES, SAMPLE_SOURCES, seedSourceFor } from "./cabol_tools.js?v=20261222.02";
+import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest, CANON_VESTING_SOURCES, SAMPLE_SOURCES, seedSourceFor, contractSeedNotice } from "./cabol_tools.js?v=20261222.03";
 import { bundleZipFor, downloadBlob, parseBundleZip, readBundleFromHash, slugOf } from "./cabol_bundle.js?v=20261222.02";
 import { signAndSubmitWithKalxas } from "./kalxas_submit.js?v=20261218.1";
 
@@ -281,7 +281,8 @@ function applyPendingWorkspaceFile(moduleInstance) {
         exists = true;
       }
       if (exists) { activateWorkspaceFile(name, null); initialContractFile = name; }
-      else report(`Contract ${name} is not in /workspace yet; the seeded example is open.`);
+      else report(contractSeedNotice(activeLang, name)
+        || `Contract ${name} is not in /workspace yet; the seeded example is open.`);
       pendingContractFile = null;
     }
   } catch (error) {

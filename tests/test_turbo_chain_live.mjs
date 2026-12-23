@@ -33,7 +33,7 @@ const check = (label, cond, extra = "") => {
 
 // --- served bodies must byte-match the deployed (staged) assets ---
 const authHeader = "Basic " + Buffer.from(`${USER}:${PASS}`).toString("base64");
-for (const name of ["terminal.js", "kalxas_submit.js", "turbo_c.wasm"]) {
+for (const name of ["terminal.js", "kalxas_submit.js", "cardano_contract.js", "turbo_c.wasm"]) {
   const staged = await readFile(join(stagedDir, name));
   const body = Buffer.from(await (await fetch(`${LIVE}${name}`, {
     headers: { authorization: authHeader },
@@ -77,7 +77,15 @@ try {
         return {
           async getNetworkId() { return 0; },
           async getNetworkMagic() { return 1; },
-          async getChangeAddress() { return "addr_test1q" + "q".repeat(48); },
+          async getChangeAddress() { return "6007070707070707070707070707070707070707070707070707070707"; },
+          async getUsedAddresses() { return ["6007070707070707070707070707070707070707070707070707070707"]; },
+          async getUtxos() { return [
+            "82825820" + "aa".repeat(32) + "0082581d60" + "07".repeat(28) + "1a01312d00",
+            "82825820" + "bb".repeat(32) + "0182581d60" + "07".repeat(28) + "1a004c4b40",
+          ]; },
+          async getCollateral() { return [
+            "82825820" + "dd".repeat(32) + "0082581d60" + "07".repeat(28) + "1a004c4b40",
+          ]; },
           async signTx(hex, partial) { window.__chainCalls.signTx.push({ hex, partial }); return witness; },
           async submitTx(hex) { window.__chainCalls.submitTx.push(hex); return "cd".repeat(32); },
         };
@@ -157,9 +165,10 @@ try {
   await page.screenshot({ path: "/tmp/turbo-chain-live.png" });
   console.log("screenshot: /tmp/turbo-chain-live.png");
 
-  // Chain > Submit Transaction...
-  await openChainItem(1);
+  // Chain > Submit Raw Tx... (Down x3: Deploy, Interact, Submit)
+  await openChainItem(3);
   await page.waitForSelector("#wallet-panel:not([hidden])", { timeout: 20000 });
+  await page.locator('[data-chain-tab="submit"]').click();
   await page.locator("#kalxas-tx").fill("83" + "42dead" + "a0" + "f4");
   await page.locator("#kalxas-submit").click();
   await page.waitForFunction(txid => (document.querySelector("#kalxas-log")?.textContent || "").includes(txid),
@@ -186,13 +195,41 @@ try {
   }));
   check("interactive frame responsiveness (rAF fps over 2s)", fps2 > 20, `${fps2.toFixed(1)} fps`);
 
-  // Chain > Wallet Status (Down x2, separator skipped)
-  await openChainItem(2);
+  // Chain > Deploy Contract... + Interact / Test on the live build.
+  await openChainItem(1);
+  await page.waitForSelector("#wallet-panel:not([hidden])", { timeout: 20000 });
+  check("live Chain > Deploy Contract... opens modal", true);
+  await page.waitForFunction(() => /^[0-9a-f]{56}$/.test(document.querySelector("#chain-script-hash")?.textContent || ""),
+    null, { timeout: 60000 });
+  check("live Deploy compiles active buffer -> script hash", true);
+  const borlandLive = await page.evaluate(() => {
+    const cs = getComputedStyle(document.querySelector("#wallet-panel"));
+    return { bg: cs.backgroundColor, font: cs.fontFamily };
+  });
+  check("live Borland TDialog is silver monospace",
+    borlandLive.bg === "rgb(170, 170, 170)" && !/apple-system/.test(borlandLive.font));
+  const liveBefore = (await page.evaluate(() => window.__chainCalls.submitTx)).length;
+  await page.locator("#chain-lock-deploy").click();
+  await page.waitForFunction(n => window.__chainCalls.submitTx.length > n, liveBefore, { timeout: 60000 });
+  check("live Deploy (Lock ADA) signed + submitted", true);
+  await page.locator('[data-chain-tab="interact"]').click();
+  await page.locator("#chain-test-cek").click();
+  await page.waitForFunction(() => /CEK (ACCEPT|REJECT).*cpu=\d+/.test(document.querySelector("#chain-cek-verdict")?.textContent || ""),
+    null, { timeout: 60000 });
+  check("live Interact Test Local CEK verdict + ExUnits", true);
+  await page.locator("#chain-spend").click();
+  await page.waitForFunction(n => window.__chainCalls.submitTx.length > n, liveBefore + 1, { timeout: 60000 });
+  check("live Spend On-Chain signed + submitted", true);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+
+  // Chain > Wallet Status (Down x4, separator skipped)
+  await openChainItem(4);
   await page.waitForTimeout(800);
   await waitScreenIncludes("connected Eternl", "Wallet Status reports connected wallet in Messages");
 
-  // Chain > Disconnect Wallet (Down x3)
-  await openChainItem(3);
+  // Chain > Disconnect Wallet (Down x5)
+  await openChainItem(5);
   await page.waitForTimeout(800);
   await waitScreenIncludes("disconnected Eternl", "Disconnect Wallet outcome visible in Messages");
   const connectedAfter = await page.evaluate(() => window.__turboPreview.chain.connected());

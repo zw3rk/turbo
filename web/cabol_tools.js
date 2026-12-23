@@ -848,8 +848,9 @@ export function createCabolToolHost({
     const file = String(req.file || "");
     try {
       if (verb.startsWith("chain-")) {
-        // Chain menu verbs (chain-connect/submit/status/disconnect) are
-        // resolved by the page wallet modal (terminal.js) via onChainRequest;
+        // Chain menu verbs (chain-* with structured params) are resolved
+        // by the terminal.js backend via onChainRequest; the native C
+        // dialog owns the UI, JS only executes wallet/worker requests.
         // its text lands in Turbo's Messages dock through _turbo_c_tool_result.
         if (typeof host.onChainRequest !== "function") {
           return deliver(host, id, 1, "Chain: wallet host unavailable in this preview\n");

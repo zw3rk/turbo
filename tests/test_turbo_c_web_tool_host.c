@@ -99,6 +99,33 @@ int main(void) {
   assert(job->outcome == TURBO_C_JOB_CANCELLED);
   assert(turbo_c_job_release(job) == TURBO_C_OK);
 
+  /* Chain verbs park with structured params in the JSON request
+   * (native C dialog -> JS backend): keys/values JSON-escaped. */
+  assert(turbo_c_job_start_chain_(
+             job, "chain-spend", "/workspace/escrow.cabol",
+             "network=preprod\ntransport=wallet\nutxo=abc#0\ndatum={\"a\":1}\n",
+             host_options_(), 50000u) == TURBO_C_OK);
+  assert(job->state == TURBO_C_JOB_PENDING_HOST);
+  request = turbo_c_tool_request(handle);
+  assert(request != NULL);
+  assert(strstr(request, "\"verb\":\"chain-spend\"") != NULL);
+  assert(strstr(request, "\"params\":{\"network\":\"preprod\"") != NULL);
+  assert(strstr(request, "\"transport\":\"wallet\"") != NULL);
+  assert(strstr(request, "\"datum\":\"{\\\"a\\\":1}\"") != NULL);
+  assert(turbo_c_tool_result(handle, job->host_id, 0,
+                             "status=ok\ntx_hash=abc\n") == 0);
+  assert(job->state == TURBO_C_JOB_DONE);
+  assert(turbo_c_job_release(job) == TURBO_C_OK);
+  /* Oversized params refuse without parking a job. */
+  {
+    static char big[4096];
+    memset(big, 'x', sizeof big - 1u);
+    big[sizeof big - 1u] = '\0';
+    assert(turbo_c_job_start_chain_(job, "chain-submit", "escrow.cabol", big,
+                                    host_options_(), 60000u) != TURBO_C_OK);
+    assert(job->state == TURBO_C_JOB_IDLE);
+  }
+
   /* Breakpoints: zeros dropped, count capped at 16, get truncates to cap. */
   lines[0] = 3u;
   lines[1] = 0u;

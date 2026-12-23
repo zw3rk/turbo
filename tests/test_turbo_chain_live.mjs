@@ -147,14 +147,30 @@ try {
     check(label, false, `screen tail: ${(await screenText()).slice(-300).replace(/\s+/g, " ")}`);
   };
 
-  // Chain > Connect Wallet...
+  const waitScreen = async (re, timeout = 30000) => {
+    await page.waitForFunction(src => {
+      try { return new RegExp(src).test((window.__turboPreview?.screen || []).join("\n")); }
+      catch { return false; }
+    }, re.source, { timeout, polling: "raf" });
+  };
+  const tabTo = async (n) => {
+    for (let i = 0; i < n; i++) {
+      await page.keyboard.press("Tab");
+      await page.waitForTimeout(120);
+    }
+  };
+  check("no HTML #wallet-panel overlay in live DOM",
+    await page.evaluate(() => document.getElementById("wallet-panel") === null));
+
+  // Chain > Connect Wallet... (native C dialog, Wallet tab)
   await openChainItem(0);
-  await page.waitForSelector("#wallet-panel:not([hidden])", { timeout: 20000 });
-  check("Chain > Connect Wallet... opens CIP-30 picker on live page", true);
-  await page.locator('.wallet-choice[data-wallet-id="eternl"]').click();
-  await page.waitForFunction(() => /connected Eternl/.test(document.querySelector("#wallet-status")?.textContent || ""),
-    null, { timeout: 20000 });
-  check("live CIP-30 connect reports Eternl session", true);
+  await waitScreen(/1 Wallet/);
+  check("Chain > Connect Wallet... opens native C dialog on live page", true);
+  await waitScreen(/Eternl/);
+  check("live native wallet list renders Eternl", true);
+  await page.keyboard.press("Enter");
+  await waitScreen(/Eternl \(eternl\)/);
+  check("live CIP-30 connect reports Eternl session in dialog", true);
   // Result text must surface in the IDE Messages dock / status line.
   await page.keyboard.press("Escape");
   await page.waitForTimeout(500);
@@ -167,16 +183,17 @@ try {
 
   // Chain > Submit Raw Tx... (Down x3: Deploy, Interact, Submit)
   await openChainItem(3);
-  await page.waitForSelector("#wallet-panel:not([hidden])", { timeout: 20000 });
-  await page.locator('[data-chain-tab="submit"]').click();
-  await page.locator("#kalxas-tx").fill("83" + "42dead" + "a0" + "f4");
-  await page.locator("#kalxas-submit").click();
-  await page.waitForFunction(txid => (document.querySelector("#kalxas-log")?.textContent || "").includes(txid),
-    "cd".repeat(32), { timeout: 25000 });
-  check("live CIP-30 submit logs txId in modal", true);
+  await waitScreen(/4 Raw Tx/);
+  await page.keyboard.type("8342deada0f4");
+  await tabTo(3);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(n => window.__chainCalls.submitTx.length >= n, 1, { timeout: 25000, polling: "raf" });
+  check("live Raw Tx sign+submit via CIP-30 wallet", true);
   const calls = await page.evaluate(() => window.__chainCalls);
   check("live signTx+submitTx called with merged witness tx",
     calls.signTx.length === 1 && calls.submitTx.length === 1 && calls.submitTx[0].startsWith("8342deada100"));
+  await waitScreen(/submitted via wallet/);
+  check("live submit outcome visible in dialog status strip", true);
   await page.keyboard.press("Escape");
   await page.waitForTimeout(600);
   await waitScreenIncludes("submitted via wallet", "submit outcome visible in Messages dock/status");
@@ -197,28 +214,24 @@ try {
 
   // Chain > Deploy Contract... + Interact / Test on the live build.
   await openChainItem(1);
-  await page.waitForSelector("#wallet-panel:not([hidden])", { timeout: 20000 });
-  check("live Chain > Deploy Contract... opens modal", true);
-  await page.waitForFunction(() => /^[0-9a-f]{56}$/.test(document.querySelector("#chain-script-hash")?.textContent || ""),
-    null, { timeout: 60000 });
-  check("live Deploy compiles active buffer -> script hash", true);
-  const borlandLive = await page.evaluate(() => {
-    const cs = getComputedStyle(document.querySelector("#wallet-panel"));
-    return { bg: cs.backgroundColor, font: cs.fontFamily };
-  });
-  check("live Borland TDialog is silver monospace",
-    borlandLive.bg === "rgb(170, 170, 170)" && !/apple-system/.test(borlandLive.font));
+  await waitScreen(/2 Deploy/);
+  check("live Chain > Deploy Contract... opens native dialog", true);
+  await waitScreen(/Script\s+:\s*[0-9a-f]{56}/, 60000);
+  check("live Deploy compiles active buffer -> script hash in cell grid", true);
   const liveBefore = (await page.evaluate(() => window.__chainCalls.submitTx)).length;
-  await page.locator("#chain-lock-deploy").click();
-  await page.waitForFunction(n => window.__chainCalls.submitTx.length > n, liveBefore, { timeout: 60000 });
+  await tabTo(5);
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(n => window.__chainCalls.submitTx.length > n, liveBefore, { timeout: 60000, polling: "raf" });
   check("live Deploy (Lock ADA) signed + submitted", true);
-  await page.locator('[data-chain-tab="interact"]').click();
-  await page.locator("#chain-test-cek").click();
-  await page.waitForFunction(() => /CEK (ACCEPT|REJECT).*cpu=\d+/.test(document.querySelector("#chain-cek-verdict")?.textContent || ""),
-    null, { timeout: 60000 });
+  await page.keyboard.press("Alt+3");
+  await waitScreen(/3 Interact/);
+  await tabTo(9);
+  await page.keyboard.press("Enter");
+  await waitScreen(/CEK Test : (accept|reject).*cpu=\d+/i, 60000);
   check("live Interact Test Local CEK verdict + ExUnits", true);
-  await page.locator("#chain-spend").click();
-  await page.waitForFunction(n => window.__chainCalls.submitTx.length > n, liveBefore + 1, { timeout: 60000 });
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(n => window.__chainCalls.submitTx.length > n, liveBefore + 1, { timeout: 60000, polling: "raf" });
   check("live Spend On-Chain signed + submitted", true);
   await page.keyboard.press("Escape");
   await page.waitForTimeout(600);

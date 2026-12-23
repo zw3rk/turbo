@@ -219,25 +219,22 @@ test("chain tool host: chain-* verbs bridge to onChainRequest and deliver result
   assert.equal(results[2].code, 1, "cancelled connect delivers failure exit");
 });
 
-test("chain markup: wallet lives in the modal (no external #wallet-open button)", () => {
+test("chain markup: NO HTML wallet overlay (native C dialog owns the UI)", () => {
   const html = readFileSync(join(root, "web", "index.html"), "utf8");
   assert.doesNotMatch(html, /id="wallet-open"/);
-  assert.match(html, /id="wallet-panel" role="dialog"/);
-  assert.match(html, /id="wallet-list"/);
-  assert.match(html, /id="kalxas-transport"/);
-  assert.match(html, /CIP-30 Wallet submitTx/);
-  // Authentic Borland Turbo Vision dialog: silver surface, no sans strip.
-  assert.match(html, /data-chain-tab="deploy"/);
-  assert.match(html, /data-chain-pane="interact"/);
-  assert.match(html, /id="chain-lock-deploy"/);
-  assert.match(html, /id="chain-spend"/);
-  assert.match(html, /\[■\]/);
-  assert.match(html, /id="kalxas-tx-file"/);
-  assert.match(html, /id="wallet-disconnect"/);
-  assert.match(html, /id="wallet-close"/);
+  assert.doesNotMatch(html, /id="wallet-panel"/);
+  assert.doesNotMatch(html, /data-chain-tab=/);
+  assert.doesNotMatch(html, /id="chain-lock-deploy"/);
+  const css = readFileSync(join(root, "web", "terminal.css"), "utf8");
+  assert.doesNotMatch(css, /\.wallet-panel/);
+  assert.doesNotMatch(css, /\.tv-tab/);
   const terminal = readFileSync(join(root, "web", "terminal.js"), "utf8");
+  assert.doesNotMatch(terminal, /querySelector\("#wallet-panel"\)/);
+  assert.doesNotMatch(terminal, /#chain-script-hash/);
   assert.match(terminal, /handleChainVerb/);
   assert.match(terminal, /onChainRequest: handleChainVerb/);
   assert.match(terminal, /discoverWallets\(globalThis\.cardano\)/);
+  assert.match(terminal, /chain-discover|chain-deploy-lock/);
   assert.match(terminal, /#submit\b/);
+  assert.match(terminal, /openNativeChainDialog/);
 });

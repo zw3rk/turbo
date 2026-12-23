@@ -283,19 +283,89 @@ typedef struct {
   char source_path[TURBO_C_PATH_BYTES + 1u];
 } SampleUplcView;
 /* Chain wallet state. Native stores ONLY the .skey path + network +
- * submit URL (never key material); web mirrors the CIP-30 session label. */
-enum { SAMPLE_CHAIN_DIALOG_CONNECT = 0, SAMPLE_CHAIN_DIALOG_SUBMIT = 1,
-       SAMPLE_CHAIN_DIALOG_DEPLOY = 2, SAMPLE_CHAIN_DIALOG_INTERACT = 3 };
+ * submit URL (never key material); web mirrors the CIP-30 session. The
+ * unified 4-tab Turbo Vision dialog (Wallet/Deploy/Interact/Raw Tx) is
+ * rendered natively in both builds; web actions go through the tool-host
+ * bridge (chain-* verbs with structured params) and results land here. */
+enum {
+  SAMPLE_CHAIN_DIALOG_CONNECT = 0,
+  SAMPLE_CHAIN_DIALOG_SUBMIT = 1,
+  SAMPLE_CHAIN_DIALOG_DEPLOY = 2,
+  SAMPLE_CHAIN_DIALOG_INTERACT = 3
+};
+enum {
+  SAMPLE_CHAIN_TAB_WALLET = 0,
+  SAMPLE_CHAIN_TAB_DEPLOY = 1,
+  SAMPLE_CHAIN_TAB_INTERACT = 2,
+  SAMPLE_CHAIN_TAB_RAW = 3
+};
+enum {
+  SAMPLE_CHAIN_ACT_NONE = 0,
+  SAMPLE_CHAIN_ACT_CONNECT,
+  SAMPLE_CHAIN_ACT_REFRESH,
+  SAMPLE_CHAIN_ACT_DISCONNECT,
+  SAMPLE_CHAIN_ACT_RECOMPILE,
+  SAMPLE_CHAIN_ACT_DEPLOY_LOCK,
+  SAMPLE_CHAIN_ACT_DEPLOY_REF,
+  SAMPLE_CHAIN_ACT_EXPORT,
+  SAMPLE_CHAIN_ACT_TEST_CEK,
+  SAMPLE_CHAIN_ACT_SPEND,
+  SAMPLE_CHAIN_ACT_SUBMIT_RAW,
+  SAMPLE_CHAIN_ACT_LOAD_FILE,
+  SAMPLE_CHAIN_ACT_CLOSE
+};
+enum {
+  SAMPLE_CHAIN_F_SKEY = 0,
+  SAMPLE_CHAIN_F_SUBMIT_URL,
+  SAMPLE_CHAIN_F_AMOUNT,
+  SAMPLE_CHAIN_F_DEPLOY_DATUM,
+  SAMPLE_CHAIN_F_DEPLOY_CHANGE,
+  SAMPLE_CHAIN_F_DEPLOY_PLUTUS,
+  SAMPLE_CHAIN_F_UTXO,
+  SAMPLE_CHAIN_F_LOVELACE,
+  SAMPLE_CHAIN_F_SPEND_DATUM,
+  SAMPLE_CHAIN_F_REDEEMER,
+  SAMPLE_CHAIN_F_RECIPIENT,
+  SAMPLE_CHAIN_F_REF_UTXO,
+  SAMPLE_CHAIN_F_SLOTS,
+  SAMPLE_CHAIN_F_COUNT
+};
+#define SAMPLE_CHAIN_F_BYTES 512u
 typedef struct {
   bool dialog_visible;
-  int dialog_kind;
-  int cfg_field;
-  char cfg_buf[3][SAMPLE_CHAIN_PATH_BYTES];
-  size_t cfg_len[3], cfg_cursor[3];
+  int dialog_kind; /* legacy mapping of tab (kept in sync) */
+  int tab;
+  int focus; /* index into the active tab's focusable controls */
+  char f_buf[SAMPLE_CHAIN_F_COUNT][SAMPLE_CHAIN_F_BYTES];
+  size_t f_len[SAMPLE_CHAIN_F_COUNT], f_cursor[SAMPLE_CHAIN_F_COUNT];
   char skey_path[SAMPLE_CHAIN_PATH_BYTES];
   char network[SAMPLE_CHAIN_NETWORK_BYTES];
   char submit_url[SAMPLE_CHAIN_URL_BYTES];
   char key_type[64];
+  int transport; /* web: 0 = CIP-30 wallet submit, 1 = kalxas REST */
+  int wallet_count, wallet_sel;
+  bool wallet_connected;
+  char w_id[SAMPLE_CHAIN_WALLETS_MAX][32];
+  char w_name[SAMPLE_CHAIN_WALLETS_MAX][64];
+  char w_ver[SAMPLE_CHAIN_WALLETS_MAX][32];
+  char wallet_name[64], wallet_id[32], wallet_addr[160];
+  char wallet_balance[32], wallet_utxos[32], wallet_network_id[16];
+  char collateral[16];
+  int deploy_mode; /* 0 = Lock ADA + inline datum, 1 = CIP-33 ref script */
+  char script_hash[65], script_addr[160];
+  unsigned long flat_bytes;
+  char contract_file[128], contract_lang[16];
+  bool req_signer, use_ref;
+  char cek_verdict[16];
+  unsigned long long cek_cpu, cek_mem;
+  bool cek_valid;
+  char cek_trace[192];
+  char raw_tx[2048];
+  size_t raw_len, raw_cursor;
+  char deployed_tx[65], deployed_utxo[160], deployed_lovelace[32],
+      deployed_ref[160];
+  char status_msg[256];
+  bool status_error, busy;
   bool mainnet_armed;
   char armed_tx[SAMPLE_CHAIN_PATH_BYTES + 64u];
   char armed_network[SAMPLE_CHAIN_NETWORK_BYTES];
@@ -393,6 +463,10 @@ typedef struct SampleApp {
   bool frame_paint_ok, frame_snapshot_ok;
   TimuiResult frame_end_result;
 } SampleApp;
+static int sample_chain_button_(SampleApp *app, int action);
+static void sample_chain_tab_enter_(SampleApp *app);
+static void sample_chain_set_field_(SampleApp *app, int field,
+                                    const char *value);
 
 static void sample_log_message_(SampleApp *app, const char *msg) {
   if (!app || !msg || !msg[0])
@@ -536,6 +610,23 @@ static inline size_t sample_copy_span_(char *dst, size_t cap, const char *src,
 
 static inline size_t sample_copy_str_(char *dst, size_t cap, const char *src) {
   return sample_copy_span_(dst, cap, src, src ? strlen(src) : 0u);
+}
+static void sample_chain_set_field_(SampleApp *app, int field,
+                                    const char *value) {
+  if (!app || field < 0 || field >= SAMPLE_CHAIN_F_COUNT)
+    return;
+  app->chain.f_cursor[field] = app->chain.f_len[field] = sample_copy_str_(
+      app->chain.f_buf[field], sizeof app->chain.f_buf[field], value);
+}
+static void sample_chain_set_status_(SampleApp *app, const char *msg,
+                                     bool failed) {
+  if (!app)
+    return;
+  (void)sample_copy_str_(app->chain.status_msg, sizeof app->chain.status_msg,
+                         msg);
+  app->chain.status_error = failed;
+  if (app->ui)
+    timui_request_redraw(app->ui);
 }
 
 static TimuiBorlandWorkbenchEditorView *
@@ -1027,21 +1118,23 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
          cmd == SAMPLE_CHAIN_DEPLOY || cmd == SAMPLE_CHAIN_INTERACT ||
          cmd == SAMPLE_CHAIN_SUBMIT || cmd == SAMPLE_OUTLINE ||
          action->request.kind == TIMUI_BORLAND_WORKBENCH_SEARCH || replace;
-  target_w = cmd == SAMPLE_ABOUT                                         ? 56
-             : cmd == SAMPLE_CONFIGURE_ED                                ? 66
+  target_w = cmd == SAMPLE_ABOUT          ? 56
+             : cmd == SAMPLE_CONFIGURE_ED ? 66
              : cmd == SAMPLE_CHAIN_CONNECT || cmd == SAMPLE_CHAIN_SUBMIT ||
-             cmd == SAMPLE_CHAIN_DEPLOY || cmd == SAMPLE_CHAIN_INTERACT ? 72
-             : cmd == SAMPLE_OUTLINE                                     ? 64
-             : read_only                                                 ? 72
-                                                                         : 60;
-  target_h = cmd == SAMPLE_ABOUT                                         ? 11
-             : cmd == SAMPLE_CONFIGURE_ED                                ? 12
+                     cmd == SAMPLE_CHAIN_DEPLOY || cmd == SAMPLE_CHAIN_INTERACT
+                 ? 74
+             : cmd == SAMPLE_OUTLINE ? 64
+             : read_only             ? 72
+                                     : 60;
+  target_h = cmd == SAMPLE_ABOUT          ? 11
+             : cmd == SAMPLE_CONFIGURE_ED ? 12
              : cmd == SAMPLE_CHAIN_CONNECT || cmd == SAMPLE_CHAIN_SUBMIT ||
-             cmd == SAMPLE_CHAIN_DEPLOY || cmd == SAMPLE_CHAIN_INTERACT ? 12
-             : cmd == SAMPLE_OUTLINE                                     ? 14
-             : read_only                                                 ? 18
-             : card                                                      ? 7
-                                                                         : 5;
+                     cmd == SAMPLE_CHAIN_DEPLOY || cmd == SAMPLE_CHAIN_INTERACT
+                 ? 20
+             : cmd == SAMPLE_OUTLINE ? 14
+             : read_only             ? 18
+             : card                  ? 7
+                                     : 5;
   if (rect.w <= target_w && rect.w > 8) {
     rect.x += 2;
     rect.w -= 4;
@@ -1499,21 +1592,128 @@ static int sample_job_poll_(SampleApp *app) {
     bool was_cost = app->metrics_pending;
     bool was_chain = app->chain_job_kind != 0;
     if (was_chain) {
-      /* Tool-host Chain result: first output line into Messages dock. */
+      /* Tool-host Chain result: structured key=value lines update the
+       * native dialog state (app->chain); the status line also lands in
+       * Turbo's Messages dock. Legacy plain-text first line still works. */
+      SampleChainResult res;
       char line[256];
       size_t li = 0;
-      while (app->tool_text[li] && app->tool_text[li] != '\n' &&
-             li + 1u < sizeof line) {
-        line[li] = app->tool_text[li];
-        ++li;
+      bool failed =
+          app->job.outcome != TURBO_C_JOB_EXITED || app->job.exit_code;
+      sample_chain_result_init_(&res);
+      (void)sample_chain_parse_result_(app->tool_text, app->tool_len, &res);
+      if (res.wallet_count > 0) {
+        size_t wi;
+        app->chain.wallet_count = res.wallet_count;
+        for (wi = 0; wi < (size_t)res.wallet_count; ++wi) {
+          (void)sample_copy_str_(app->chain.w_id[wi],
+                                 sizeof app->chain.w_id[wi], res.w_id[wi]);
+          (void)sample_copy_str_(app->chain.w_name[wi],
+                                 sizeof app->chain.w_name[wi], res.w_name[wi]);
+          (void)sample_copy_str_(app->chain.w_ver[wi],
+                                 sizeof app->chain.w_ver[wi], res.w_ver[wi]);
+        }
+        if (app->chain.wallet_sel >= app->chain.wallet_count)
+          app->chain.wallet_sel = 0;
       }
-      line[li] = '\0';
+      if (res.connected >= 0)
+        app->chain.wallet_connected = res.connected != 0;
+      if (res.wallet_name[0])
+        (void)sample_copy_str_(app->chain.wallet_name,
+                               sizeof app->chain.wallet_name, res.wallet_name);
+      if (res.wallet_id[0])
+        (void)sample_copy_str_(app->chain.wallet_id,
+                               sizeof app->chain.wallet_id, res.wallet_id);
+      if (res.wallet_addr[0])
+        (void)sample_copy_str_(app->chain.wallet_addr,
+                               sizeof app->chain.wallet_addr, res.wallet_addr);
+      if (res.wallet_balance[0])
+        (void)sample_copy_str_(app->chain.wallet_balance,
+                               sizeof app->chain.wallet_balance,
+                               res.wallet_balance);
+      if (res.wallet_utxos[0])
+        (void)sample_copy_str_(app->chain.wallet_utxos,
+                               sizeof app->chain.wallet_utxos,
+                               res.wallet_utxos);
+      if (res.network_id[0])
+        (void)sample_copy_str_(app->chain.wallet_network_id,
+                               sizeof app->chain.wallet_network_id,
+                               res.network_id);
+      if (res.collateral[0])
+        (void)sample_copy_str_(app->chain.collateral,
+                               sizeof app->chain.collateral, res.collateral);
+      if (res.script_hash[0])
+        (void)sample_copy_str_(app->chain.script_hash,
+                               sizeof app->chain.script_hash, res.script_hash);
+      if (res.script_addr[0])
+        (void)sample_copy_str_(app->chain.script_addr,
+                               sizeof app->chain.script_addr, res.script_addr);
+      if (res.has_flat)
+        app->chain.flat_bytes = res.flat_bytes;
+      if (res.contract_file[0])
+        (void)sample_copy_str_(app->chain.contract_file,
+                               sizeof app->chain.contract_file,
+                               res.contract_file);
+      if (res.contract_lang[0])
+        (void)sample_copy_str_(app->chain.contract_lang,
+                               sizeof app->chain.contract_lang,
+                               res.contract_lang);
+      if (res.tx_hash[0])
+        (void)sample_copy_str_(app->chain.deployed_tx,
+                               sizeof app->chain.deployed_tx, res.tx_hash);
+      if (res.utxo[0]) {
+        (void)sample_copy_str_(app->chain.deployed_utxo,
+                               sizeof app->chain.deployed_utxo, res.utxo);
+        sample_chain_set_field_(app, SAMPLE_CHAIN_F_UTXO, res.utxo);
+      }
+      if (res.lovelace[0]) {
+        (void)sample_copy_str_(app->chain.deployed_lovelace,
+                               sizeof app->chain.deployed_lovelace,
+                               res.lovelace);
+        sample_chain_set_field_(app, SAMPLE_CHAIN_F_LOVELACE, res.lovelace);
+      }
+      if (res.ref_utxo[0]) {
+        (void)sample_copy_str_(app->chain.deployed_ref,
+                               sizeof app->chain.deployed_ref, res.ref_utxo);
+        sample_chain_set_field_(app, SAMPLE_CHAIN_F_REF_UTXO, res.ref_utxo);
+      }
+      if (res.has_cek) {
+        app->chain.cek_cpu = res.cek_cpu;
+        app->chain.cek_mem = res.cek_mem;
+        app->chain.cek_valid = true;
+        if (res.cek_verdict[0])
+          (void)sample_copy_str_(app->chain.cek_verdict,
+                                 sizeof app->chain.cek_verdict,
+                                 res.cek_verdict);
+        if (res.cek_trace[0])
+          (void)sample_copy_str_(app->chain.cek_trace,
+                                 sizeof app->chain.cek_trace, res.cek_trace);
+      }
+      if (res.raw_tx[0]) {
+        (void)sample_copy_str_(app->chain.raw_tx, sizeof app->chain.raw_tx,
+                               res.raw_tx);
+        app->chain.raw_len = strlen(app->chain.raw_tx);
+        app->chain.raw_cursor = app->chain.raw_len;
+      }
+      app->chain.busy = false;
       app->chain_job_kind = 0;
-      if (line[0]) {
-        bool failed =
-            app->job.outcome != TURBO_C_JOB_EXITED || app->job.exit_code;
-        sample_msg_and_log_(app, line, failed);
+      failed = failed || res.error != 0;
+      if (res.has_status && res.status[0]) {
+        sample_chain_set_status_(app, res.status, failed);
+        sample_msg_and_log_(app, res.status, failed);
+      } else {
+        while (app->tool_text[li] && app->tool_text[li] != '\n' &&
+               li + 1u < sizeof line) {
+          line[li] = app->tool_text[li];
+          ++li;
+        }
+        line[li] = '\0';
+        if (line[0]) {
+          sample_chain_set_status_(app, line, failed);
+          sample_msg_and_log_(app, line, failed);
+        }
       }
+      timui_request_redraw(app->ui);
     }
     if (was_cost) {
       unsigned long flat = 0;
@@ -1530,6 +1730,7 @@ static int sample_job_poll_(SampleApp *app) {
         app->metrics.cpu = cpu;
         app->metrics.mem = mem;
         app->metrics.valid = true;
+        app->chain.flat_bytes = flat;
         app->metrics.estimate = false;
 #ifdef TURBO_C_WEB_TOOL_HOST
         app->metrics.estimate = keep_estimate;

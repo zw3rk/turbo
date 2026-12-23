@@ -2840,134 +2840,890 @@ static void sample_paint_ed_config_(SampleApp *app, TimuiCellBuffer *buffer,
   }
 }
 
+/* --- Unified 4-tab Chain dialog (native Turbo Vision cell grid) ----------
+ * Rendered into TimuiCellBuffer in BOTH builds from app->chain; web JS
+ * executes backend requests only (zero dialog HTML). Tabs: 1 Wallet,
+ * 2 Deploy, 3 Interact, 4 Raw Tx. Switch via mouse click, Alt+1..4,
+ * F5/F6, or Ctrl+Tab. Tab/Shift+Tab cycles fields+buttons; Enter/Space
+ * activates; Esc falls through to the workbench modal-cancel close. */
+enum {
+  SAMPLE_CHAIN_CTL_TEXT = 0,
+  SAMPLE_CHAIN_CTL_WALLETS,
+  SAMPLE_CHAIN_CTL_NET,
+  SAMPLE_CHAIN_CTL_TRANSPORT,
+  SAMPLE_CHAIN_CTL_MODE,
+  SAMPLE_CHAIN_CTL_CHECK,
+  SAMPLE_CHAIN_CTL_BUTTON
+};
+enum {
+  SAMPLE_CHAIN_CTL_RAW = -4,
+  SAMPLE_CHAIN_CTL_USE_REF = -3,
+  SAMPLE_CHAIN_CTL_REQ_SIGNER = -2
+};
+typedef struct {
+  int kind;
+  int field; /* SAMPLE_CHAIN_F_* / ctl sentinels / button action */
+  const char *label;
+} SampleChainControl;
+#ifdef TURBO_C_NO_HOST
+static const SampleChainControl sample_chain_ctl_wallet_web_[] = {
+    {SAMPLE_CHAIN_CTL_WALLETS, 0, "Wallets"},
+    {SAMPLE_CHAIN_CTL_NET, 0, "Network"},
+    {SAMPLE_CHAIN_CTL_TRANSPORT, 0, "Submit via"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_CONNECT, "Connect"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_REFRESH, "Refresh"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_DISCONNECT, "Disconnect"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_CLOSE, "Close"}};
+#else
+static const SampleChainControl sample_chain_ctl_wallet_native_[] = {
+    {SAMPLE_CHAIN_CTL_TEXT, SAMPLE_CHAIN_F_SKEY, ".skey Path"},
+    {SAMPLE_CHAIN_CTL_NET, 0, "Network"},
+    {SAMPLE_CHAIN_CTL_TEXT, SAMPLE_CHAIN_F_SUBMIT_URL, "Submit URL"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_CONNECT, "Connect"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_DISCONNECT, "Disconnect"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_CLOSE, "Close"}};
+#endif
+static const SampleChainControl sample_chain_ctl_deploy_web_[] = {
+    {SAMPLE_CHAIN_CTL_MODE, 0, "Mode"},
+    {SAMPLE_CHAIN_CTL_TEXT, SAMPLE_CHAIN_F_AMOUNT, "Amount"},
+    {SAMPLE_CHAIN_CTL_TEXT, SAMPLE_CHAIN_F_DEPLOY_DATUM, "Datum"},
+    {SAMPLE_CHAIN_CTL_NET, 0, "Network"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_RECOMPILE, "Recompile"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_DEPLOY_LOCK, "Deploy"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_EXPORT, "Export .plutus"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_CLOSE, "Close"}};
+static const SampleChainControl sample_chain_ctl_deploy_native_[] = {
+    {SAMPLE_CHAIN_CTL_MODE, 0, "Mode"},
+    {SAMPLE_CHAIN_CTL_TEXT, SAMPLE_CHAIN_F_AMOUNT, "Amount"},
+    {SAMPLE_CHAIN_CTL_TEXT, SAMPLE_CHAIN_F_DEPLOY_DATUM, "Datum"},
+    {SAMPLE_CHAIN_CTL_NET, 0, "Network"},
+    {SAMPLE_CHAIN_CTL_TEXT, SAMPLE_CHAIN_F_DEPLOY_PLUTUS, ".plutus"},
+    {SAMPLE_CHAIN_CTL_TEXT, SAMPLE_CHAIN_F_DEPLOY_CHANGE, "Change"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_RECOMPILE, "Recompile"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_DEPLOY_LOCK, "Deploy"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_EXPORT, "Export .plutus"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_CLOSE, "Close"}};
+static const SampleChainControl sample_chain_ctl_interact_[] = {
+    {SAMPLE_CHAIN_CTL_TEXT, SAMPLE_CHAIN_F_UTXO, "UTxO"},
+    {SAMPLE_CHAIN_CTL_TEXT, SAMPLE_CHAIN_F_LOVELACE, "Lovelace"},
+    {SAMPLE_CHAIN_CTL_TEXT, SAMPLE_CHAIN_F_SPEND_DATUM, "Datum"},
+    {SAMPLE_CHAIN_CTL_TEXT, SAMPLE_CHAIN_F_REDEEMER, "Redeemer"},
+    {SAMPLE_CHAIN_CTL_TEXT, SAMPLE_CHAIN_F_RECIPIENT, "Recipient"},
+    {SAMPLE_CHAIN_CTL_CHECK, SAMPLE_CHAIN_CTL_REQ_SIGNER, "Req Signer"},
+    {SAMPLE_CHAIN_CTL_CHECK, SAMPLE_CHAIN_CTL_USE_REF, "Ref Script"},
+    {SAMPLE_CHAIN_CTL_TEXT, SAMPLE_CHAIN_F_REF_UTXO, "Ref UTxO"},
+    {SAMPLE_CHAIN_CTL_TEXT, SAMPLE_CHAIN_F_SLOTS, "Slots"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_TEST_CEK, "Test Local CEK"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_SPEND, "Spend On-Chain"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_CLOSE, "Close"}};
+#ifdef TURBO_C_NO_HOST
+static const SampleChainControl sample_chain_ctl_raw_web_[] = {
+    {SAMPLE_CHAIN_CTL_TEXT, SAMPLE_CHAIN_CTL_RAW, "Tx Input"},
+    {SAMPLE_CHAIN_CTL_NET, 0, "Network"},
+    {SAMPLE_CHAIN_CTL_TRANSPORT, 0, "Transport"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_SUBMIT_RAW, "Sign & Submit"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_LOAD_FILE, "Load File..."},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_CLOSE, "Close"}};
+#else
+static const SampleChainControl sample_chain_ctl_raw_native_[] = {
+    {SAMPLE_CHAIN_CTL_TEXT, SAMPLE_CHAIN_CTL_RAW, "Tx File"},
+    {SAMPLE_CHAIN_CTL_NET, 0, "Network"},
+    {SAMPLE_CHAIN_CTL_TEXT, SAMPLE_CHAIN_F_SUBMIT_URL, "Submit URL"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_SUBMIT_RAW, "Sign & Submit"},
+    {SAMPLE_CHAIN_CTL_BUTTON, SAMPLE_CHAIN_ACT_CLOSE, "Close"}};
+#endif
+static const SampleChainControl *sample_chain_controls_(const SampleApp *app,
+                                                        int *count) {
+  const SampleChainControl *t = NULL;
+  int n = 0;
+  switch (app->chain.tab) {
+  case SAMPLE_CHAIN_TAB_DEPLOY:
+#ifdef TURBO_C_NO_HOST
+    t = sample_chain_ctl_deploy_web_;
+    n = (int)(sizeof sample_chain_ctl_deploy_web_ /
+              sizeof sample_chain_ctl_deploy_web_[0]);
+#else
+    t = sample_chain_ctl_deploy_native_;
+    n = (int)(sizeof sample_chain_ctl_deploy_native_ /
+              sizeof sample_chain_ctl_deploy_native_[0]);
+#endif
+    break;
+  case SAMPLE_CHAIN_TAB_INTERACT:
+    t = sample_chain_ctl_interact_;
+    n = (int)(sizeof sample_chain_ctl_interact_ /
+              sizeof sample_chain_ctl_interact_[0]);
+    break;
+  case SAMPLE_CHAIN_TAB_RAW:
+#ifdef TURBO_C_NO_HOST
+    t = sample_chain_ctl_raw_web_;
+    n = (int)(sizeof sample_chain_ctl_raw_web_ /
+              sizeof sample_chain_ctl_raw_web_[0]);
+#else
+    t = sample_chain_ctl_raw_native_;
+    n = (int)(sizeof sample_chain_ctl_raw_native_ /
+              sizeof sample_chain_ctl_raw_native_[0]);
+#endif
+    break;
+  default:
+#ifdef TURBO_C_NO_HOST
+    t = sample_chain_ctl_wallet_web_;
+    n = (int)(sizeof sample_chain_ctl_wallet_web_ /
+              sizeof sample_chain_ctl_wallet_web_[0]);
+#else
+    t = sample_chain_ctl_wallet_native_;
+    n = (int)(sizeof sample_chain_ctl_wallet_native_ /
+              sizeof sample_chain_ctl_wallet_native_[0]);
+#endif
+    break;
+  }
+  if (count)
+    *count = n;
+  return t;
+}
+static int sample_chain_ctl_height_(const SampleApp *app,
+                                    const SampleChainControl *ctl) {
+  int h = 1;
+  if (ctl->kind == SAMPLE_CHAIN_CTL_WALLETS)
+    h = (app->chain.wallet_count == 0
+             ? 1
+             : (app->chain.wallet_count > 4 ? 4 : app->chain.wallet_count)) +
+        2; /* wallet status lines inside the control */
+#ifndef TURBO_C_NO_HOST
+  if (ctl->kind == SAMPLE_CHAIN_CTL_TEXT && ctl->field == SAMPLE_CHAIN_F_SKEY)
+    h = 2; /* live key-type readout row */
+#endif
+  if (app->chain.tab == SAMPLE_CHAIN_TAB_INTERACT &&
+      ctl->field == SAMPLE_CHAIN_F_SLOTS)
+    h = 2; /* CEK readout row */
+  return h < 1 ? 1 : h;
+}
+static int sample_chain_content_y_(const SampleApp *app, const TimuiRect *r) {
+  return r->y + 3 + (app->chain.tab == SAMPLE_CHAIN_TAB_DEPLOY ? 3 : 0);
+}
+static TimuiRect sample_chain_control_rect_(const SampleApp *app,
+                                            const TimuiRect *mw, int idx) {
+  int count = 0, i, y = sample_chain_content_y_(app, mw);
+  int btn_x = mw->x + 3;
+  TimuiRect out = {0, 0, 0, 0};
+  const SampleChainControl *ctls = sample_chain_controls_(app, &count);
+  for (i = 0; i < count; ++i) {
+    const SampleChainControl *c = &ctls[i];
+    if (c->kind == SAMPLE_CHAIN_CTL_BUTTON) {
+      int w = (int)strlen(c->label) + 4;
+      if (i == idx) {
+        out = (TimuiRect){btn_x, y, w, 1};
+        return out;
+      }
+      btn_x += w + 1;
+      continue;
+    }
+    if (i == idx) {
+      out = (TimuiRect){mw->x + 3, y, mw->w - 6,
+                        sample_chain_ctl_height_(app, c)};
+      return out;
+    }
+    y += sample_chain_ctl_height_(app, c);
+  }
+  return out;
+}
+static TimuiRect sample_chain_tab_rect_(const TimuiRect *mw, int tab) {
+  static const char *const kLabels[4] = {"1 Wallet", "2 Deploy", "3 Interact",
+                                         "4 Raw Tx"};
+  int x = mw->x + 2, t;
+  TimuiRect out = {0, 0, 0, 0};
+  for (t = 0; t < 4; ++t) {
+    int w = (int)strlen(kLabels[t]) + 2;
+    if (t == tab) {
+      out = (TimuiRect){x, mw->y + 1, w, 1};
+      return out;
+    }
+    x += w + 1;
+  }
+  return out;
+}
+static int sample_chain_effective_action_(const SampleApp *app, int act) {
+  if (act == SAMPLE_CHAIN_ACT_DEPLOY_LOCK && app->chain.deploy_mode == 1)
+    return SAMPLE_CHAIN_ACT_DEPLOY_REF;
+  return act;
+}
+static int sample_chain_primary_action_(const SampleApp *app) {
+  switch (app->chain.tab) {
+  case SAMPLE_CHAIN_TAB_DEPLOY:
+    return sample_chain_effective_action_(app, SAMPLE_CHAIN_ACT_DEPLOY_LOCK);
+  case SAMPLE_CHAIN_TAB_INTERACT:
+    return SAMPLE_CHAIN_ACT_SPEND;
+  case SAMPLE_CHAIN_TAB_RAW:
+    return SAMPLE_CHAIN_ACT_SUBMIT_RAW;
+  default:
+    return SAMPLE_CHAIN_ACT_CONNECT;
+  }
+}
+static void sample_chain_disarm_mainnet_(SampleApp *app) {
+  app->chain.mainnet_armed = false;
+  app->chain.armed_tx[0] = '\0';
+  app->chain.armed_network[0] = '\0';
+}
+static void sample_chain_cycle_control_(SampleApp *app,
+                                        const SampleChainControl *ctl,
+                                        int dir) {
+  if (ctl->kind == SAMPLE_CHAIN_CTL_NET) {
+    const char *next = sample_chain_network_cycle_(
+        app->chain.network[0] ? app->chain.network : "preprod", dir);
+    (void)sample_copy_str_(app->chain.network, sizeof app->chain.network, next);
+    sample_chain_disarm_mainnet_(app);
+  } else if (ctl->kind == SAMPLE_CHAIN_CTL_TRANSPORT) {
+    app->chain.transport = app->chain.transport == 1 ? 0 : 1;
+  } else if (ctl->kind == SAMPLE_CHAIN_CTL_MODE) {
+    app->chain.deploy_mode = app->chain.deploy_mode == 1 ? 0 : 1;
+    sample_chain_disarm_mainnet_(app);
+  }
+}
+static void sample_chain_toggle_check_(SampleApp *app,
+                                       const SampleChainControl *ctl) {
+  if (ctl->field == SAMPLE_CHAIN_CTL_REQ_SIGNER)
+    app->chain.req_signer = !app->chain.req_signer;
+  else if (ctl->field == SAMPLE_CHAIN_CTL_USE_REF)
+    app->chain.use_ref = !app->chain.use_ref;
+}
+static void sample_chain_activate_control_(SampleApp *app, int idx) {
+  int count = 0;
+  const SampleChainControl *ctls = sample_chain_controls_(app, &count);
+  const SampleChainControl *ctl;
+  if (idx < 0 || idx >= count)
+    return;
+  ctl = &ctls[idx];
+  switch (ctl->kind) {
+  case SAMPLE_CHAIN_CTL_BUTTON:
+    if (ctl->field != SAMPLE_CHAIN_ACT_CLOSE)
+      (void)sample_chain_button_(
+          app, sample_chain_effective_action_(app, ctl->field));
+    break;
+  case SAMPLE_CHAIN_CTL_NET:
+  case SAMPLE_CHAIN_CTL_TRANSPORT:
+  case SAMPLE_CHAIN_CTL_MODE:
+    sample_chain_cycle_control_(app, ctl, 1);
+    break;
+  case SAMPLE_CHAIN_CTL_CHECK:
+    sample_chain_toggle_check_(app, ctl);
+    break;
+  case SAMPLE_CHAIN_CTL_WALLETS:
+    (void)sample_chain_button_(app, SAMPLE_CHAIN_ACT_CONNECT);
+    break;
+  default:
+    (void)sample_chain_button_(app, sample_chain_primary_action_(app));
+    break;
+  }
+  if (app->ui)
+    timui_request_redraw(app->ui);
+}
+static void sample_chain_switch_tab_(SampleApp *app, int tab) {
+  static const int kKind[4] = {
+      SAMPLE_CHAIN_DIALOG_CONNECT, SAMPLE_CHAIN_DIALOG_DEPLOY,
+      SAMPLE_CHAIN_DIALOG_INTERACT, SAMPLE_CHAIN_DIALOG_SUBMIT};
+  if (tab < 0 || tab > 3)
+    return;
+  app->chain.tab = tab;
+  app->chain.dialog_kind = kKind[tab];
+  app->chain.focus = 0;
+  sample_chain_tab_enter_(app);
+  if (app->ui)
+    timui_request_redraw(app->ui);
+}
+static int sample_chain_close_direct_(SampleApp *app) {
+  SampleModel model;
+  if (!app->modal || !app->path_document || !sample_model_(app, &model))
+    return 0;
+  sample_remove_modal_(app, &model);
+  ++model.value.workspace.epoch;
+  if (timui_borland_workbench_editor_replace(app->workbench, &model.value) !=
+      TIMUI_BORLAND_OK)
+    return 0;
+  sample_close_modal_(app);
+  if (app->ui)
+    timui_request_redraw(app->ui);
+  return 1;
+}
+static int sample_chain_ctl_at_(const SampleApp *app, const TimuiRect *mw,
+                                int mx, int my) {
+  int count = 0, i;
+  (void)sample_chain_controls_(app, &count);
+  for (i = 0; i < count; ++i) {
+    TimuiRect r = sample_chain_control_rect_(app, mw, i);
+    if (r.w > 0 && mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h)
+      return i;
+  }
+  return -1;
+}
+static int sample_chain_field_ptrs_(SampleApp *app, int field, char **buf,
+                                    size_t *len, size_t *cursor, size_t *cap) {
+  if (field == SAMPLE_CHAIN_CTL_RAW) {
+    *buf = app->chain.raw_tx;
+    *len = app->chain.raw_len;
+    *cursor = app->chain.raw_cursor;
+    *cap = sizeof app->chain.raw_tx;
+    return 1;
+  }
+  if (field < 0 || field >= SAMPLE_CHAIN_F_COUNT)
+    return 0;
+  *buf = app->chain.f_buf[field];
+  *len = app->chain.f_len[field];
+  *cursor = app->chain.f_cursor[field];
+  *cap = sizeof app->chain.f_buf[field];
+  return 1;
+}
+static bool sample_chain_ctl_disabled_(const SampleApp *app,
+                                       const SampleChainControl *ctl) {
+  if (app->chain.tab == SAMPLE_CHAIN_TAB_DEPLOY &&
+      app->chain.deploy_mode == 1 &&
+      (ctl->field == SAMPLE_CHAIN_F_AMOUNT ||
+       ctl->field == SAMPLE_CHAIN_F_DEPLOY_DATUM))
+    return true;
+  if (ctl->field == SAMPLE_CHAIN_F_REF_UTXO && !app->chain.use_ref)
+    return true;
+  return false;
+}
 static void sample_chain_config_handle_(SampleApp *app, TimuiFrame *frame) {
   const TimuiRoutedEvent *events = NULL;
   size_t count = 0, i;
-  SampleModel model;
   TimuiRect card_rect = {0, 0, 0, 0};
   if (!app->chain.dialog_visible ||
       timui_frame_events(frame, &events, &count) != TIMUI_OK || !events ||
       !count)
     return;
-  if (app->workbench && sample_model_(app, &model) &&
-      model.value.workspace.window_count > 0)
-    card_rect = model.windows[model.value.workspace.window_count - 1u].rect;
+  {
+    SampleModel model;
+    if (app->workbench && sample_model_(app, &model) &&
+        model.value.workspace.window_count > 0)
+      card_rect = model.windows[model.value.workspace.window_count - 1u].rect;
+  }
   for (i = 0; i < count; ++i) {
     TimuiEvent ev;
-    int fld = app->chain.cfg_field;
-    if (fld < 0 || fld > 2)
-      fld = 0;
+    int nctl = 0, focus;
+    const SampleChainControl *ctls;
+    const SampleChainControl *ctl;
     if (events[i].claimed)
       continue;
     ev = events[i].event;
-    if (sample_buf_try_paste_(
-            app, app->chain.cfg_buf[fld], &app->chain.cfg_len[fld],
-            &app->chain.cfg_cursor[fld], sizeof(app->chain.cfg_buf[fld]), frame,
-            &events[i], &app->ed.paste_active))
-      continue;
+    ctls = sample_chain_controls_(app, &nctl);
+    if (!nctl)
+      return;
+    if (app->chain.focus < 0 || app->chain.focus >= nctl)
+      app->chain.focus = 0;
+    focus = app->chain.focus;
+    ctl = &ctls[focus];
+    /* Paste into the focused text field (Ctrl+V / bracketed paste). */
+    if (ctl->kind == SAMPLE_CHAIN_CTL_TEXT) {
+      char *buf;
+      size_t len, cursor, cap;
+      if (sample_chain_field_ptrs_(app, ctl->field, &buf, &len, &cursor,
+                                   &cap) &&
+          sample_buf_try_paste_(app, buf, &len, &cursor, cap, frame, &events[i],
+                                &app->ed.paste_active)) {
+        if (ctl->field == SAMPLE_CHAIN_CTL_RAW) {
+          app->chain.raw_len = len;
+          app->chain.raw_cursor = cursor;
+        } else {
+          app->chain.f_len[ctl->field] = len;
+          app->chain.f_cursor[ctl->field] = cursor;
+        }
+        continue;
+      }
+    }
     if (ev.kind == TIMUI_EVENT_MOUSE) {
       if (ev.as.mouse.pressed && !ev.as.mouse.motion && card_rect.w >= 36 &&
           card_rect.h >= 11) {
-        int f_idx;
-        int vx = card_rect.x + 3;
-        int vw = card_rect.w - 6;
-        for (f_idx = 0; f_idx < 3; ++f_idx) {
-          int fy = card_rect.y + 2 + f_idx * 2;
-          if (ev.as.mouse.y == fy && ev.as.mouse.x >= vx &&
-              ev.as.mouse.x < vx + vw) {
+        int t, idx;
+        bool hit = false;
+        for (t = 0; t < 4; ++t) {
+          TimuiRect tr = sample_chain_tab_rect_(&card_rect, t);
+          if (ev.as.mouse.y == tr.y && ev.as.mouse.x >= tr.x &&
+              ev.as.mouse.x < tr.x + tr.w) {
             (void)timui_frame_event_claim(frame, events[i].token);
-            app->chain.cfg_field = f_idx;
-            timui_request_redraw(app->ui);
+            sample_chain_switch_tab_(app, t);
+            hit = true;
             break;
           }
+        }
+        if (hit)
+          continue;
+        if (ev.as.mouse.wheel_y != 0 && ctl->kind == SAMPLE_CHAIN_CTL_WALLETS &&
+            app->chain.wallet_count > 0) {
+          int sel = app->chain.wallet_sel + (ev.as.mouse.wheel_y < 0 ? 1 : -1);
+          if (sel < 0)
+            sel = 0;
+          if (sel >= app->chain.wallet_count)
+            sel = app->chain.wallet_count - 1;
+          app->chain.wallet_sel = sel;
+          (void)timui_frame_event_claim(frame, events[i].token);
+          timui_request_redraw(app->ui);
+          continue;
+        }
+        idx =
+            sample_chain_ctl_at_(app, &card_rect, ev.as.mouse.x, ev.as.mouse.y);
+        if (idx >= 0) {
+          const SampleChainControl *c = &ctls[idx];
+          TimuiRect r = sample_chain_control_rect_(app, &card_rect, idx);
+          (void)timui_frame_event_claim(frame, events[i].token);
+          app->chain.focus = idx;
+          if (c->kind == SAMPLE_CHAIN_CTL_WALLETS) {
+            int rows = app->chain.wallet_count;
+            int sel = ev.as.mouse.y - r.y;
+            if (sel >= 0 && sel < rows)
+              app->chain.wallet_sel = sel;
+          } else if (c->kind == SAMPLE_CHAIN_CTL_NET ||
+                     c->kind == SAMPLE_CHAIN_CTL_TRANSPORT ||
+                     c->kind == SAMPLE_CHAIN_CTL_MODE) {
+            sample_chain_cycle_control_(
+                app, c, (ev.as.mouse.mods & TIMUI_MOD_SHIFT) ? -1 : 1);
+          } else if (c->kind == SAMPLE_CHAIN_CTL_CHECK) {
+            sample_chain_toggle_check_(app, c);
+          } else if (c->kind == SAMPLE_CHAIN_CTL_BUTTON) {
+            if (c->field == SAMPLE_CHAIN_ACT_CLOSE)
+              (void)sample_chain_close_direct_(app);
+            else
+              (void)sample_chain_button_(
+                  app, sample_chain_effective_action_(app, c->field));
+          }
+          timui_request_redraw(app->ui);
         }
       }
       continue;
     }
     {
       char alt_ch = sample_event_alt_char_(&ev, NULL);
-      if (alt_ch != 0) {
+      uint32_t cp = ev.kind == TIMUI_EVENT_KEY    ? ev.as.key.codepoint
+                    : ev.kind == TIMUI_EVENT_TEXT ? ev.as.text.codepoint
+                                                  : 0;
+      bool has_alt = ev.kind == TIMUI_EVENT_KEY &&
+                     (ev.as.key.mods & TIMUI_MOD_ALT) != 0 && alt_ch != 0;
+      if ((alt_ch >= '1' && alt_ch <= '4') ||
+          (ev.kind == TIMUI_EVENT_KEY && (ev.as.key.mods & TIMUI_MOD_ALT) &&
+           cp >= '1' && cp <= '4')) {
+        int t = ((alt_ch >= '1' && alt_ch <= '4') ? alt_ch : (char)cp) - '1';
         (void)timui_frame_event_claim(frame, events[i].token);
-        if (alt_ch == 'n')
-          app->chain.cfg_field = 1;
-        else if (alt_ch == 'u')
-          app->chain.cfg_field = 2;
-        timui_request_redraw(app->ui);
+        sample_chain_switch_tab_(app, t);
         continue;
       }
+      (void)has_alt;
     }
     if (ev.kind == TIMUI_EVENT_KEY && ev.as.key.action != TIMUI_KEY_RELEASE) {
-      if (sample_modal_dismiss_key_(&ev))
-        break;
-      if (ev.as.key.key == TIMUI_KEY_TAB || ev.as.key.key == TIMUI_KEY_DOWN ||
-          ev.as.key.key == TIMUI_KEY_UP) {
-        int delta = (ev.as.key.key == TIMUI_KEY_UP ||
-                     (ev.as.key.mods & TIMUI_MOD_SHIFT))
-                        ? 2
-                        : 1;
-        app->chain.cfg_field = (fld + delta) % 3;
+      bool ctrl = (ev.as.key.mods & TIMUI_MOD_CTRL) != 0;
+      bool shift = (ev.as.key.mods & TIMUI_MOD_SHIFT) != 0;
+      uint32_t kcp = ev.as.key.codepoint;
+      if (ev.as.key.key == TIMUI_KEY_ESCAPE)
+        break; /* unclaimed: workbench modal-cancel closes the dialog */
+      if (ev.as.key.key == TIMUI_KEY_F5 || ev.as.key.key == TIMUI_KEY_F6) {
+        int t = app->chain.tab + (ev.as.key.key == TIMUI_KEY_F6 ? 1 : 3);
         (void)timui_frame_event_claim(frame, events[i].token);
+        sample_chain_switch_tab_(app, t % 4);
+        continue;
+      }
+      if (ev.as.key.key == TIMUI_KEY_TAB && ctrl) {
+        (void)timui_frame_event_claim(frame, events[i].token);
+        sample_chain_switch_tab_(app, (app->chain.tab + 1) % 4);
+        continue;
+      }
+      if (ev.as.key.key == TIMUI_KEY_ENTER) {
+        if (ctl->kind == SAMPLE_CHAIN_CTL_BUTTON &&
+            ctl->field == SAMPLE_CHAIN_ACT_CLOSE)
+          break; /* unclaimed: workbench Enter -> dialog submit closes */
+        (void)timui_frame_event_claim(frame, events[i].token);
+        sample_chain_activate_control_(app, focus);
+        continue;
+      }
+      if (kcp == ' ' && ctl->kind != SAMPLE_CHAIN_CTL_TEXT) {
+        (void)timui_frame_event_claim(frame, events[i].token);
+        sample_chain_activate_control_(app, focus);
+        continue;
+      }
+      if (ev.as.key.key == TIMUI_KEY_TAB) {
+        int next = focus + (shift ? nctl - 1 : 1);
+        (void)timui_frame_event_claim(frame, events[i].token);
+        app->chain.focus = next % nctl;
         timui_request_redraw(app->ui);
         continue;
       }
+      if (ev.as.key.key == TIMUI_KEY_DOWN || ev.as.key.key == TIMUI_KEY_UP) {
+        int dir = ev.as.key.key == TIMUI_KEY_DOWN ? 1 : -1;
+        (void)timui_frame_event_claim(frame, events[i].token);
+        if (ctl->kind == SAMPLE_CHAIN_CTL_WALLETS &&
+            app->chain.wallet_count > 0) {
+          int sel = app->chain.wallet_sel + dir;
+          if (sel < 0)
+            sel = 0;
+          if (sel >= app->chain.wallet_count)
+            sel = app->chain.wallet_count - 1;
+          app->chain.wallet_sel = sel;
+        } else {
+          int next = focus + dir;
+          if (next < 0)
+            next = nctl - 1;
+          app->chain.focus = next % nctl;
+        }
+        timui_request_redraw(app->ui);
+        continue;
+      }
+      if (ev.as.key.key == TIMUI_KEY_LEFT || ev.as.key.key == TIMUI_KEY_RIGHT) {
+        int dir = ev.as.key.key == TIMUI_KEY_RIGHT ? 1 : -1;
+        if (ctl->kind == SAMPLE_CHAIN_CTL_NET ||
+            ctl->kind == SAMPLE_CHAIN_CTL_TRANSPORT ||
+            ctl->kind == SAMPLE_CHAIN_CTL_MODE) {
+          (void)timui_frame_event_claim(frame, events[i].token);
+          sample_chain_cycle_control_(app, ctl, dir);
+          timui_request_redraw(app->ui);
+          continue;
+        }
+        if (ctl->kind == SAMPLE_CHAIN_CTL_BUTTON) {
+          (void)timui_frame_event_claim(frame, events[i].token);
+          app->chain.focus = (focus + dir + nctl) % nctl;
+          timui_request_redraw(app->ui);
+          continue;
+        }
+        if (ctl->kind == SAMPLE_CHAIN_CTL_WALLETS &&
+            app->chain.wallet_count > 0) {
+          int sel = app->chain.wallet_sel + dir;
+          (void)timui_frame_event_claim(frame, events[i].token);
+          if (sel < 0)
+            sel = 0;
+          if (sel >= app->chain.wallet_count)
+            sel = app->chain.wallet_count - 1;
+          app->chain.wallet_sel = sel;
+          timui_request_redraw(app->ui);
+          continue;
+        }
+        if (ctl->kind == SAMPLE_CHAIN_CTL_CHECK) {
+          (void)timui_frame_event_claim(frame, events[i].token);
+          if (ctl->field == SAMPLE_CHAIN_CTL_REQ_SIGNER)
+            app->chain.req_signer = dir > 0;
+          else
+            app->chain.use_ref = dir > 0;
+          timui_request_redraw(app->ui);
+          continue;
+        }
+        /* text fields: fall through for cursor movement */
+      }
     }
-    (void)sample_buf_try_key_or_text_(
-        app, app->chain.cfg_buf[fld], &app->chain.cfg_len[fld],
-        &app->chain.cfg_cursor[fld], sizeof(app->chain.cfg_buf[fld]), frame,
-        &events[i], false);
+    if (ev.kind == TIMUI_EVENT_TEXT && ev.as.text.codepoint == ' ' &&
+        ctl->kind != SAMPLE_CHAIN_CTL_TEXT) {
+      (void)timui_frame_event_claim(frame, events[i].token);
+      sample_chain_activate_control_(app, focus);
+      continue;
+    }
+    if (ctl->kind == SAMPLE_CHAIN_CTL_TEXT) {
+      char *buf;
+      size_t len, cursor, cap;
+      if (sample_chain_field_ptrs_(app, ctl->field, &buf, &len, &cursor,
+                                   &cap)) {
+        bool edited = sample_buf_try_key_or_text_(app, buf, &len, &cursor, cap,
+                                                  frame, &events[i], false);
+        if (edited) {
+          if (ctl->field == SAMPLE_CHAIN_CTL_RAW) {
+            app->chain.raw_len = len;
+            app->chain.raw_cursor = cursor;
+          } else {
+            app->chain.f_len[ctl->field] = len;
+            app->chain.f_cursor[ctl->field] = cursor;
+          }
+        }
+        (void)edited;
+      }
+    }
   }
 }
-
+static void sample_chain_line_(TimuiCellBuffer *buffer, int x, int y,
+                               const char *text, int max_cols,
+                               TimuiStyle style) {
+  if (max_cols <= 0 || !text || !text[0])
+    return;
+  sample_draw_text_clipped_(buffer, x, y, text, strlen(text), (size_t)max_cols,
+                            style);
+}
 static void sample_paint_chain_config_(SampleApp *app, TimuiCellBuffer *buffer,
                                        const TimuiBorlandWindowState *mw) {
-  if (app->chain.dialog_visible && mw->rect.h >= 11 && mw->rect.w >= 36) {
-    static const char *const connect_labels[3] = {
-        "Skey Path:", "Network :", "Submit  :"};
-    static const char *const submit_labels[3] = {
-        "Tx File  :", "Network :", "Submit  :"};
-    static const char *const deploy_labels[3] = {
-        "Plutus   :", "Network :", "Change  :"};
-    static const char *const interact_labels[3] = {
-        "Spend Tx :", "Network :", "Submit  :"};
-    static const char connect_hint[] =
-        "Tab/Up/Down field  Enter save  (skey path never shows the key)";
-    static const char submit_hint[] =
-        "Tab/Up/Down field  Enter sign+submit  unsigned .raw/.cbor/.json";
-    const char *const *labels =
-        app->chain.dialog_kind == SAMPLE_CHAIN_DIALOG_DEPLOY   ? deploy_labels
-        : app->chain.dialog_kind == SAMPLE_CHAIN_DIALOG_INTERACT
-                                                           ? interact_labels
-        : app->chain.dialog_kind == SAMPLE_CHAIN_DIALOG_SUBMIT ? submit_labels
-                                                               : connect_labels;
-    const char *hint = app->chain.dialog_kind == SAMPLE_CHAIN_DIALOG_SUBMIT
-                           ? submit_hint
-                           : connect_hint;
-    int f_idx;
-    int lx = mw->rect.x + 3;
-    int vx = mw->rect.x + 14;
-    int vw = mw->rect.w - 17;
-    if (vw < 8)
-      vw = 8;
-    (void)sample_card_fill_interior_(buffer, mw);
-    for (f_idx = 0; f_idx < 3; ++f_idx) {
-      int fy = mw->rect.y + 2 + f_idx * 2;
-      bool active = (app->chain.cfg_field == f_idx);
-      TimuiStyle val_st = {0xffffffu, active ? 0x00aaaau : 0x0000aau,
-                           active ? TIMUI_ATTR_BOLD : 0};
-      TimuiStyle cur_st = val_st;
-      cur_st.attrs ^= TIMUI_ATTR_REVERSE;
-      sample_draw_hotkey_label_(buffer, lx, fy, labels[f_idx],
-                                SAMPLE_CARD_BOLD_STYLE);
-      timui_draw_fill(buffer, (TimuiRect){vx, fy, vw, 1}, val_st);
-      sample_draw_scrolled_input_(buffer, vx, fy, vw, app->chain.cfg_buf[f_idx],
-                                  app->chain.cfg_len[f_idx],
-                                  app->chain.cfg_cursor[f_idx], val_st, active,
-                                  cur_st);
+  static const char *const kTabs[4] = {"1 Wallet", "2 Deploy", "3 Interact",
+                                       "4 Raw Tx"};
+  static const char kHint[] =
+      "Tab field · Enter/Space act · Alt+1-4 tabs · Esc close";
+  int count = 0, i, t;
+  const SampleChainControl *ctls;
+  int lx, vx, vw, strip_y;
+  TimuiStyle base = SAMPLE_CARD_BASE_STYLE;
+  TimuiStyle bold = SAMPLE_CARD_BOLD_STYLE;
+  if (!app->chain.dialog_visible || mw->rect.h < 11 || mw->rect.w < 36)
+    return;
+  ctls = sample_chain_controls_(app, &count);
+  lx = mw->rect.x + 3;
+  vx = mw->rect.x + 15;
+  vw = mw->rect.w - 17;
+  if (vw < 8)
+    vw = 8;
+  strip_y = mw->rect.y + mw->rect.h - 3;
+  (void)sample_card_fill_interior_(buffer, mw);
+  /* Tab bar */
+  for (t = 0; t < 4; ++t) {
+    TimuiRect tr = sample_chain_tab_rect_(&mw->rect, t);
+    TimuiStyle st = (t == app->chain.tab)
+                        ? (TimuiStyle){0xffff55u, 0x0000aau, TIMUI_ATTR_BOLD}
+                        : (TimuiStyle){0x000000u, 0x00aaaau, 0};
+    char label[24];
+    int n = snprintf(label, sizeof label, " %s ", kTabs[t]);
+    timui_draw_fill(buffer, tr, st);
+    if (n > 0)
+      sample_draw_text_clipped_(buffer, tr.x, tr.y, label, (size_t)n,
+                                (size_t)tr.w, st);
+  }
+  /* Deploy readout */
+  if (app->chain.tab == SAMPLE_CHAIN_TAB_DEPLOY) {
+    char line[256];
+    int ry = mw->rect.y + 3, n;
+    n = snprintf(line, sizeof line, "Contract : %s (%s) · %lu B Flat",
+                 app->chain.contract_file[0] ? app->chain.contract_file : "—",
+                 app->chain.contract_lang[0] ? app->chain.contract_lang : "—",
+                 app->chain.flat_bytes);
+    if (n > 0)
+      sample_chain_line_(buffer, lx, ry, line, mw->rect.w - 6, base);
+    n = snprintf(line, sizeof line, "Script   : %s",
+                 app->chain.script_hash[0] ? app->chain.script_hash
+                                           : "(compile / .plutus derives it)");
+    if (n > 0)
+      sample_chain_line_(buffer, lx, ry + 1, line, mw->rect.w - 6, base);
+    n = snprintf(line, sizeof line, "Address  : %s",
+                 app->chain.script_addr[0] ? app->chain.script_addr : "—");
+    if (n > 0)
+      sample_chain_line_(buffer, lx, ry + 2, line, mw->rect.w - 6,
+                         (TimuiStyle){0x0000aau, 0xaaaaaau, TIMUI_ATTR_BOLD});
+  }
+  /* Controls */
+  for (i = 0; i < count; ++i) {
+    const SampleChainControl *c = &ctls[i];
+    TimuiRect r = sample_chain_control_rect_(app, &mw->rect, i);
+    bool active = (app->chain.focus == i);
+    bool disabled = sample_chain_ctl_disabled_(app, c);
+    if (r.y >= strip_y)
+      continue;
+    if (c->kind == SAMPLE_CHAIN_CTL_BUTTON) {
+      TimuiStyle st;
+      char label[64];
+      int n = snprintf(label, sizeof label, "[ %s ]", c->label);
+      int ea = sample_chain_effective_action_(app, c->field);
+      bool primary =
+          ea == SAMPLE_CHAIN_ACT_DEPLOY_LOCK ||
+          ea == SAMPLE_CHAIN_ACT_DEPLOY_REF || ea == SAMPLE_CHAIN_ACT_SPEND ||
+          ea == SAMPLE_CHAIN_ACT_SUBMIT_RAW || ea == SAMPLE_CHAIN_ACT_CONNECT;
+      if (active)
+        st = (TimuiStyle){0x000000u, 0xffff55u, TIMUI_ATTR_BOLD};
+      else if (primary)
+        st = (TimuiStyle){0x000000u, 0x00aa00u, TIMUI_ATTR_BOLD};
+      else
+        st = (TimuiStyle){0x000000u, 0x00aaaau, TIMUI_ATTR_BOLD};
+      timui_draw_fill(buffer, r, st);
+      if (n > 0)
+        sample_draw_text_clipped_(buffer, r.x, r.y, label, (size_t)n,
+                                  (size_t)r.w, st);
+      continue;
     }
-    if (mw->rect.w > 20)
-      sample_draw_text_clipped_(buffer, lx, mw->rect.y + 7, hint, strlen(hint),
-                                (size_t)(mw->rect.w - 6),
-                                SAMPLE_CARD_BASE_STYLE);
+    if (r.y + r.h > strip_y && c->kind != SAMPLE_CHAIN_CTL_TEXT)
+      r.h = strip_y - r.y > 0 ? strip_y - r.y : 1;
+    sample_draw_hotkey_label_(buffer, lx, r.y, c->label, bold);
+    if (c->kind == SAMPLE_CHAIN_CTL_WALLETS) {
+      if (app->chain.wallet_count == 0) {
+        sample_chain_line_(
+            buffer, lx, r.y,
+            "(no CIP-30 wallet detected - install Eternl/Lace/Nami/Vespr)",
+            mw->rect.w - 6,
+            (TimuiStyle){0xaa0000u, 0xaaaaaau, TIMUI_ATTR_BOLD});
+      } else {
+        int wi;
+        for (wi = 0; wi < app->chain.wallet_count && wi < 4; ++wi) {
+          char line[160];
+          bool sel = wi == app->chain.wallet_sel && active;
+          bool conn = app->chain.wallet_connected && app->chain.wallet_id[0] &&
+                      !strcmp(app->chain.wallet_id, app->chain.w_id[wi]);
+          TimuiStyle st =
+              sel ? (TimuiStyle){0x000000u, 0x00ffffu, TIMUI_ATTR_BOLD} : base;
+          int n = snprintf(line, sizeof line, "[%s] %s (%s%s%s)",
+                           sel ? ">" : (conn ? "*" : " "),
+                           (const char *)app->chain.w_name[wi],
+                           (const char *)app->chain.w_id[wi],
+                           app->chain.w_ver[wi][0] ? " " : "",
+                           (const char *)app->chain.w_ver[wi]);
+          timui_draw_fill(buffer, (TimuiRect){lx, r.y + wi, mw->rect.w - 6, 1},
+                          st);
+          if (n > 0)
+            sample_chain_line_(buffer, lx, r.y + wi, line, mw->rect.w - 6, st);
+        }
+      }
+      {
+        char line[256];
+        int shown =
+            app->chain.wallet_count == 0
+                ? 1
+                : (app->chain.wallet_count > 4 ? 4 : app->chain.wallet_count);
+        int ry = r.y + shown;
+        int n;
+        if (app->chain.wallet_connected) {
+          n = snprintf(line, sizeof line, "%s (%s) net=%s %s",
+                       app->chain.wallet_name[0] ? app->chain.wallet_name : "?",
+                       app->chain.wallet_id[0] ? app->chain.wallet_id : "?",
+                       app->chain.wallet_network_id[0]
+                           ? app->chain.wallet_network_id
+                           : "?",
+                       app->chain.network);
+          if (n > 0)
+            sample_chain_line_(
+                buffer, lx, ry, line, mw->rect.w - 6,
+                (TimuiStyle){0x00aa00u, 0xaaaaaau, TIMUI_ATTR_BOLD});
+          n = snprintf(
+              line, sizeof line, "addr %s · %s ADA · %s UTxO · coll %s",
+              app->chain.wallet_addr[0] ? app->chain.wallet_addr : "—",
+              app->chain.wallet_balance[0] ? app->chain.wallet_balance : "?",
+              app->chain.wallet_utxos[0] ? app->chain.wallet_utxos : "?",
+              app->chain.collateral[0] ? app->chain.collateral : "?");
+          if (n > 0)
+            sample_chain_line_(buffer, lx, ry + 1, line, mw->rect.w - 6, base);
+        } else {
+          sample_chain_line_(
+              buffer, lx, ry, "No wallet connected", mw->rect.w - 6,
+              (TimuiStyle){0xaa0000u, 0xaaaaaau, TIMUI_ATTR_BOLD});
+          sample_chain_line_(buffer, lx, ry + 1,
+                             "choose a wallet above, then [ Connect ]",
+                             mw->rect.w - 6, base);
+        }
+      }
+      continue;
+    }
+    if (c->kind == SAMPLE_CHAIN_CTL_NET) {
+      TimuiStyle st = active
+                          ? (TimuiStyle){0xffffffu, 0x00aaaau, TIMUI_ATTR_BOLD}
+                          : (TimuiStyle){0xffffffu, 0x0000aau, 0};
+      char val[48];
+      int n = snprintf(val, sizeof val, "< %s >",
+                       app->chain.network[0] ? app->chain.network : "preprod");
+      timui_draw_fill(buffer, (TimuiRect){vx, r.y, vw, 1}, st);
+      if (n > 0)
+        sample_draw_text_clipped_(buffer, vx, r.y, val, (size_t)n, (size_t)vw,
+                                  st);
+      continue;
+    }
+    if (c->kind == SAMPLE_CHAIN_CTL_TRANSPORT) {
+      TimuiStyle st = active
+                          ? (TimuiStyle){0xffffffu, 0x00aaaau, TIMUI_ATTR_BOLD}
+                          : (TimuiStyle){0xffffffu, 0x0000aau, 0};
+      char val[48];
+      int n = snprintf(val, sizeof val, "< %s >",
+                       app->chain.transport == 1 ? "kalxas" : "wallet");
+      timui_draw_fill(buffer, (TimuiRect){vx, r.y, vw, 1}, st);
+      if (n > 0)
+        sample_draw_text_clipped_(buffer, vx, r.y, val, (size_t)n, (size_t)vw,
+                                  st);
+      continue;
+    }
+    if (c->kind == SAMPLE_CHAIN_CTL_MODE) {
+      const char *txt = app->chain.deploy_mode == 1
+                            ? "( ) Publish CIP-33 Ref Script"
+                            : "(\xE2\x80\xA2) Lock ADA + Inline Datum";
+      TimuiStyle st = active
+                          ? (TimuiStyle){0xffffffu, 0x00aaaau, TIMUI_ATTR_BOLD}
+                          : (TimuiStyle){0xffffffu, 0x0000aau, 0};
+      timui_draw_fill(buffer, (TimuiRect){vx, r.y, vw, 1}, st);
+      sample_draw_text_clipped_(buffer, vx, r.y, txt, strlen(txt), (size_t)vw,
+                                st);
+      continue;
+    }
+    if (c->kind == SAMPLE_CHAIN_CTL_CHECK) {
+      bool on = c->field == SAMPLE_CHAIN_CTL_REQ_SIGNER ? app->chain.req_signer
+                                                        : app->chain.use_ref;
+      TimuiStyle st =
+          active ? (TimuiStyle){0x000000u, 0x00ffffu, TIMUI_ATTR_BOLD} : base;
+      char val[64];
+      int n = snprintf(val, sizeof val, "[%s] %s", on ? "X" : " ", c->label);
+      if (n > 0)
+        sample_chain_line_(buffer, vx, r.y, val, vw, st);
+      continue;
+    }
+    /* TEXT */
+    {
+      char *buf;
+      size_t len, cursor, cap;
+      TimuiStyle st = disabled ? (TimuiStyle){0x666666u, 0x0000aau, 0}
+                      : active
+                          ? (TimuiStyle){0xffffffu, 0x00aaaau, TIMUI_ATTR_BOLD}
+                          : (TimuiStyle){0xffffffu, 0x0000aau, 0};
+      if (!sample_chain_field_ptrs_(app, c->field, &buf, &len, &cursor, &cap))
+        continue;
+      timui_draw_fill(buffer, (TimuiRect){vx, r.y, vw, 1}, st);
+      {
+        TimuiStyle cur_st = st;
+        cur_st.attrs ^= TIMUI_ATTR_REVERSE;
+        sample_draw_scrolled_input_(buffer, vx, r.y, vw, buf, len, cursor, st,
+                                    active && !disabled, cur_st);
+      }
+#ifndef TURBO_C_NO_HOST
+      if (c->field == SAMPLE_CHAIN_F_SKEY) {
+        char line[256];
+        int n;
+        if (app->chain.wallet_connected && app->chain.skey_path[0])
+          n = snprintf(line, sizeof line, "key: %s (validated, never shown)",
+                       app->chain.key_type[0] ? app->chain.key_type : "?");
+        else
+          n = snprintf(line, sizeof line,
+                       "key: not validated (.skey path only)");
+        if (n > 0 && r.y + 1 < strip_y)
+          sample_chain_line_(buffer, lx, r.y + 1, line, mw->rect.w - 6, base);
+      }
+#endif
+      if (app->chain.tab == SAMPLE_CHAIN_TAB_INTERACT &&
+          c->field == SAMPLE_CHAIN_F_SLOTS) {
+        char line[256];
+        int n;
+        TimuiStyle st2 = base;
+        if (app->chain.cek_valid) {
+          unsigned long long bcpu =
+              (app->chain.cek_cpu * 125ull + 99ull) / 100ull;
+          unsigned long long bmem =
+              (app->chain.cek_mem * 125ull + 99ull) / 100ull;
+          bool accept =
+              app->chain.cek_verdict[0] && (app->chain.cek_verdict[0] == 'a' ||
+                                            app->chain.cek_verdict[0] == 'A');
+          n = snprintf(line, sizeof line,
+                       "CEK Test : %s · cpu=%llu mem=%llu (budget 1.25x "
+                       "cpu=%llu mem=%llu)",
+                       app->chain.cek_verdict[0] ? app->chain.cek_verdict : "?",
+                       app->chain.cek_cpu, app->chain.cek_mem, bcpu, bmem);
+          st2 = accept ? (TimuiStyle){0x000000u, 0x00aa00u, TIMUI_ATTR_BOLD}
+                       : (TimuiStyle){0xffffffu, 0xaa0000u, TIMUI_ATTR_BOLD};
+        } else {
+          n = snprintf(line, sizeof line,
+                       "CEK Test : not tested yet - [ Test Local CEK ] first");
+        }
+        if (n > 0 && r.y + 1 < strip_y) {
+          timui_draw_fill(buffer, (TimuiRect){lx, r.y + 1, mw->rect.w - 6, 1},
+                          st2);
+          sample_chain_line_(buffer, lx, r.y + 1, line, mw->rect.w - 6, st2);
+        }
+      }
+    }
+  }
+  /* Bottom status strip (2 rows above the bottom border) */
+  if (mw->rect.h >= 14) {
+    TimuiStyle st = app->chain.status_error
+                        ? (TimuiStyle){0xffffffu, 0xaa0000u, TIMUI_ATTR_BOLD}
+                        : (TimuiStyle){0x00ffffu, 0x0000aau, 0};
+    const char *msg = app->chain.status_msg[0] ? app->chain.status_msg : "";
+    if (app->chain.mainnet_armed) {
+      st = (TimuiStyle){0xffff55u, 0xaa0000u, TIMUI_ATTR_BOLD};
+      msg = "MAINNET REAL ADA! Press Enter / click again to confirm.";
+    }
+    timui_draw_fill(buffer, (TimuiRect){lx, strip_y, mw->rect.w - 6, 1}, st);
+    sample_chain_line_(buffer, lx, strip_y, msg, mw->rect.w - 6, st);
+    {
+      TimuiStyle hst = {0xaaaaaau, 0x0000aau, 0};
+      timui_draw_fill(buffer, (TimuiRect){lx, strip_y + 1, mw->rect.w - 6, 1},
+                      hst);
+      sample_chain_line_(buffer, lx, strip_y + 1,
+                         app->chain.busy ? "Working ..." : kHint,
+                         mw->rect.w - 6, hst);
+    }
   }
 }
 

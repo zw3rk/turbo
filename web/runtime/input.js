@@ -64,6 +64,8 @@ function physicalAltKey(event) {
   const code = event.code;
   if (code === "Digit0") return event.shiftKey ? ")" : "0";
   if (code === "Digit1") return event.shiftKey ? "!" : "1";
+  const digit = /^Digit([2-9])$/.exec(code || "");
+  if (digit) return digit[1];
   if (code === "Period") return event.shiftKey ? ">" : ".";
   if (code === "Backquote") return event.shiftKey ? "~" : "`";
   return null;

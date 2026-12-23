@@ -95,9 +95,12 @@ static void sample_menu_config_(const SampleApp *app,
       SAMPLE_ITEM_(SAMPLE_DBG_STEP_INTO),
       SAMPLE_ITEM_(SAMPLE_DBG_RUN_CURSOR)};
   static const TimuiBorlandMenuEntry chain_menu[] = {
-      SAMPLE_ITEM_(SAMPLE_CHAIN_CONNECT), SAMPLE_ITEM_(SAMPLE_CHAIN_DEPLOY),
-      SAMPLE_ITEM_(SAMPLE_CHAIN_INTERACT), SAMPLE_ITEM_(SAMPLE_CHAIN_SUBMIT),
-      SAMPLE_SEP_, SAMPLE_ITEM_(SAMPLE_CHAIN_STATUS),
+      SAMPLE_ITEM_(SAMPLE_CHAIN_CONNECT),
+      SAMPLE_ITEM_(SAMPLE_CHAIN_DEPLOY),
+      SAMPLE_ITEM_(SAMPLE_CHAIN_INTERACT),
+      SAMPLE_ITEM_(SAMPLE_CHAIN_SUBMIT),
+      SAMPLE_SEP_,
+      SAMPLE_ITEM_(SAMPLE_CHAIN_STATUS),
       SAMPLE_ITEM_(SAMPLE_CHAIN_DISCONNECT)};
   static const TimuiBorlandMenuEntry options_menu[] = {
       SAMPLE_ITEM_(SAMPLE_THEME_COBALT), SAMPLE_ITEM_(SAMPLE_THEME_AMBER),
@@ -255,10 +258,12 @@ static void sample_menu_config_(const SampleApp *app,
                       "Web: CIP-30 wallet picker; native: .skey path + network",
                       SAMPLE_NO_KEY_, 'C'),
       SAMPLE_APP_CMD_(SAMPLE_CHAIN_DEPLOY, "Deploy Contract...",
-                      "Web: compile buffer, lock ADA / publish CIP-33 ref script; native: cardano-cli conway build + sign .skey",
+                      "Web: compile buffer, lock ADA / publish CIP-33 ref "
+                      "script; native: cardano-cli conway build + sign .skey",
                       SAMPLE_NO_KEY_, 'D'),
       SAMPLE_APP_CMD_(SAMPLE_CHAIN_INTERACT, "Interact / Test...",
-                      "Web: local CEK test then spend script UTxO on-chain; native: sign+submit spend tx",
+                      "Web: local CEK test then spend script UTxO on-chain; "
+                      "native: sign+submit spend tx",
                       SAMPLE_NO_KEY_, 'I'),
       SAMPLE_APP_CMD_(SAMPLE_CHAIN_SUBMIT, "Submit Raw Tx...",
                       "Web: CIP-30 sign+submit; native: cardano-cli sign .skey",

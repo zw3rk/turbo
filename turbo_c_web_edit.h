@@ -10,7 +10,10 @@ enum {
   WEB_EDIT_CONSOLE,
   WEB_EDIT_CONFIG0,
   WEB_EDIT_CONFIG1,
-  WEB_EDIT_CONFIG2
+  WEB_EDIT_CONFIG2,
+  /* Unified Chain dialog fields: WEB_EDIT_CHAIN0 + SAMPLE_CHAIN_F_*, and
+   * WEB_EDIT_CHAIN0 + SAMPLE_CHAIN_F_COUNT for the raw-tx buffer. */
+  WEB_EDIT_CHAIN0 = 7
 };
 
 /* One resolved TCEDIT target. Raw-buffer targets (console, Ed input and the
@@ -61,6 +64,24 @@ static bool web_edit_text_(TimuiBorlandSpan text) {
  * Pure app-owned state, so the target family is known before the ownership
  * and debt gates run. */
 static bool web_edit_target_kind_(SampleApp *app, int *out_kind) {
+  if (app->modal && app->chain.dialog_visible) {
+    int count = 0, focus;
+    const SampleChainControl *ctls = sample_chain_controls_(app, &count);
+    const SampleChainControl *ctl;
+    if (!count)
+      return false;
+    focus = app->chain.focus;
+    if (focus < 0 || focus >= count)
+      focus = 0;
+    ctl = &ctls[focus];
+    if (ctl->kind != SAMPLE_CHAIN_CTL_TEXT)
+      return false;
+    *out_kind = WEB_EDIT_CHAIN0 + (ctl->field == SAMPLE_CHAIN_CTL_RAW
+                                       ? SAMPLE_CHAIN_F_COUNT
+                                       : ctl->field);
+    return *out_kind >= WEB_EDIT_CHAIN0 &&
+           *out_kind < WEB_EDIT_CHAIN0 + SAMPLE_CHAIN_F_COUNT + 1;
+  }
   if (app->modal && app->ed.config_visible) {
     int field = app->ed.config_field;
     if (field < 0 || field > 2)
@@ -98,6 +119,20 @@ static bool web_edit_owner_(SampleApp *app,
     out->length = &app->ed.cfg_len[field];
     out->cursor = &app->ed.cfg_cursor[field];
     out->capacity = sizeof app->ed.cfg_buf[field];
+  } else if (kind >= WEB_EDIT_CHAIN0 &&
+             kind < WEB_EDIT_CHAIN0 + SAMPLE_CHAIN_F_COUNT + 1) {
+    int field = kind - WEB_EDIT_CHAIN0;
+    if (field == SAMPLE_CHAIN_F_COUNT) {
+      out->buffer = app->chain.raw_tx;
+      out->length = &app->chain.raw_len;
+      out->cursor = &app->chain.raw_cursor;
+      out->capacity = sizeof app->chain.raw_tx;
+    } else {
+      out->buffer = app->chain.f_buf[field];
+      out->length = &app->chain.f_len[field];
+      out->cursor = &app->chain.f_cursor[field];
+      out->capacity = sizeof app->chain.f_buf[field];
+    }
   } else if (kind == WEB_EDIT_CONSOLE) {
     out->buffer = app->console.input;
     out->length = &app->console.input_len;
@@ -181,6 +216,28 @@ static int turbo_c_web_edit_(TurboCWebSession *session,
       (kind == 1u &&
        (next.len < old.len || memcmp(next.ptr, old.ptr, old.len))))
     return -1;
+  /* Chain dialog: printable keys arrive here as native-edit packets, not
+   * parser events. A Space insert while a non-text control (cycle,
+   * checkbox, button, wallet list) has focus activates that control —
+   * the same semantics as Space/Enter in the native build. Text-field
+   * focus keeps the normal raw-buffer transaction below. */
+  if (app->modal && app->chain.dialog_visible) {
+    int count = 0, focus;
+    const SampleChainControl *ctls = sample_chain_controls_(app, &count);
+    if (!count)
+      return -1;
+    focus = app->chain.focus;
+    if (focus < 0 || focus >= count)
+      focus = 0;
+    if (ctls[focus].kind != SAMPLE_CHAIN_CTL_TEXT) {
+      if (kind == 1u && next.len == old.len + 1u && next.ptr[old.len] == ' ') {
+        sample_chain_activate_control_(app, focus);
+        timui_request_redraw(app->ui);
+        return (int)length;
+      }
+      return -1;
+    }
+  }
   if (!web_edit_target_kind_(app, &target) ||
       timui_borland_workbench_edit_status(app->workbench, &status) !=
           TIMUI_BORLAND_OK)

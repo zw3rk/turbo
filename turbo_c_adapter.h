@@ -286,9 +286,10 @@ static inline int turbo_c_json_escape_append_(char *dst, size_t cap,
   return 1;
 }
 static inline TurboCResult
-turbo_c_host_start_(TurboCJob *job, char *const argv[], const char *verb,
-                    const char *source, const char *output,
-                    TurboCJobOptions options, uint64_t now_ms) {
+turbo_c_host_start_ex_(TurboCJob *job, char *const argv[], const char *verb,
+                       const char *source, const char *output,
+                       TurboCJobOptions options, uint64_t now_ms,
+                       const char *params_text) {
   static uint32_t next_host_id = 0;
   TurboCJob value = TURBO_C_JOB_INIT;
   char id_text[32];
@@ -352,14 +353,84 @@ turbo_c_host_start_(TurboCJob *job, char *const argv[], const char *verb,
               !turbo_c_json_append_(value.host_request,
                                     sizeof value.host_request, &used, "\""))
            : !turbo_c_json_append_(value.host_request,
-                                   sizeof value.host_request, &used, "null")) ||
-      !turbo_c_json_append_(value.host_request, sizeof value.host_request,
+                                   sizeof value.host_request, &used, "null")))
+    return TURBO_C_LIMIT;
+  if (params_text) {
+    const char *p = params_text;
+    int first = 1;
+    if (!turbo_c_json_append_(value.host_request, sizeof value.host_request,
+                              &used, ",\"params\":{"))
+      return TURBO_C_LIMIT;
+    while (*p) {
+      const char *nl = strchr(p, '\n'), *eq;
+      size_t llen = nl ? (size_t)(nl - p) : strlen(p);
+      char kbuf[64], vbuf[3072];
+      if (llen && p[llen - 1u] == '\r')
+        --llen;
+      if (llen) {
+        eq = memchr(p, '=', llen);
+        if (!eq || (size_t)(eq - p) >= sizeof kbuf - 1u ||
+            llen - (size_t)(eq - p) - 1u >= sizeof vbuf)
+          return TURBO_C_LIMIT;
+        memcpy(kbuf, p, (size_t)(eq - p));
+        kbuf[(size_t)(eq - p)] = '\0';
+        memcpy(vbuf, eq + 1, llen - (size_t)(eq - p) - 1u);
+        vbuf[llen - (size_t)(eq - p) - 1u] = '\0';
+        if ((!first &&
+             !turbo_c_json_append_(value.host_request,
+                                   sizeof value.host_request, &used, ",")) ||
+            !turbo_c_json_append_(value.host_request, sizeof value.host_request,
+                                  &used, "\"") ||
+            !turbo_c_json_escape_append_(
+                value.host_request, sizeof value.host_request, &used, kbuf) ||
+            !turbo_c_json_append_(value.host_request, sizeof value.host_request,
+                                  &used, "\":\"") ||
+            !turbo_c_json_escape_append_(
+                value.host_request, sizeof value.host_request, &used, vbuf) ||
+            !turbo_c_json_append_(value.host_request, sizeof value.host_request,
+                                  &used, "\""))
+          return TURBO_C_LIMIT;
+        first = 0;
+      }
+      if (!nl)
+        break;
+      p = nl + 1;
+    }
+    if (!turbo_c_json_append_(value.host_request, sizeof value.host_request,
+                              &used, "}"))
+      return TURBO_C_LIMIT;
+  }
+  if (!turbo_c_json_append_(value.host_request, sizeof value.host_request,
                             &used, "}"))
     return TURBO_C_LIMIT;
   value.host_request_len = used;
   value.state = TURBO_C_JOB_PENDING_HOST;
   *job = value;
   return TURBO_C_OK;
+}
+static inline TurboCResult
+turbo_c_host_start_(TurboCJob *job, char *const argv[], const char *verb,
+                    const char *source, const char *output,
+                    TurboCJobOptions options, uint64_t now_ms) {
+  return turbo_c_host_start_ex_(job, argv, verb, source, output, options,
+                                now_ms, NULL);
+}
+/* Chain tool-host start: structured dialog params travel as a JSON
+ * `params` object (built from bounded `key=value` lines) alongside the
+ * verb/file. Values are JSON-escaped; overflow refuses at TURBO_C_LIMIT. */
+static inline TurboCResult
+turbo_c_job_start_chain_(TurboCJob *job, const char *verb, const char *file,
+                         const char *params_text, TurboCJobOptions options,
+                         uint64_t now_ms) {
+  char *argv[4];
+  if (!job || !verb || !verb[0] || !file || !file[0] || !params_text)
+    return TURBO_C_INVALID_ARGUMENT;
+  argv[0] = (char *)"turbo-chain";
+  argv[1] = (char *)verb;
+  argv[2] = (char *)file;
+  argv[3] = NULL;
+  return turbo_c_host_start_ex_(job, argv, verb, file, NULL, options, now_ms,
+                                params_text);
 }
 /* Delivers a JS host result: stdout_text (may be NULL for empty output) is
  * capped at the job output limit with truncation flagged, never overflowed.

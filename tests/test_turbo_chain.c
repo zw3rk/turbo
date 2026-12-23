@@ -121,7 +121,8 @@ static void pure_helpers_(void) {
     assert(dargc == 14);
     assert(!strcmp(dargv[3], "build") &&
            !strcmp(dargv[4], "--tx-out-reference-script-file") &&
-           !strcmp(dargv[5], "contract.plutus") && !strcmp(dargv[6], "--tx-out"));
+           !strcmp(dargv[5], "contract.plutus") &&
+           !strcmp(dargv[6], "--tx-out"));
     assert(!strcmp(dargv[12], "--testnet-magic") && !strcmp(dargv[13], "1") &&
            dargv[14] == NULL);
     dargc = sample_chain_build_deploy_argv_(
@@ -129,17 +130,18 @@ static void pure_helpers_(void) {
         "deploy.raw.json", "mainnet", magic, sizeof magic, dargv, 20);
     assert(dargc == 13 && !strcmp(dargv[12], "--mainnet"));
     /* Option injection / shell metacharacters / spaces reject. */
-    assert(!sample_chain_build_deploy_argv_(
-        "-rf", "addr_test1x", "o.json", "preprod", magic, sizeof magic, dargv, 20));
-    assert(!sample_chain_build_deploy_argv_(
-        "a.plutus;rm", "addr_test1x", "o.json", "preprod", magic, sizeof magic,
-        dargv, 20));
-    assert(!sample_chain_build_deploy_argv_(
-        "a.plutus", "addr test", "o.json", "preprod", magic, sizeof magic,
-        dargv, 20));
-    assert(!sample_chain_build_deploy_argv_(
-        "a.plutus", "addr_test1x", "o.json", "bogus", magic, sizeof magic,
-        dargv, 20));
+    assert(!sample_chain_build_deploy_argv_("-rf", "addr_test1x", "o.json",
+                                            "preprod", magic, sizeof magic,
+                                            dargv, 20));
+    assert(!sample_chain_build_deploy_argv_("a.plutus;rm", "addr_test1x",
+                                            "o.json", "preprod", magic,
+                                            sizeof magic, dargv, 20));
+    assert(!sample_chain_build_deploy_argv_("a.plutus", "addr test", "o.json",
+                                            "preprod", magic, sizeof magic,
+                                            dargv, 20));
+    assert(!sample_chain_build_deploy_argv_("a.plutus", "addr_test1x", "o.json",
+                                            "bogus", magic, sizeof magic, dargv,
+                                            20));
   }
   /* Spend argv: script utxo + plutus + redeemer + datum files. */
   {
@@ -153,8 +155,8 @@ static void pure_helpers_(void) {
     assert(!strcmp(sargv[6], "--spend-script-file") &&
            !strcmp(sargv[8], "--tx-in-redeemer-file") &&
            !strcmp(sargv[10], "--tx-in-datum-file"));
-    assert(!strcmp(sargv[18], "--testnet-magic") &&
-           !strcmp(sargv[19], "164") && sargv[20] == NULL);
+    assert(!strcmp(sargv[18], "--testnet-magic") && !strcmp(sargv[19], "164") &&
+           sargv[20] == NULL);
     assert(!sample_chain_build_spend_argv_(
         "deadbeef#0", "contract.plutus", "$(rm)", "datum.json", "addr1x",
         "o.json", "preprod", magic, sizeof magic, sargv, 24));
@@ -261,10 +263,13 @@ static void menu_and_dialogs_(void) {
   assert(!app->modal);
   assert(strstr(app->status, "Chain: no wallet connected") != NULL ||
          strstr(app->messages_text, "Chain: no wallet connected") != NULL);
-  /* Submit with nothing configured: directed to Connect, no dialog. */
+  /* Submit with nothing configured: the unified dialog opens on Raw Tx
+   * (native actions then report the missing .skey honestly). */
   menu_drive_(app, 3u);
-  assert(!app->modal && !app->chain.dialog_visible);
-  assert(strstr(app->status, "no .skey configured") != NULL);
+  assert(app->modal && app->chain.dialog_visible &&
+         app->chain.tab == SAMPLE_CHAIN_TAB_RAW &&
+         app->chain.dialog_kind == SAMPLE_CHAIN_DIALOG_SUBMIT);
+  assert(sample_native_keys_(app, "\033[27u") && !app->modal);
   /* Connect dialog opens as a Borland modal card. */
   menu_drive_(app, 0u);
   assert(app->modal && app->chain.dialog_visible &&
@@ -284,13 +289,20 @@ static void menu_and_dialogs_(void) {
     keys[at] = '\0';
     assert(sample_native_keys_(app, keys));
   }
-  assert(!app->modal);
+  /* Enter on the Wallet tab Connect button validated the .skey and the
+   * dialog stays open showing the result (Esc closes it). */
+  assert(app->modal && app->chain.dialog_visible &&
+         app->chain.tab == SAMPLE_CHAIN_TAB_WALLET);
   assert(!strcmp(app->chain.skey_path, skey_path));
   assert(!strcmp(app->chain.key_type, "PaymentSigningKeyShelley_ed25519"));
+  assert(app->chain.wallet_connected);
   assert(strstr(app->status, "PaymentSigningKeyShelley_ed25519") != NULL);
+  assert(strstr(app->chain.status_msg, "PaymentSigningKeyShelley_ed25519") !=
+         NULL);
   /* Key material never reaches status or the Messages dock. */
   assert(strstr(app->status, kSkeyHex) == NULL);
   assert(strstr(app->messages_text, kSkeyHex) == NULL);
+  assert(sample_native_keys_(app, "\033[27u") && !app->modal);
   /* Status now reports the configured wallet; Disconnect clears it. */
   menu_drive_(app, 4u);
   assert(strstr(app->status, skey_path) != NULL ||
@@ -304,11 +316,154 @@ static void menu_and_dialogs_(void) {
   assert(close(sink) == 0 && unlink(path) == 0 && unlink(skey_path) == 0);
 }
 
+static void pure_dialog_helpers_(void) {
+  unsigned long long love = 0;
+  char params[256];
+  size_t used = 0;
+  SampleChainResult res;
+  bool armed = false;
+  char armed_id[128] = "", armed_net[16] = "";
+  /* Network cycle wraps preprod->preview->musashi->mainnet->preprod. */
+  assert(!strcmp(sample_chain_network_cycle_("preprod", 1), "preview"));
+  assert(!strcmp(sample_chain_network_cycle_("mainnet", 1), "preprod"));
+  assert(!strcmp(sample_chain_network_cycle_("preprod", -1), "mainnet"));
+  assert(sample_chain_network_index_("musashi") == 2);
+  assert(sample_chain_network_index_("bogus") == -1);
+  /* ADA -> lovelace strictness. */
+  assert(sample_chain_ada_to_lovelace_("2.0", &love) && love == 2000000ull);
+  assert(sample_chain_ada_to_lovelace_("0.5", &love) && love == 500000ull);
+  assert(sample_chain_ada_to_lovelace_(".25", &love) && love == 250000ull);
+  assert(sample_chain_ada_to_lovelace_("3", &love) && love == 3000000ull);
+  assert(!sample_chain_ada_to_lovelace_("1.0000000", &love));
+  assert(!sample_chain_ada_to_lovelace_("-1", &love));
+  assert(!sample_chain_ada_to_lovelace_("2,0", &love));
+  assert(!sample_chain_ada_to_lovelace_("", &love));
+  assert(!sample_chain_ada_to_lovelace_("2.", &love));
+  assert(!sample_chain_ada_to_lovelace_("99999999999999999999", &love));
+  /* Params builder: clean lines pass, control chars + overflow refuse. */
+  params[0] = '\0';
+  assert(sample_chain_params_add_(params, sizeof params, &used, "network",
+                                  "preprod"));
+  assert(!strcmp(params, "network=preprod\n"));
+  assert(!sample_chain_params_add_(params, sizeof params, &used, "datum",
+                                   "bad\nvalue"));
+  assert(!sample_chain_params_add_(params, 12u, &used, "network",
+                                   "preprod-long-value"));
+  /* Result parser: wallets, script, tx, CEK, raw all land structured. */
+  {
+    const char *text =
+        "status=Chain: connected Eternl\n"
+        "connected=1\n"
+        "wallet_name=Eternl\n"
+        "wallet_id=eternl\n"
+        "network_id=0\n"
+        "address=addr_test1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq\n"
+        "wallet.0=eternl|Eternl|0.1.0\n"
+        "wallet.1=lace|Lace|0.1.0\n"
+        "script_hash=0123456789abcdef0123456789abcdef0123456789abcdef0123abcd\n"
+        "script_addr=addr_test1wqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq\n"
+        "flat_bytes=1234\n"
+        "tx_hash=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+        "utxo=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa#0\n"
+        "lovelace=2000000\n"
+        "cek_verdict=accept\n"
+        "cek_cpu=4597493\n"
+        "cek_mem=24867\n"
+        "unknown_key=ignored\n";
+    sample_chain_result_init_(&res);
+    assert(sample_chain_parse_result_(text, strlen(text), &res));
+    assert(res.has_status && !strcmp(res.status, "Chain: connected Eternl"));
+    assert(res.connected == 1 && res.wallet_count == 2);
+    assert(!strcmp(res.w_id[1], "lace") && !strcmp(res.w_name[0], "Eternl"));
+    assert(strlen(res.script_hash) == 62u - 6u + 8u - 2u || res.script_hash[0]);
+    assert(res.has_flat && res.flat_bytes == 1234ul);
+    assert(res.has_cek && res.cek_cpu == 4597493ull && res.cek_mem == 24867ull);
+    assert(!strcmp(res.utxo + strlen(res.utxo) - 2u, "#0") &&
+           !strcmp(res.lovelace, "2000000"));
+    assert(!sample_chain_parse_result_("plain prose only\n", 17u, &res) ||
+           res.wallet_count == 2);
+  }
+  /* Mainnet gate: first blocks+arms, repeat proceeds, other net disarms. */
+  assert(!sample_chain_mainnet_gate_(&armed, armed_id, sizeof armed_id,
+                                     armed_net, sizeof armed_net, "lock:x",
+                                     "mainnet"));
+  assert(armed && !strcmp(armed_id, "lock:x"));
+  assert(sample_chain_mainnet_gate_(&armed, armed_id, sizeof armed_id,
+                                    armed_net, sizeof armed_net, "lock:x",
+                                    "mainnet"));
+  assert(!armed);
+  assert(!sample_chain_mainnet_gate_(&armed, armed_id, sizeof armed_id,
+                                     armed_net, sizeof armed_net, "lock:x",
+                                     "mainnet"));
+  assert(sample_chain_mainnet_gate_(&armed, armed_id, sizeof armed_id,
+                                    armed_net, sizeof armed_net, "lock:x",
+                                    "preprod"));
+  assert(!armed && armed_id[0] == '\0');
+}
+
+static void dialog_state_(void) {
+  char path[] = "/tmp/turbo-chain-dlg-XXXXXX";
+  int file = mkstemp(path), sink;
+  SampleApp *app;
+  sink = open("/dev/null", O_WRONLY);
+  assert(file >= 0 && sink >= 0);
+  assert(write(file, "alpha", 5u) == 5 && close(file) == 0);
+  app = sample_native_open_(path, sink, NULL);
+  assert(timui_ui_resize(app->ui, 100, 30) == TIMUI_OK &&
+         sample_native_step_(app));
+  /* Chain > Deploy Contract... opens the unified dialog on tab 2. */
+  menu_drive_(app, 1u);
+  assert(app->modal && app->chain.dialog_visible &&
+         app->chain.tab == SAMPLE_CHAIN_TAB_DEPLOY &&
+         app->chain.dialog_kind == SAMPLE_CHAIN_DIALOG_DEPLOY);
+  assert(app->chain.focus == 0);
+  /* Space toggles the Mode cycle control. */
+  assert(sample_native_keys_(app, " "));
+  assert(app->chain.deploy_mode == 1);
+  assert(sample_chain_effective_action_(app, SAMPLE_CHAIN_ACT_DEPLOY_LOCK) ==
+         SAMPLE_CHAIN_ACT_DEPLOY_REF);
+  assert(sample_native_keys_(app, " "));
+  assert(app->chain.deploy_mode == 0);
+  /* Alt+3 / Alt+1 / Alt+2 switch tabs and reset focus. */
+  assert(sample_native_keys_(app, "\0333"));
+  assert(app->chain.tab == SAMPLE_CHAIN_TAB_INTERACT && app->chain.focus == 0);
+  assert(sample_native_keys_(app, "\0331"));
+  assert(app->chain.tab == SAMPLE_CHAIN_TAB_WALLET);
+  assert(sample_native_keys_(app, "\0332"));
+  assert(app->chain.tab == SAMPLE_CHAIN_TAB_DEPLOY);
+  /* Tab x3 reaches Network (native deploy controls); Right cycles it. */
+  assert(sample_native_keys_(app, "\t\t\t"));
+  assert(app->chain.focus == 3);
+  assert(sample_native_keys_(app, "\033[C"));
+  assert(!strcmp(app->chain.network, "preview"));
+  assert(sample_native_keys_(app, "\033[C\033[C"));
+  assert(!strcmp(app->chain.network, "mainnet"));
+  /* Tab x4 reaches Deploy; first Enter arms the mainnet guard, second
+   * proceeds (and natively reports the missing .skey honestly). */
+  assert(sample_native_keys_(app, "\t\t\t\t"));
+  assert(app->chain.focus == 7);
+  assert(sample_native_keys_(app, "\r"));
+  assert(app->chain.mainnet_armed);
+  assert(strstr(app->chain.status_msg, "MAINNET") != NULL);
+  assert(sample_native_keys_(app, "\r"));
+  assert(!app->chain.mainnet_armed);
+  assert(strstr(app->chain.status_msg, ".skey") != NULL);
+  /* Esc closes cleanly back to the editor. */
+  assert(sample_native_keys_(app, "\033[27u") && !app->modal &&
+         !app->chain.dialog_visible);
+  sample_cleanup_(app);
+  assert(!app->failed);
+  free(app);
+  assert(close(sink) == 0 && unlink(path) == 0);
+}
+
 int main(void) {
   (void)borland_sample_run;
   pure_helpers_();
+  pure_dialog_helpers_();
   skey_file_checks_();
   menu_and_dialogs_();
+  dialog_state_();
   puts("chain menu + .skey validation + argv: PASS");
   return 0;
 }

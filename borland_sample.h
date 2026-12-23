@@ -7,6 +7,7 @@
 #include "borland_sample_file.h"
 #include "borland_sample_policy.h"
 #include "borland_sample_handoff.h"
+#include "borland_sample_chain.h"
 #include "sample_uplc_map.h"
 #include "turbo_c_run_adapter.h"
 #include <poll.h>
@@ -50,7 +51,11 @@ enum {
   SAMPLE_THEME_AMBER = 32,
   SAMPLE_THEME_EMERALD = 33,
   SAMPLE_CRT_TOGGLE = 34,
-  SAMPLE_UPLC_INSPECTOR = 35
+  SAMPLE_UPLC_INSPECTOR = 35,
+  SAMPLE_CHAIN_CONNECT = 36,
+  SAMPLE_CHAIN_SUBMIT = 37,
+  SAMPLE_CHAIN_STATUS = 38,
+  SAMPLE_CHAIN_DISCONNECT = 39
 };
 /* Colour-scheme ids persisted as theme=cobalt|amber|emerald in ed.conf. */
 enum {
@@ -275,6 +280,23 @@ typedef struct {
   uint64_t doc_id, generation, revision;
   char source_path[TURBO_C_PATH_BYTES + 1u];
 } SampleUplcView;
+/* Chain wallet state. Native stores ONLY the .skey path + network +
+ * submit URL (never key material); web mirrors the CIP-30 session label. */
+enum { SAMPLE_CHAIN_DIALOG_CONNECT = 0, SAMPLE_CHAIN_DIALOG_SUBMIT = 1 };
+typedef struct {
+  bool dialog_visible;
+  int dialog_kind;
+  int cfg_field;
+  char cfg_buf[3][SAMPLE_CHAIN_PATH_BYTES];
+  size_t cfg_len[3], cfg_cursor[3];
+  char skey_path[SAMPLE_CHAIN_PATH_BYTES];
+  char network[SAMPLE_CHAIN_NETWORK_BYTES];
+  char submit_url[SAMPLE_CHAIN_URL_BYTES];
+  char key_type[64];
+  bool mainnet_armed;
+  char armed_tx[SAMPLE_CHAIN_PATH_BYTES + 64u];
+  char armed_network[SAMPLE_CHAIN_NETWORK_BYTES];
+} SampleChainState;
 typedef struct SampleApp {
   TimuiBorlandContext context;
   bool context_initialized;
@@ -344,6 +366,8 @@ typedef struct SampleApp {
   bool job_was_run;
   char cost_path[TURBO_C_PATH_BYTES + 1u];
   SampleEdState ed;
+  SampleChainState chain;
+  int chain_job_kind; /* Web tool-host Chain command in flight, else 0. */
   SampleConsoleState console;
   SampleCompleteState complete;
   SampleOutlineState outline;
@@ -579,7 +603,8 @@ static TimuiBorlandWindowState *sample_window_by_view_(SampleModel *model,
 }
 static void sample_reset_modal_flags_(SampleApp *app) {
   app->modal = app->help_visible = app->about_visible = app->ed.config_visible =
-      app->outline.visible = app->complete.visible = false;
+      app->outline.visible = app->complete.visible = app->chain.dialog_visible =
+          false;
   app->path_id = 0;
 }
 
@@ -995,19 +1020,22 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
       TIMUI_BORLAND_OK)
     return 0;
   card = cmd == SAMPLE_SAVE_AS || cmd == SAMPLE_OPEN || cmd == SAMPLE_ABOUT ||
-         cmd == SAMPLE_CONFIGURE_ED || cmd == SAMPLE_OUTLINE ||
+         cmd == SAMPLE_CONFIGURE_ED || cmd == SAMPLE_CHAIN_CONNECT ||
+         cmd == SAMPLE_CHAIN_SUBMIT || cmd == SAMPLE_OUTLINE ||
          action->request.kind == TIMUI_BORLAND_WORKBENCH_SEARCH || replace;
-  target_w = cmd == SAMPLE_ABOUT          ? 56
-             : cmd == SAMPLE_CONFIGURE_ED ? 66
-             : cmd == SAMPLE_OUTLINE      ? 64
-             : read_only                  ? 72
-                                          : 60;
-  target_h = cmd == SAMPLE_ABOUT          ? 11
-             : cmd == SAMPLE_CONFIGURE_ED ? 12
-             : cmd == SAMPLE_OUTLINE      ? 14
-             : read_only                  ? 18
-             : card                       ? 7
-                                          : 5;
+  target_w = cmd == SAMPLE_ABOUT                                         ? 56
+             : cmd == SAMPLE_CONFIGURE_ED                                ? 66
+             : cmd == SAMPLE_CHAIN_CONNECT || cmd == SAMPLE_CHAIN_SUBMIT ? 72
+             : cmd == SAMPLE_OUTLINE                                     ? 64
+             : read_only                                                 ? 72
+                                                                         : 60;
+  target_h = cmd == SAMPLE_ABOUT                                         ? 11
+             : cmd == SAMPLE_CONFIGURE_ED                                ? 12
+             : cmd == SAMPLE_CHAIN_CONNECT || cmd == SAMPLE_CHAIN_SUBMIT ? 12
+             : cmd == SAMPLE_OUTLINE                                     ? 14
+             : read_only                                                 ? 18
+             : card                                                      ? 7
+                                                                         : 5;
   if (rect.w <= target_w && rect.w > 8) {
     rect.x += 2;
     rect.w -= 4;
@@ -1122,6 +1150,9 @@ sample_enabled_(void *userdata,
   if (command == SAMPLE_THEME_COBALT || command == SAMPLE_THEME_AMBER ||
       command == SAMPLE_THEME_EMERALD || command == SAMPLE_UPLC_INSPECTOR)
     return !app->modal;
+  if (command == SAMPLE_CHAIN_CONNECT || command == SAMPLE_CHAIN_SUBMIT ||
+      command == SAMPLE_CHAIN_STATUS || command == SAMPLE_CHAIN_DISCONNECT)
+    return !app->modal && app->job.state == TURBO_C_JOB_IDLE;
   if (app->modal &&
       (command >= SAMPLE_OPEN || command == TIMUI_BORLAND_COMMAND_SAVE ||
        command == TIMUI_BORLAND_COMMAND_FIND ||
@@ -1459,6 +1490,24 @@ static int sample_job_poll_(SampleApp *app) {
     timui_request_redraw(app->ui);
   if (app->job.state == TURBO_C_JOB_DONE) {
     bool was_cost = app->metrics_pending;
+    bool was_chain = app->chain_job_kind != 0;
+    if (was_chain) {
+      /* Tool-host Chain result: first output line into Messages dock. */
+      char line[256];
+      size_t li = 0;
+      while (app->tool_text[li] && app->tool_text[li] != '\n' &&
+             li + 1u < sizeof line) {
+        line[li] = app->tool_text[li];
+        ++li;
+      }
+      line[li] = '\0';
+      app->chain_job_kind = 0;
+      if (line[0]) {
+        bool failed =
+            app->job.outcome != TURBO_C_JOB_EXITED || app->job.exit_code;
+        sample_msg_and_log_(app, line, failed);
+      }
+    }
     if (was_cost) {
       unsigned long flat = 0;
       unsigned long long cpu = 0, mem = 0;
@@ -1520,7 +1569,7 @@ static int sample_job_poll_(SampleApp *app) {
     if (turbo_c_job_release(&app->job) != TURBO_C_OK)
       return 0;
     timui_request_redraw(app->ui);
-    if (!was_cost && !app->job_was_run &&
+    if (!was_cost && !was_chain && !app->job_was_run &&
         app->compile_outcome == TURBO_C_JOB_EXITED && !app->compile_exit) {
       const SampleLanguageProfile *lang =
           sample_app_language_(app, app->cost_path);
@@ -1727,6 +1776,7 @@ static void sample_paint_chrome_extras_(SampleApp *app,
     sample_paint_search_modal_(app, buffer, mw, mv);
     sample_paint_help_and_about_(app, buffer, mw);
     sample_paint_ed_config_(app, buffer, mw);
+    sample_paint_chain_config_(app, buffer, mw);
     sample_paint_outline_modal_(app, buffer, mw);
   }
   sample_paint_intelligence_overlay_(app, &model, buffer);
@@ -1923,6 +1973,8 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
         sample_card_modal_handle_(
             app, frame, app->outline.visible ? app->outline.count : 0u,
             app->outline.visible ? &app->outline.selected : NULL);
+      else if (app->chain.dialog_visible)
+        sample_chain_config_handle_(app, frame);
       else if (app->ed.config_visible)
         sample_ed_config_handle_(app, frame);
       result = timui_borland_workbench_reduce(app->workbench, frame, &input,
@@ -1959,7 +2011,8 @@ static int sample_frame_at_(SampleApp *app, TimuiFrame *frame,
       ok = 0;
     if ((app->console.visible && !app->modal) ||
         (app->ed.input_focused && app->dock_right && !app->modal) ||
-        (app->modal && (app->ed.config_visible || app->outline.visible)))
+        (app->modal && (app->ed.config_visible || app->chain.dialog_visible ||
+                        app->outline.visible)))
       (void)timui_frame_cursor(frame, 0u, 0u, 0, 0, false);
   }
   app->frame_paint_ok = ok != 0;

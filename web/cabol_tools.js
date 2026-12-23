@@ -741,7 +741,7 @@ function failRequest(host, file) {
 export function createCabolToolHost({
   FS, module, handle, download = null, engine = null, engineBridge = null,
   worker = null, workerUrl = null, WorkerCtor = null, timeoutMs = null,
-  pingTimeoutMs = null, liveEngine = true, onStatus = null,
+  pingTimeoutMs = null, liveEngine = true, onStatus = null, onChainRequest = null,
 } = {}) {
   const bridge = engineBridge || new CabolEngineBridge({
     engine: engine === false ? null : engine, worker, workerUrl, WorkerCtor,
@@ -749,6 +749,7 @@ export function createCabolToolHost({
     onStatus, enabled: liveEngine !== false && engine !== false,
   });
   const host = { FS, module, handle, madeByOut: new Map(), download, engineBridge: bridge };
+  host.onChainRequest = onChainRequest;
   host.dapStep = params => bridge.dapStep(params || {});
   host.engineStatus = () => ({
     available: bridge.available, mode: bridge._mode, lastError: bridge.lastError,
@@ -846,6 +847,18 @@ export function createCabolToolHost({
     const verb = String(req.verb || "");
     const file = String(req.file || "");
     try {
+      if (verb.startsWith("chain-")) {
+        // Chain menu verbs (chain-connect/submit/status/disconnect) are
+        // resolved by the page wallet modal (terminal.js) via onChainRequest;
+        // its text lands in Turbo's Messages dock through _turbo_c_tool_result.
+        if (typeof host.onChainRequest !== "function") {
+          return deliver(host, id, 1, "Chain: wallet host unavailable in this preview\n");
+        }
+        const r = await host.onChainRequest(verb, req);
+        const text = typeof r === "string" ? r : String(r?.text || "Chain: wallet request finished");
+        const failed = r && typeof r === "object" && r.ok === false;
+        return deliver(host, id, failed ? 1 : 0, text.endsWith("\n") ? text : `${text}\n`);
+      }
       if (verb === "compile") {
         const source = readU8Text(host, file);
         const live0 = source.trim() ? await liveCompile(req, source) : null;

@@ -11,9 +11,9 @@ import { createTerminalLinks } from "./links.js?v=20261023.1";
 import { openSettingsStorage, ED_CONFIG_PATH } from "./settings.js?v=20261020.10";
 import { createWebSession } from "../runtime/session.js?v=20261023.1";
 import { migrateCabolWorkspace, readMeta, writeMeta, applyMetaBreakpoints, readBreakpointsFromC, normalizeThemeId } from "./cabol_workspace.js?v=20261020.10";
-import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest, CANON_VESTING_SOURCES, SAMPLE_SOURCES, seedSourceFor, contractSeedNotice } from "./cabol_tools.js?v=20261222.03";
-import { bundleZipFor, downloadBlob, parseBundleZip, readBundleFromHash, slugOf } from "./cabol_bundle.js?v=20261222.02";
-import { signAndSubmitWithKalxas } from "./kalxas_submit.js?v=20261218.1";
+import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest, CANON_VESTING_SOURCES, SAMPLE_SOURCES, seedSourceFor, contractSeedNotice } from "./cabol_tools.js?v=20261223.01";
+import { bundleZipFor, downloadBlob, parseBundleZip, readBundleFromHash, slugOf } from "./cabol_bundle.js?v=20261223.01";
+import { signAndSubmitWithKalxas, discoverWallets, connectWalletSession, walletStatusText, disconnectWalletSession, extractTxHex, txHexFromBytes } from "./kalxas_submit.js?v=20261223.01";
 
 const screen = document.querySelector("#screen");
 const canvas = document.querySelector("#terminal");
@@ -23,7 +23,7 @@ const restart = document.querySelector("#restart");
 const expandButton = document.querySelector("#fullscreen");
 const windowElement = document.querySelector(".window");
 const sessionNote = document.querySelector("#session-note");
-const assetRevision = "20261222.02";
+const assetRevision = "20261223.01";
 
 let inputFactoryPromise;
 let renderer;
@@ -291,9 +291,9 @@ function applyPendingWorkspaceFile(moduleInstance) {
 }
 
 function openWalletPanel() {
-  if (!walletPanel || !walletOpen) return;
-  walletPanel.hidden = false;
-  walletOpen.setAttribute("aria-expanded", "true");
+  // #submit deep link opens the Chain Submit modal (the Borland Chain
+  // menu is the primary entry; see the wallet block below).
+  openWalletModal("submit");
 }
 
 // Hash deep links (cabol.dev links #export/#submit/#handoff and builds
@@ -389,7 +389,7 @@ function pollTools() {
       // remains authoritative and publish() syncs prefs from it below.
     }
     if (!toolHost && session.module && session.handle && session.module.FS) {
-      toolHost = createCabolToolHost({ FS: session.module.FS, module: session.module, handle: session.handle });
+      toolHost = createCabolToolHost({ FS: session.module.FS, module: session.module, handle: session.handle, onChainRequest: handleChainVerb });
     }
     // Async (Worker-backed) requests resolve without blocking this frame
     // loop; pollToolRequest itself ignores polls while one is in flight.
@@ -515,6 +515,21 @@ function exposeTestProbe() {
         testFrame.cells.slice(row * testFrame.cols, (row + 1) * testFrame.cols)
           .map(cell => cell.continuation ? " " : cell.text).join(""));
     } },
+    chain: { enumerable: true, value: Object.freeze({
+      wallets: () => discoverWallets(globalThis.cardano).map(w => ({ id: w.id, name: w.name, apiVersion: w.apiVersion })),
+      connected: () => connectedWallet ? { id: connectedWallet.id, name: connectedWallet.name, networkId: connectedWallet.networkId, address: connectedWallet.address } : null,
+      status: () => walletStatusText(connectedWallet),
+      open: (mode = "submit") => openWalletModal(mode),
+      close: () => closeWalletModal(),
+      connect: async (id) => {
+        const found = discoverWallets(globalThis.cardano);
+        const entry = found.find(w => w.id === id) || found[0];
+        if (!entry) throw new Error("chain probe: no CIP-30 wallet found");
+        return await connectWalletClicked(entry);
+      },
+      disconnect: () => disconnectWallet(),
+      submit: () => submitWalletTx(),
+    }) },
     probe: { enumerable: true, value: () => {
       if (!session.running || !session.ready || typeof session.module?._turbo_c_probe !== "function") throw new Error("The debug preview probe is unavailable.");
       const pointer = session.module._turbo_c_probe(session.handle);
@@ -661,36 +676,221 @@ bundleImportInput?.addEventListener("change", () => {
   })();
 });
 
-// CIP-30 wallet + kalxas.rest submit panel. All network/hex/host
-// validation and both confirmation prompts (incl. the mainnet
-// real-ADA guardrail) live in kalxas_submit.js; output is textContent.
+// Chain menu wallet modal (Borland Chain > Connect Wallet... / Submit
+// Transaction...): multi-wallet CIP-30 discovery, picker, connect/sign/
+// submit, disconnect. All network/hex/host validation and both
+// confirmation prompts (incl. the mainnet real-ADA guardrail) live in
+// kalxas_submit.js; output is textContent. Chain verbs arrive from the
+// C IDE through the tool host (_turbo_c_tool_request/_turbo_c_tool_result)
+// and their result text lands in Turbo's Messages dock.
 const walletPanel = document.querySelector("#wallet-panel");
-const walletOpen = document.querySelector("#wallet-open");
-walletOpen?.addEventListener("click", () => {
+let connectedWallet = null;
+let walletWaiter = null; // {verb, resolve} for an in-flight chain-* tool request
+
+function walletLog(text) {
+  const log = document.querySelector("#kalxas-log");
+  if (log) log.textContent = text;
+}
+function syncWalletStatus() {
+  const el = document.querySelector("#wallet-status");
+  if (el) el.textContent = connectedWallet
+    ? walletStatusText(connectedWallet)
+    : "No wallet connected — pick a CIP-30 wallet below";
+}
+function resolveWalletWaiter(verb, result) {
+  if (walletWaiter && walletWaiter.verb === verb) {
+    const waiter = walletWaiter;
+    walletWaiter = null;
+    waiter.resolve(result);
+  }
+}
+function closeWalletModal() {
   if (!walletPanel) return;
-  walletPanel.hidden = !walletPanel.hidden;
-  walletOpen.setAttribute("aria-expanded", String(!walletPanel.hidden));
+  walletPanel.hidden = true;
+  if (walletWaiter) {
+    const waiter = walletWaiter;
+    walletWaiter = null;
+    waiter.resolve({ ok: false, text: "Chain: wallet dialog closed without completing the request" });
+  }
+  textarea.focus();
+}
+function openWalletModal(mode) {
+  if (!walletPanel) return;
+  const title = document.querySelector("#wallet-title");
+  if (title) title.textContent = mode === "connect" ? "Chain — Connect Wallet" : "Chain — Submit Transaction";
+  walletPanel.hidden = false;
+  renderWalletList();
+  syncWalletStatus();
+  const firstChoice = walletPanel.querySelector(".wallet-choice");
+  (firstChoice || document.querySelector("#kalxas-network"))?.focus();
+}
+function renderWalletList() {
+  const list = document.querySelector("#wallet-list");
+  if (!list) return;
+  list.replaceChildren();
+  const hint = document.querySelector("#wallet-hint");
+  const wallets = discoverWallets(globalThis.cardano);
+  if (!wallets.length) {
+    if (hint) hint.textContent = "No CIP-30 wallet found (window.cardano is empty). Install a Cardano wallet extension (Eternl, Lace, Nami, Vespr, Typhon, Yoroi, NuFi, Begin or GeroWallet) and reload, then Chain > Connect Wallet... again.";
+    return;
+  }
+  if (hint) hint.textContent = connectedWallet
+    ? `Connected: ${connectedWallet.name} (${connectedWallet.id}). Pick another wallet to switch.`
+    : "Detected CIP-30 wallets — choose one to connect:";
+  for (const entry of wallets) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "wallet-choice";
+    button.dataset.walletId = entry.id;
+    button.dataset.connected = String(connectedWallet?.id === entry.id);
+    button.title = entry.apiVersion ? `CIP-30 ${entry.apiVersion}` : "CIP-30 wallet";
+    if (entry.icon) {
+      const img = document.createElement("img");
+      img.src = entry.icon;
+      img.alt = "";
+      button.append(img);
+    }
+    const label = document.createElement("span");
+    label.textContent = entry.name;
+    button.append(label);
+    button.addEventListener("click", () => { void connectWalletClicked(entry); });
+    list.append(button);
+  }
+}
+async function connectWalletClicked(entry) {
+  walletLog(`Connecting ${entry.name}…`);
+  let session;
+  try {
+    session = await connectWalletSession(entry);
+  } catch (error) {
+    const text = `Chain: connect failed (${entry.name}): ${error?.message || String(error)}`;
+    walletLog(text);
+    return { ok: false, text };
+  }
+  connectedWallet = session;
+  syncWalletStatus();
+  renderWalletList();
+  walletPanel?.querySelector('.wallet-choice[data-connected="true"]')?.focus();
+  const text = walletStatusText(connectedWallet);
+  walletLog(text);
+  resolveWalletWaiter("chain-connect", { ok: true, text });
+  return { ok: true, text };
+}
+function disconnectWallet() {
+  const had = connectedWallet;
+  connectedWallet = disconnectWalletSession(connectedWallet);
+  syncWalletStatus();
+  renderWalletList();
+  const text = had ? `Chain: disconnected ${had.name} (${had.id})` : "Chain: no wallet connected";
+  walletLog(text);
+  return { ok: true, text };
+}
+async function submitWalletTx() {
+  const network = document.querySelector("#kalxas-network")?.value || "preprod";
+  const transport = document.querySelector("#kalxas-transport")?.value || "wallet";
+  let txHex;
+  try {
+    txHex = extractTxHex(document.querySelector("#kalxas-tx")?.value || "");
+  } catch (error) {
+    const text = `Chain: ${error?.message || String(error)}`;
+    walletLog(text);
+    return { ok: false, text };
+  }
+  if (!connectedWallet) {
+    const wallets = discoverWallets(globalThis.cardano);
+    if (!wallets.length) {
+      const text = "Chain: no CIP-30 wallet found (window.cardano). Install/connect a wallet extension first (Chain > Connect Wallet...).";
+      walletLog(text);
+      return { ok: false, text };
+    }
+    walletLog(`Connecting ${wallets[0].name}…`);
+    try {
+      connectedWallet = await connectWalletSession(wallets[0]);
+    } catch (error) {
+      const text = `Chain: connect failed: ${error?.message || String(error)}`;
+      walletLog(text);
+      return { ok: false, text };
+    }
+    syncWalletStatus();
+    renderWalletList();
+  }
+  try {
+    const result = await signAndSubmitWithKalxas({
+      api: connectedWallet.api,
+      txCborHex: txHex,
+      network,
+      confirm: message => globalThis.confirm(message),
+      submitViaWallet: transport === "wallet",
+    });
+    const text = result.ok
+      ? `Chain: submitted via ${result.via} on ${result.network}${result.txId ? ` (tx ${result.txId})` : ""}.`
+      : result.error || "Chain: submission failed.";
+    walletLog(text);
+    return { ok: result.ok, text };
+  } catch (error) {
+    const text = `Chain: ${error?.message || String(error)}`;
+    walletLog(text);
+    return { ok: false, text };
+  }
+}
+async function handleChainVerb(verb) {
+  if (verb === "chain-status") {
+    return { ok: true, text: walletStatusText(connectedWallet) };
+  }
+  if (verb === "chain-disconnect") {
+    return disconnectWallet();
+  }
+  if (verb === "chain-connect") {
+    openWalletModal("connect");
+    return await new Promise(resolve => { walletWaiter = { verb, resolve }; });
+  }
+  if (verb === "chain-submit") {
+    openWalletModal("submit");
+    return await new Promise(resolve => { walletWaiter = { verb, resolve }; });
+  }
+  return { ok: false, text: `Chain: unsupported wallet request ${verb}` };
+}
+walletPanel?.addEventListener("keydown", event => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closeWalletModal();
+  }
 });
+// Esc anywhere while the modal is open closes it (focus may have moved
+// to <body> after the wallet list re-renders on connect).
+window.addEventListener("keydown", event => {
+  if (!walletPanel || walletPanel.hidden || event.key !== "Escape" || event.isComposing) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeWalletModal();
+}, true);
+document.querySelector("#wallet-close")?.addEventListener("click", () => closeWalletModal());
+document.querySelector("#wallet-disconnect")?.addEventListener("click", () => { disconnectWallet(); });
 document.querySelector("#kalxas-submit")?.addEventListener("click", () => {
   void (async () => {
-    const log = document.querySelector("#kalxas-log");
-    const showLog = text => { if (log) log.textContent = text; };
+    const result = await submitWalletTx();
+    resolveWalletWaiter("chain-submit", result);
+  })();
+});
+document.querySelector("#kalxas-tx-file")?.addEventListener("change", event => {
+  void (async () => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
     try {
-      const wallets = globalThis.cardano ? Object.values(globalThis.cardano) : [];
-      const injected = wallets.find(w => w && typeof w.enable === "function");
-      if (!injected) { showLog("No CIP-30 wallet found (window.cardano). Install/connect a wallet extension first."); return; }
-      const api = await injected.enable();
-      const result = await signAndSubmitWithKalxas({
-        api,
-        txCborHex: document.querySelector("#kalxas-tx")?.value || "",
-        network: document.querySelector("#kalxas-network")?.value || "preprod",
-        confirm: message => globalThis.confirm(message),
-      });
-      showLog(result.ok
-        ? `Submitted via ${result.via} on ${result.network}${result.txId ? ` (tx ${result.txId})` : ""}.`
-        : result.error || "Submission failed.");
+      if (file.size > 512 * 1024) throw new Error("kalxas submit: transaction file exceeds size bound");
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let text = null;
+      try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { text = null; }
+      const hex = text !== null && (/^\s*\{/.test(text) || /^[0-9a-fA-F\s]+$/.test(text.trim()))
+        ? extractTxHex(text)
+        : txHexFromBytes(bytes);
+      const area = document.querySelector("#kalxas-tx");
+      if (area) area.value = hex;
+      walletLog(`Loaded ${file.name} (${hex.length / 2} bytes CBOR).`);
     } catch (error) {
-      showLog(error?.message || String(error));
+      walletLog(`Chain: ${error?.message || String(error)}`);
     }
   })();
 });

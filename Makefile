@@ -198,7 +198,7 @@ BORLAND_SAMPLE_FILES := turbo_c.c borland_sample.h borland_sample_effects.h \
   borland_sample_file.h borland_sample_policy.h borland_sample_menus.h \
   borland_sample_run.h turbo_c_run_adapter.h turbo_c_adapter.h \
   borland_sample_save_as.h borland_sample_tool.h borland_sample_dock.h \
-  borland_sample_intelligence.h
+  borland_sample_intelligence.h borland_sample_chain.h
 BORLAND_SAMPLE_DEPS := $(TIMUI_HEADERS) $(TIMUI_APP_HEADERS)
 
 .PHONY: check-borland-turbo-c check-borland-turbo-c-drain check-borland-turbo-c-drain-c11
@@ -269,6 +269,14 @@ check-borland-sample-config: $(BORLAND_SAMPLE_DEPS) $(TSTDIR)/test_sample_config
 	@timeout 120 $(CC) $(TESTCFLAGS) -Werror -DTIMUI_BORLAND_NO_EDITOR $(TIMUI_INCLUDE) -I. editor_profile.c -o $(BLDDIR)/borland/samples-config/borland_editor_no_editor
 	@timeout 120 $(CC) $(TESTCFLAGS) -Werror -DTIMUI_BORLAND_NO_EDITOR $(TIMUI_INCLUDE) -I. turbo_c.c -o $(BLDDIR)/borland/samples-config/turbo_c_no_editor
 	@timeout 30 python3 $(TSTDIR)/test_sample_config.py --build $(BLDDIR)/borland/samples-config
+.PHONY: check-borland-sample-chain
+check-borland-sample-chain: $(BORLAND_SAMPLE_DEPS) borland_sample_chain.h $(TSTDIR)/test_turbo_chain.c $(TSTDIR)/sample_native_fixture.h ## Check Chain menu (id 11), native .skey validation/dialogs and cardano-cli/curl argv (C99/C11)
+	@mkdir -p $(BLDDIR)/borland/chain
+	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $(TIMUI_INCLUDE) $(TSTDIR)/test_turbo_chain.c -o $(BLDDIR)/borland/chain/test_chain_c99
+	@timeout 60 $(BLDDIR)/borland/chain/test_chain_c99
+	@timeout 120 $(CC) $(filter-out -std=c99,$(TESTCFLAGS)) -std=c11 -Werror $(TIMUI_INCLUDE) $(TSTDIR)/test_turbo_chain.c -o $(BLDDIR)/borland/chain/test_chain_c11
+	@timeout 60 $(BLDDIR)/borland/chain/test_chain_c11
+
 check-borland-sample-policy: borland_sample_policy.h turbo_c_adapter.h $(TSTDIR)/test_sample_policy.c $(TIMUI_HEADERS) ## Check strict sample arguments and printable compiler text boundaries
 	@mkdir -p $(BLDDIR)/borland/samples
 	@timeout 120 $(CC) $(TESTCFLAGS) -Werror $(TIMUI_INCLUDE) $(TSTDIR)/test_sample_policy.c -o $(BLDDIR)/borland/samples/test_sample_policy
@@ -897,7 +905,7 @@ check-borland-ui-pty-startup-resize: $(UI_PTY_STARTUP_SOURCES) ## Check typed io
 check: check-help check-app-native check-ui check-turbo-c-web-js ## Run the standalone application gates (native C/PTY, moved ui machinery + JS unit tests)
 check-app-native: check-borland-turbo-c check-turbo-c-web-native check-turbo-help-docks \
   check-borland-sample-barriers check-borland-sample-transactions check-borland-sample-config \
-  check-borland-sample-policy check-borland-sample-cabol-languages check-borland-sample-uplc-inspector check-borland-sample-cabol-handoff check-borland-sample-file check-borland-samples \
+  check-borland-sample-policy check-borland-sample-cabol-languages check-borland-sample-uplc-inspector check-borland-sample-cabol-handoff check-borland-sample-chain check-borland-sample-file check-borland-samples \
   check-borland-sample-search check-borland-sample-save-as check-borland-sample-demo-cancel \
   check-borland-sample-demo-views check-borland-sample-compiler-window check-borland-sample-compiler-sync \
   check-borland-sample-classic-keys check-borland-sample-classic-keys-c11 check-borland-sample-menu-bar \
@@ -1114,7 +1122,7 @@ check-turbo-c-web-js: www-turbo-static www-runtime ## Check browser input, rende
 	@timeout 30 node --test $(TSTDIR)/test_turbo_input.mjs $(TSTDIR)/test_turbo_native_edit.mjs \
 	  $(TSTDIR)/test_turbo_render.mjs $(TSTDIR)/test_turbo_storage.mjs $(TSTDIR)/test_turbo_settings.mjs \
 	  $(TSTDIR)/test_turbo_cabol_workspace.mjs $(TSTDIR)/test_turbo_cabol_tools.mjs \
-	  $(TSTDIR)/test_turbo_cabol_bundle.mjs $(TSTDIR)/test_turbo_hardening.mjs
+	  $(TSTDIR)/test_turbo_cabol_bundle.mjs $(TSTDIR)/test_turbo_hardening.mjs $(TSTDIR)/test_turbo_chain.mjs
 check-turbo-c-web: www-turbo-single www-turbo-single-debug check-turbo-c-web-native check-turbo-c-web-js ## Verify the real preview in bounded browser sessions (qualification)
 	@set -eu; for suite in ui editing native qualification settings single; do \
 	  printf 'Turbo browser suite: %s\n' "$$suite"; \

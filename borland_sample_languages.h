@@ -3190,7 +3190,7 @@ static const SampleLanguageProfile *const sample_all_languages_[] = {
     &sample_language_cabol_,    &sample_language_pascard_,
     &sample_language_adabasic_, &sample_language_cardalog_,
     &sample_language_karda_,    &sample_language_uplcc_,
-    &sample_language_uplc_,    &sample_language_cardaql_,
+    &sample_language_uplc_,     &sample_language_cardaql_,
     &sample_language_spada_,    &sample_language_forthano_,
     &sample_language_lamada_,   &sample_language_linada_,
     &sample_language_adatalk_,  &sample_language_objuplc_};
@@ -3465,7 +3465,8 @@ sample_lang_irc_channel_(const SampleLanguageProfile *lang) {
 
 static inline const char *
 sample_lang_cflags_(const SampleLanguageProfile *lang) {
-  const char *env = (lang && lang->cflags_env) ? getenv(lang->cflags_env) : NULL;
+  const char *env =
+      (lang && lang->cflags_env) ? getenv(lang->cflags_env) : NULL;
   return env ? env : "";
 }
 

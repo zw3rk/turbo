@@ -569,6 +569,385 @@ sample_handoff_import_cmd_(SampleApp *app, SampleModel *model,
   return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
 #endif
 }
+/* --- Chain menu: wallet connect / submit / status / disconnect ----------
+ * Web (TURBO_C_NO_HOST): each command parks a tool-host job
+ * (verb chain-*) that terminal.js resolves against the CIP-30 wallet
+ * modal; the result text returns through _turbo_c_tool_result into the
+ * Messages dock (see sample_job_poll_). Native: Borland dialogs below;
+ * key material is never copied, stored, or logged — only the .skey PATH,
+ * network, and submit URL persist in ed.conf. */
+#ifndef TURBO_C_NO_HOST
+static void sample_chain_first_line_(const char *text, char *dst, size_t cap) {
+  size_t n = 0;
+  if (!text || !dst || !cap)
+    return;
+  while (text[n] && text[n] != '\n' && text[n] != '\r' && n + 1u < cap) {
+    unsigned char c = (unsigned char)text[n];
+    dst[n] = (c >= 0x20u && c != 0x7fu) ? (char)c : ' ';
+    ++n;
+  }
+  dst[n] = '\0';
+}
+#endif
+#ifdef TURBO_C_NO_HOST
+static int sample_chain_web_start_(SampleApp *app, uint64_t cmd) {
+  const char *verb = cmd == SAMPLE_CHAIN_CONNECT  ? "chain-connect"
+                     : cmd == SAMPLE_CHAIN_SUBMIT ? "chain-submit"
+                     : cmd == SAMPLE_CHAIN_STATUS ? "chain-status"
+                                                  : "chain-disconnect";
+  const char *waiting =
+      cmd == SAMPLE_CHAIN_CONNECT
+          ? "Chain: choose a CIP-30 wallet in the browser dialog..."
+      : cmd == SAMPLE_CHAIN_SUBMIT
+          ? "Chain: sign/submit in the browser dialog..."
+          : "Chain: asking the browser wallet...";
+  TurboCJobOptions options = {
+      (cmd == SAMPLE_CHAIN_CONNECT || cmd == SAMPLE_CHAIN_SUBMIT) ? 300000u
+                                                                  : 60000u,
+      80, TURBO_C_OUTPUT_BYTES};
+  const char *file =
+      app->file_count && app->files[0].path[0] ? app->files[0].path : "chain";
+  if (turbo_c_job_start_verb_(&app->job, "turbo-chain", NULL, verb, file, NULL,
+                              options, timui_now_ms()) == TURBO_C_OK) {
+    app->chain_job_kind = (int)cmd;
+    app->tool_len = 0;
+    app->tool_text[0] = 0;
+    app->tool_truncated = false;
+    app->compile_finished = false;
+    app->job_was_run = false;
+    app->metrics_pending = false;
+    sample_message_(app, waiting, false);
+  } else {
+    sample_message_(app, "Chain: wallet tool host unavailable", true);
+  }
+  return 1;
+}
+#endif
+#ifdef TURBO_C_NO_HOST
+static int
+sample_chain_dialog_submit_(SampleApp *app, SampleModel *model,
+                            const TimuiBorlandWorkbenchAction *action) {
+  (void)app;
+  return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+}
+#endif
+#ifndef TURBO_C_NO_HOST
+static int sample_chain_open_dialog_(SampleApp *app, SampleModel *model,
+                                     const TimuiBorlandWorkbenchAction *action,
+                                     int kind) {
+  const char *src[3];
+  size_t i;
+  if (kind == SAMPLE_CHAIN_DIALOG_SUBMIT && !app->chain.skey_path[0]) {
+    char msg[256];
+    int n = snprintf(msg, sizeof msg,
+                     "Chain: no .skey configured — use Chain > Connect "
+                     "Wallet... first (or TURBO_WALLET_SKEY)");
+    if (n > 0 && (size_t)n < sizeof msg)
+      sample_message_(app, msg, false);
+    return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
+  }
+  src[0] = kind == SAMPLE_CHAIN_DIALOG_SUBMIT
+               ? ""
+               : (app->chain.skey_path[0] ? app->chain.skey_path
+                                          : "~/.config/turbo/wallet.skey");
+  src[1] = app->chain.network[0] ? app->chain.network : "preprod";
+  src[2] = app->chain.submit_url;
+  for (i = 0; i < 3; ++i)
+    app->chain.cfg_cursor[i] = app->chain.cfg_len[i] = sample_copy_str_(
+        app->chain.cfg_buf[i], sizeof app->chain.cfg_buf[i], src[i]);
+  app->chain.cfg_field = 0;
+  app->chain.dialog_kind = kind;
+  if (!sample_dialog_(app, model, action,
+                      SAMPLE_SPAN(kind == SAMPLE_CHAIN_DIALOG_SUBMIT
+                                      ? "Submit Transaction"
+                                      : "Connect Wallet (.skey)"),
+                      false, (TimuiBorlandSpan){"", 0}, false))
+    return 0;
+  app->chain.dialog_visible = true;
+  return 1;
+}
+static void sample_chain_native_submit_(SampleApp *app, const char *tx_path_in,
+                                        const char *network_in,
+                                        const char *url_in) {
+  char tx_path[SAMPLE_CHAIN_PATH_BYTES], skey_path[SAMPLE_CHAIN_PATH_BYTES];
+  char signed_path[SAMPLE_CHAIN_PATH_BYTES + 32u];
+  char resolved_url[SAMPLE_CHAIN_URL_BYTES];
+  char magic[32];
+  char *argv[16];
+  static char hex_buf[512u * 1024u];
+  char cbor_path[SAMPLE_CHAIN_PATH_BYTES + 32u];
+  char capture[4096];
+  char first[160];
+  char txid[65];
+  char msg[512];
+  int rc, n;
+  struct stat st;
+  if (!sample_chain_expand_path_(tx_path_in, tx_path, sizeof tx_path) ||
+      !sample_chain_expand_path_(app->chain.skey_path, skey_path,
+                                 sizeof skey_path)) {
+    sample_message_(app, "Chain: path too long", true);
+    return;
+  }
+  if (stat(tx_path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+      st.st_size > 512 * 1024) {
+    sample_message_(app,
+                    "Chain: unsigned tx file not found/readable (expected "
+                    ".raw/.cbor/TextEnvelope tx JSON)",
+                    true);
+    return;
+  }
+  if (!sample_chain_validate_submit_url_(network_in, url_in, resolved_url,
+                                         sizeof resolved_url)) {
+    sample_message_(app,
+                    "Chain: submit URL rejected (expected "
+                    "https://<net>.kalxas.rest/api/v0/tx/submit)",
+                    true);
+    return;
+  }
+  (void)sample_copy_str_(app->chain.network, sizeof app->chain.network,
+                         sample_chain_network_(network_in)->name);
+  (void)sample_copy_str_(app->chain.submit_url, sizeof app->chain.submit_url,
+                         resolved_url);
+  if (strcmp(app->chain.network, "mainnet") == 0) {
+    if (!app->chain.mainnet_armed ||
+        strcmp(app->chain.armed_tx, tx_path) != 0 ||
+        strcmp(app->chain.armed_network, app->chain.network) != 0) {
+      app->chain.mainnet_armed = true;
+      (void)sample_copy_str_(app->chain.armed_tx, sizeof app->chain.armed_tx,
+                             tx_path);
+      (void)sample_copy_str_(app->chain.armed_network,
+                             sizeof app->chain.armed_network,
+                             app->chain.network);
+      sample_message_(app,
+                      "MAINNET — REAL ADA: repeat Chain > Submit "
+                      "Transaction... with the same tx to confirm",
+                      true);
+      return;
+    }
+  }
+  app->chain.mainnet_armed = false;
+  n = snprintf(signed_path, sizeof signed_path, "%s.signed.json", tx_path);
+  if (n <= 0 || (size_t)n >= sizeof signed_path) {
+    sample_message_(app, "Chain: signed tx path too long", true);
+    return;
+  }
+  if (!sample_chain_build_sign_argv_(tx_path, skey_path, signed_path,
+                                     app->chain.network, magic, sizeof magic,
+                                     argv, 16)) {
+    sample_message_(app, "Chain: could not build signing command", true);
+    return;
+  }
+  sample_message_(app, "Chain: signing with cardano-cli (.skey)...", false);
+  rc = sample_chain_run_argv_(argv, 30000u, capture, sizeof capture);
+  if (rc != 0) {
+    sample_chain_first_line_(capture, first, sizeof first);
+    (void)unlink(signed_path);
+    if (rc == 127)
+      sample_message_(app,
+                      "Chain: cardano-cli not found in PATH — install it "
+                      "to sign with a .skey natively",
+                      true);
+    else {
+      n = snprintf(msg, sizeof msg, "Chain: signing failed (exit %d)%s%s", rc,
+                   first[0] ? ": " : "", first);
+      if (n > 0 && (size_t)n < sizeof msg)
+        sample_message_(app, msg, true);
+    }
+    return;
+  }
+  if (!sample_chain_extract_cbor_hex_(signed_path, hex_buf, sizeof hex_buf) ||
+      !sample_chain_hex_write_file_(hex_buf, cbor_path, sizeof cbor_path)) {
+    (void)unlink(signed_path);
+    sample_message_(
+        app, "Chain: signed tx did not carry CBOR hex; not submitted", true);
+    return;
+  }
+  memset(hex_buf, 0, sizeof hex_buf);
+  if (!sample_chain_build_curl_argv_(cbor_path, resolved_url, argv, 16)) {
+    (void)unlink(cbor_path);
+    (void)unlink(signed_path);
+    sample_message_(app, "Chain: could not build submit command", true);
+    return;
+  }
+  rc = sample_chain_run_argv_(argv, 30000u, capture, sizeof capture);
+  (void)unlink(cbor_path);
+  (void)unlink(signed_path);
+  if (rc == 0 && sample_chain_find_txid_(capture, txid, sizeof txid)) {
+    n = snprintf(msg, sizeof msg,
+                 "Chain: submitted on %s via kalxas.rest (tx %s)",
+                 app->chain.network, txid);
+    if (n > 0 && (size_t)n < sizeof msg)
+      sample_message_(app, msg, false);
+    return;
+  }
+  sample_chain_first_line_(capture, first, sizeof first);
+  if (rc == 0) {
+    n = snprintf(msg, sizeof msg,
+                 "Chain: endpoint returned no txId; submission not "
+                 "confirmed%s%s",
+                 first[0] ? ": " : "", first);
+  } else {
+    n = snprintf(msg, sizeof msg, "Chain: submit failed (curl exit %d)%s%s", rc,
+                 first[0] ? ": " : "", first);
+  }
+  if (n > 0 && (size_t)n < sizeof msg)
+    sample_message_(app, msg, true);
+}
+static int
+sample_chain_dialog_submit_(SampleApp *app, SampleModel *model,
+                            const TimuiBorlandWorkbenchAction *action) {
+  char fields[3][SAMPLE_CHAIN_PATH_BYTES];
+  size_t i;
+  if (!app->modal || !app->path_document)
+    return sample_ack_(app, model, action, false) == TIMUI_BORLAND_OK;
+  for (i = 0; i < 3; ++i)
+    (void)sample_copy_str_(fields[i], sizeof fields[i], app->chain.cfg_buf[i]);
+  sample_remove_modal_(app, model);
+  if (sample_ack_(app, model, action, true) != TIMUI_BORLAND_OK)
+    return 0;
+  sample_close_modal_(app);
+  if (!sample_chain_network_(fields[1])) {
+    char msg[256];
+    int n = snprintf(msg, sizeof msg,
+                     "Chain: unknown network '%s' (expected preprod, "
+                     "preview, musashi or mainnet)",
+                     fields[1]);
+    if (n > 0 && (size_t)n < sizeof msg)
+      sample_message_(app, msg, true);
+    return 1;
+  }
+  if (app->chain.dialog_kind == SAMPLE_CHAIN_DIALOG_CONNECT) {
+    char expanded[SAMPLE_CHAIN_PATH_BYTES];
+    char resolved[SAMPLE_CHAIN_URL_BYTES];
+    char type[64];
+    char msg[640];
+    int world = 0, n;
+    if (!sample_chain_expand_path_(fields[0], expanded, sizeof expanded)) {
+      sample_message_(app, "Chain: .skey path too long", true);
+      return 1;
+    }
+    if (!sample_chain_validate_submit_url_(fields[1], fields[2], resolved,
+                                           sizeof resolved)) {
+      sample_message_(app,
+                      "Chain: submit URL rejected (expected "
+                      "https://<net>.kalxas.rest/api/v0/tx/submit or empty)",
+                      true);
+      return 1;
+    }
+    if (!sample_chain_validate_skey_file_(expanded, type, sizeof type,
+                                          &world)) {
+      sample_message_(app,
+                      "Chain: .skey not found or not a valid Cardano "
+                      "signing-key TextEnvelope (key never shown)",
+                      true);
+      return 1;
+    }
+    (void)sample_copy_str_(app->chain.skey_path, sizeof app->chain.skey_path,
+                           expanded);
+    (void)sample_copy_str_(app->chain.network, sizeof app->chain.network,
+                           sample_chain_network_(fields[1])->name);
+    (void)sample_copy_str_(app->chain.submit_url, sizeof app->chain.submit_url,
+                           resolved);
+    (void)sample_copy_str_(app->chain.key_type, sizeof app->chain.key_type,
+                           type);
+    app->chain.mainnet_armed = false;
+    if (app->run_supported)
+      sample_ed_config_save_(app);
+    n = snprintf(msg, sizeof msg, "Chain: wallet %s (%s) on %s%s", expanded,
+                 type, app->chain.network,
+                 world ? " — WARNING: key file is group/world-readable, "
+                         "use chmod 600"
+                       : "");
+    if (n > 0 && (size_t)n < sizeof msg)
+      sample_message_(app, msg, false);
+    return 1;
+  }
+  if (!app->chain.skey_path[0]) {
+    sample_message_(app,
+                    "Chain: no .skey configured — Chain > Connect "
+                    "Wallet... first",
+                    true);
+    return 1;
+  }
+  {
+    char type[64];
+    if (!sample_chain_validate_skey_file_(app->chain.skey_path, type,
+                                          sizeof type, NULL)) {
+      sample_message_(app,
+                      "Chain: configured .skey no longer validates — "
+                      "Chain > Connect Wallet... again",
+                      true);
+      return 1;
+    }
+    (void)sample_copy_str_(app->chain.key_type, sizeof app->chain.key_type,
+                           type);
+  }
+  sample_chain_native_submit_(app, fields[0], fields[1], fields[2]);
+  if (app->run_supported)
+    sample_ed_config_save_(app);
+  return 1;
+}
+static void sample_chain_status_native_(SampleApp *app) {
+  char msg[640];
+  int n;
+  if (!app->chain.skey_path[0]) {
+    sample_message_(app,
+                    "Chain: no wallet connected (native .skey not set; "
+                    "TURBO_WALLET_SKEY or Chain > Connect Wallet...)",
+                    false);
+    return;
+  }
+  {
+    char type[64];
+    const char *state = sample_chain_validate_skey_file_(
+                            app->chain.skey_path, type, sizeof type, NULL)
+                            ? type
+                            : "not validated (missing/invalid .skey)";
+    if (sample_chain_validate_skey_file_(app->chain.skey_path, type,
+                                         sizeof type, NULL))
+      (void)sample_copy_str_(app->chain.key_type, sizeof app->chain.key_type,
+                             type);
+    n = snprintf(msg, sizeof msg, "Chain: wallet %s (%s) network=%s submit=%s",
+                 app->chain.skey_path, state, app->chain.network,
+                 app->chain.submit_url[0] ? app->chain.submit_url
+                                          : "(default)");
+    if (n > 0 && (size_t)n < sizeof msg)
+      sample_msg_and_log_(app, msg, false);
+  }
+}
+#endif
+static int sample_chain_command_(SampleApp *app, SampleModel *model,
+                                 const TimuiBorlandWorkbenchAction *action) {
+  uint64_t cmd = action->request.command_id;
+#ifdef TURBO_C_NO_HOST
+  (void)model;
+  sample_chain_web_start_(app, cmd);
+  return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
+#else
+  if (cmd == SAMPLE_CHAIN_CONNECT)
+    return sample_chain_open_dialog_(app, model, action,
+                                     SAMPLE_CHAIN_DIALOG_CONNECT);
+  if (cmd == SAMPLE_CHAIN_SUBMIT)
+    return sample_chain_open_dialog_(app, model, action,
+                                     SAMPLE_CHAIN_DIALOG_SUBMIT);
+  if (cmd == SAMPLE_CHAIN_STATUS)
+    sample_chain_status_native_(app);
+  else if (cmd == SAMPLE_CHAIN_DISCONNECT) {
+    bool had = app->chain.skey_path[0] != '\0';
+    app->chain.skey_path[0] = '\0';
+    app->chain.key_type[0] = '\0';
+    app->chain.mainnet_armed = false;
+    app->chain.armed_tx[0] = '\0';
+    if (had && app->run_supported)
+      sample_ed_config_save_(app);
+    sample_message_(app,
+                    had ? "Chain: wallet disconnected (.skey path cleared)"
+                        : "Chain: no wallet connected",
+                    false);
+  }
+  return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
+#endif
+}
 static int sample_check_command_(SampleApp *app, SampleModel *model,
                                  const TimuiBorlandWorkbenchAction *action) {
   uint64_t cmd = action->request.command_id;
@@ -639,6 +1018,8 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
           ok = sample_search_submit_(app, &model, &action, true);
         else if (app->save_as.snapshot)
           ok = sample_save_as_submit_(app, &model, &action);
+        else if (app->chain.dialog_visible)
+          ok = sample_chain_dialog_submit_(app, &model, &action);
         else if (app->ed.config_visible)
           ok = sample_configure_ed_submit_(app, &model, &action);
         else
@@ -674,6 +1055,10 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
                      {SAMPLE_THEME_AMBER, sample_theme_command_},
                      {SAMPLE_THEME_EMERALD, sample_theme_command_},
                      {SAMPLE_CRT_TOGGLE, sample_theme_command_},
+                     {SAMPLE_CHAIN_CONNECT, sample_chain_command_},
+                     {SAMPLE_CHAIN_SUBMIT, sample_chain_command_},
+                     {SAMPLE_CHAIN_STATUS, sample_chain_command_},
+                     {SAMPLE_CHAIN_DISCONNECT, sample_chain_command_},
                      {SAMPLE_HANDOFF_IMPORT, sample_handoff_import_cmd_}};
         for (size_t i = 0; i < sizeof(kCmds) / sizeof(kCmds[0]); ++i)
           if (kCmds[i].id == cmd) {

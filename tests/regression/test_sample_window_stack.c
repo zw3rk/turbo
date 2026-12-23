@@ -130,29 +130,29 @@ static void roundtrip_(void) {
   SampleModel model;
   stack_open_(&fixture, true, false);
   (void)stack_command_(fixture.app);
-  keys_(&fixture, "\033[21~\033[C\033[C\033[C\033[C\033[Bs");
+  keys_(&fixture, "\033[21~\033[C\033[C\033[C\033[C\033[C\033[Bs");
   keys_(&fixture, "X");
   before = stack_before_(&fixture);
   keys_(&fixture, "\033[15;2~"); /* Shift-F5: Cascade. */
   assert(sample_model_(fixture.app, &model));
   assert(!rect_equal_(model.windows[1].rect, before.model.windows[1].rect));
-  keys_(&fixture, "\033[21~\033[C\033[C\033[C\033[C\033[Bs");
+  keys_(&fixture, "\033[21~\033[C\033[C\033[C\033[C\033[C\033[Bs");
   stack_layout_(&fixture);
   source_preserved_(&fixture, &before);
-  keys_(&fixture, "\033[21~\033[C\033[C\033[C\033[C\033[Bs");
+  keys_(&fixture, "\033[21~\033[C\033[C\033[C\033[C\033[C\033[Bs");
   stack_layout_(&fixture);
   source_preserved_(&fixture, &before);
   keys_(&fixture, "\033[15;5~"); /* Ctrl-F5: Tile remains side by side. */
   assert(sample_model_(fixture.app, &model));
   assert(model.windows[0].rect.w < fixture.app->desktop.w &&
          model.windows[1].rect.x > fixture.app->desktop.x);
-  keys_(&fixture, "\033[21~\033[C\033[C\033[C\033[C\033[Bs");
+  keys_(&fixture, "\033[21~\033[C\033[C\033[C\033[C\033[C\033[Bs");
   stack_layout_(&fixture);
   source_preserved_(&fixture, &before);
   keys_(&fixture, "\033[15~"); /* Stack clears a prior maximized state. */
   assert(sample_model_(fixture.app, &model));
   assert(model.windows[1].maximized);
-  keys_(&fixture, "\033[21~\033[C\033[C\033[C\033[C\033[Bs");
+  keys_(&fixture, "\033[21~\033[C\033[C\033[C\033[C\033[C\033[Bs");
   stack_layout_(&fixture);
   source_preserved_(&fixture, &before);
   close_(&fixture);
@@ -164,11 +164,11 @@ static void geometry_(void) {
   (void)stack_command_(fixture.app);
   assert(timui_ui_resize(fixture.app->ui, 36, 15) == TIMUI_OK);
   step_(&fixture);
-  keys_(&fixture, "\033[21~\033[C\033[C\033[C\033[C\033[Bs");
+  keys_(&fixture, "\033[21~\033[C\033[C\033[C\033[C\033[C\033[Bs");
   stack_layout_(&fixture);
   assert(timui_ui_resize(fixture.app->ui, 7, 5) == TIMUI_OK);
   step_(&fixture);
-  keys_(&fixture, "\033[21~\033[C\033[C\033[C\033[C\033[Bs");
+  keys_(&fixture, "\033[21~\033[C\033[C\033[C\033[C\033[C\033[Bs");
   stack_layout_(&fixture);
   text_bytes_(fixture.app->files[0].text, "alpha");
   close_(&fixture);

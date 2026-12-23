@@ -11,6 +11,7 @@ static void sample_menu_config_(const SampleApp *app,
       {0, 4, SAMPLE_SPAN("Search"), 's', false},                               \
       {0, 9, SAMPLE_SPAN("LSP"), 'l', false},                                  \
       {0, 7, SAMPLE_SPAN("Compile"), 'c', false},                              \
+      {0, 11, SAMPLE_SPAN("Chain"), 'n', false},                               \
       {0, 10, SAMPLE_SPAN("Options"), 'o', false},                             \
       {0, 5, SAMPLE_SPAN("Window"), 'w', false}, {                             \
     0, 6, SAMPLE_SPAN("Help"), 'h', false                                      \
@@ -21,6 +22,7 @@ static void sample_menu_config_(const SampleApp *app,
       {0, 3, SAMPLE_SPAN("Edit"), 'e', false},
       {0, 4, SAMPLE_SPAN("Search"), 's', false},
       {0, 7, SAMPLE_SPAN("Compile"), 'c', false},
+      {0, 11, SAMPLE_SPAN("Chain"), 'n', false},
       {0, 10, SAMPLE_SPAN("Options"), 'o', false},
       {0, 5, SAMPLE_SPAN("Window"), 'w', false},
       {0, 6, SAMPLE_SPAN("Help"), 'h', false}};
@@ -92,6 +94,10 @@ static void sample_menu_config_(const SampleApp *app,
       SAMPLE_ITEM_(SAMPLE_DBG_STEP_OVER),
       SAMPLE_ITEM_(SAMPLE_DBG_STEP_INTO),
       SAMPLE_ITEM_(SAMPLE_DBG_RUN_CURSOR)};
+  static const TimuiBorlandMenuEntry chain_menu[] = {
+      SAMPLE_ITEM_(SAMPLE_CHAIN_CONNECT), SAMPLE_ITEM_(SAMPLE_CHAIN_SUBMIT),
+      SAMPLE_SEP_, SAMPLE_ITEM_(SAMPLE_CHAIN_STATUS),
+      SAMPLE_ITEM_(SAMPLE_CHAIN_DISCONNECT)};
   static const TimuiBorlandMenuEntry options_menu[] = {
       SAMPLE_ITEM_(SAMPLE_THEME_COBALT), SAMPLE_ITEM_(SAMPLE_THEME_AMBER),
       SAMPLE_ITEM_(SAMPLE_THEME_EMERALD), SAMPLE_SEP_,
@@ -109,7 +115,8 @@ static void sample_menu_config_(const SampleApp *app,
       {7, compile_sys, sizeof compile_sys / sizeof compile_sys[0]},
       {8, sys, sizeof sys / sizeof sys[0]},
       {9, lsp_sys, sizeof lsp_sys / sizeof lsp_sys[0]},
-      {10, options_menu, sizeof options_menu / sizeof options_menu[0]}};
+      {10, options_menu, sizeof options_menu / sizeof options_menu[0]},
+      {11, chain_menu, sizeof chain_menu / sizeof chain_menu[0]}};
   menus[0].entries = !is_sys           ? root_classic
                      : app->args.ascii ? root_sys_ascii
                                        : root_sys_unicode;
@@ -242,7 +249,19 @@ static void sample_menu_config_(const SampleApp *app,
                       SAMPLE_NO_KEY_, 'C'),
       SAMPLE_APP_CMD_(SAMPLE_UPLC_INSPECTOR, "UPLC Inspector",
                       "Show compiled UPLC beside the source (.uplc.map sync)",
-                      SAMPLE_SPAN("Alt-U"), 'U')};
+                      SAMPLE_SPAN("Alt-U"), 'U'),
+      SAMPLE_APP_CMD_(SAMPLE_CHAIN_CONNECT, "Connect Wallet...",
+                      "Web: CIP-30 wallet picker; native: .skey path + network",
+                      SAMPLE_NO_KEY_, 'C'),
+      SAMPLE_APP_CMD_(SAMPLE_CHAIN_SUBMIT, "Submit Transaction...",
+                      "Web: CIP-30 sign+submit; native: cardano-cli sign .skey",
+                      SAMPLE_NO_KEY_, 'S'),
+      SAMPLE_APP_CMD_(SAMPLE_CHAIN_STATUS, "Wallet Status",
+                      "Print active wallet / .skey status and network",
+                      SAMPLE_NO_KEY_, 'W'),
+      SAMPLE_APP_CMD_(SAMPLE_CHAIN_DISCONNECT, "Disconnect Wallet",
+                      "Clear the active wallet session / .skey path",
+                      SAMPLE_NO_KEY_, 'D')};
 #undef SAMPLE_NO_KEY_
 #undef SAMPLE_APP_CMD_
 #undef SAMPLE_SAVE_CMD_

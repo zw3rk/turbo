@@ -537,3 +537,123 @@ export async function signAndSubmitWithKalxas({
 function BufferSourceHex(bytes) {
   return [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
 }
+
+// --- Multi-wallet CIP-30 discovery + session (Chain menu) -------------------
+// Enumerates every injected provider on window.cardano that exposes
+// enable() (CIP-30), keyed by its extension id (eternl, lace, nami, ...).
+// Providers without enable() are not wallets and are filtered out.
+
+export function discoverWallets(cardanoObj) {
+  if (!cardanoObj || typeof cardanoObj !== "object") return [];
+  const found = [];
+  for (const [id, provider] of Object.entries(cardanoObj)) {
+    if (!provider || typeof provider !== "object" || typeof provider.enable !== "function") continue;
+    const name = typeof provider.name === "string" && provider.name.trim()
+      ? provider.name.trim() : id;
+    found.push({
+      id,
+      name,
+      icon: typeof provider.icon === "string" ? provider.icon : null,
+      apiVersion: typeof provider.apiVersion === "string" ? provider.apiVersion : null,
+      provider,
+    });
+  }
+  found.sort((a, b) => a.id.localeCompare(b.id));
+  return found;
+}
+
+export function truncateAddress(address) {
+  const text = String(address || "").trim();
+  if (text.length <= 24) return text;
+  return `${text.slice(0, 14)}…${text.slice(-8)}`;
+}
+
+async function walletAddress(api) {
+  try {
+    if (typeof api?.getChangeAddress === "function") {
+      const addr = await api.getChangeAddress();
+      if (typeof addr === "string" && addr) return addr;
+    }
+  } catch { /* fall through to used addresses */ }
+  try {
+    if (typeof api?.getUsedAddresses === "function") {
+      const addrs = await api.getUsedAddresses();
+      if (Array.isArray(addrs) && typeof addrs[0] === "string") return addrs[0];
+    }
+  } catch { /* address is informational only */ }
+  return null;
+}
+
+// enable() a discovered provider and snapshot its session facts. Never
+// throws for address/network probe failures (reported as null fields);
+// a rejected enable() DOES throw so the caller can surface it cleanly.
+export async function connectWalletSession(entry) {
+  if (!entry?.provider || typeof entry.provider.enable !== "function") {
+    throw new Error("kalxas submit: cannot connect: wallet provider has no enable()");
+  }
+  const api = await entry.provider.enable();
+  if (!api || typeof api !== "object") {
+    throw new Error(`kalxas submit: wallet ${entry.name || entry.id} returned no CIP-30 API`);
+  }
+  let networkId = null;
+  try { networkId = typeof api.getNetworkId === "function" ? await api.getNetworkId() : null; }
+  catch { networkId = null; }
+  const address = await walletAddress(api);
+  return {
+    id: entry.id || "wallet",
+    name: entry.name || entry.id || "Wallet",
+    apiVersion: entry.apiVersion ?? null,
+    api,
+    networkId,
+    address,
+  };
+}
+
+export function walletStatusText(session) {
+  if (!session) {
+    return "Chain: no wallet connected — use Chain > Connect Wallet...";
+  }
+  const network = session.networkId === 1 ? "mainnet"
+    : session.networkId === 0 ? "testnet-family (preprod/preview/musashi)"
+    : "unknown network";
+  const addr = session.address ? ` address=${truncateAddress(session.address)}` : "";
+  return `Chain: connected ${session.name} (${session.id}) networkId=${session.networkId ?? "?"} [${network}]${addr}`;
+}
+
+export function disconnectWalletSession(session) {
+  if (!session) return null;
+  session.api = null;
+  session.address = null;
+  return null;
+}
+
+// Extract unsigned-tx CBOR hex from user input: bare hex, a TextEnvelope
+// JSON ({type,cborHex}), or binary .cbor/.raw file bytes already decoded
+// to hex by the caller. Throws on anything malformed (fail closed).
+export function extractTxHex(input) {
+  const text = String(input ?? "").trim();
+  if (!text) throw new Error("kalxas submit: no transaction CBOR supplied");
+  if (text.startsWith("{")) {
+    let parsed;
+    try { parsed = JSON.parse(text); }
+    catch { throw new Error("kalxas submit: transaction file is not valid JSON or hex"); }
+    const hex = parsed?.cborHex;
+    if (typeof hex !== "string") {
+      throw new Error("kalxas submit: JSON transaction has no cborHex field");
+    }
+    hexToBytes(hex); // validate even-length hex + size bound
+    return hex.replace(/\s+/g, "").toLowerCase();
+  }
+  hexToBytes(text);
+  return text.replace(/\s+/g, "").toLowerCase();
+}
+
+export function txHexFromBytes(bytes) {
+  const view = bytes instanceof Uint8Array ? bytes
+    : bytes instanceof ArrayBuffer ? new Uint8Array(bytes)
+    : ArrayBuffer.isView(bytes) ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    : null;
+  if (!view || !view.length) throw new Error("kalxas submit: transaction file is empty");
+  if (view.length > MAX_TX_HEX_CHARS / 2) throw new Error("kalxas submit: transaction file exceeds size bound");
+  return BufferSourceHex(view);
+}

@@ -281,13 +281,13 @@ static void help_registry_(bool turbo) {
   ClassicFixture fixture = open_(turbo, false);
   SampleApp *app = fixture.app;
   TimuiBorlandWorkbenchEditorConfig config = app->editor_config;
-  TimuiBorlandWorkbenchCommand commands[40];
+  TimuiBorlandWorkbenchCommand commands[48];
   TimuiBorlandBinding bindings[40];
   ClassicSource before;
   char text[TURBO_C_PATH_BYTES + 1u];
   size_t i;
   app->args.path = fixture.path;
-  assert(config.command_count <= 40 && config.binding_count <= 40);
+  assert(config.command_count <= 48 && config.binding_count <= 40);
   memcpy(commands, config.commands, config.command_count * sizeof *commands);
   memcpy(bindings, config.bindings, config.binding_count * sizeof *bindings);
   for (i = 0; i < config.command_count; ++i)

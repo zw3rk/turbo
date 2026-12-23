@@ -1263,10 +1263,12 @@ static void sample_ed_config_save_(SampleApp *app) {
     return;
   fprintf(fp,
           "provider=%s\nendpoint=%s\nmodel=%s\nkey_env=%s\nborders=%d\n"
-          "theme=%s\ncrt=%d\n",
+          "theme=%s\ncrt=%d\nchain_skey=%s\nchain_network=%s\n"
+          "chain_submit_url=%s\n",
           app->ed.provider, app->ed.endpoint, app->ed.model, app->ed.key_env,
           app->ed.show_borders ? 1 : 0, sample_theme_name_(app->theme_id),
-          app->crt ? 1 : 0);
+          app->crt ? 1 : 0, app->chain.skey_path, app->chain.network,
+          app->chain.submit_url);
   fclose(fp);
 }
 
@@ -1300,6 +1302,16 @@ static void sample_ed_config_load_(SampleApp *app) {
       /* Unknown schemes keep the current (Cobalt) scheme. */
     } else if (!strncmp(buf, "crt=", 4))
       app->crt = (buf[4] == '1' || buf[4] == 't' || buf[4] == 'y');
+    else if (!strncmp(buf, "chain_skey=", 11u))
+      (void)sample_copy_str_(app->chain.skey_path, sizeof app->chain.skey_path,
+                             buf + 11);
+    else if (!strncmp(buf, "chain_network=", 14u) &&
+             sample_chain_network_(buf + 14))
+      (void)sample_copy_str_(app->chain.network, sizeof app->chain.network,
+                             buf + 14);
+    else if (!strncmp(buf, "chain_submit_url=", 17u))
+      (void)sample_copy_str_(app->chain.submit_url,
+                             sizeof app->chain.submit_url, buf + 17);
   }
   fclose(fp);
 }
@@ -1626,6 +1638,35 @@ static void sample_ed_init_(SampleApp *app) {
                          k && k[0] ? k : SAMPLE_ED_DEFAULT_KEY_ENV);
   if (app->run_supported)
     sample_ed_config_load_(app);
+  /* Chain wallet defaults: env wins over config; only the .skey PATH and
+   * network are ever stored (see borland_sample_chain.h). */
+  {
+    const char *sk = getenv("TURBO_WALLET_SKEY");
+    const char *cn = getenv("TURBO_CHAIN_NETWORK");
+    const char *cu = getenv("TURBO_CHAIN_SUBMIT_URL");
+    if ((!sk || !sk[0]) && app->chain.skey_path[0] == '\0')
+      sk = getenv("CARDANO_PAYMENT_SKEY");
+    if (sk && sk[0] && app->chain.skey_path[0] == '\0')
+      (void)sample_copy_str_(app->chain.skey_path, sizeof app->chain.skey_path,
+                             sk);
+    if (cn && cn[0] && sample_chain_network_(cn))
+      (void)sample_copy_str_(app->chain.network, sizeof app->chain.network, cn);
+    if (!app->chain.network[0])
+      (void)sample_copy_str_(app->chain.network, sizeof app->chain.network,
+                             "preprod");
+    if (cu && cu[0] && app->chain.submit_url[0] == '\0')
+      (void)sample_copy_str_(app->chain.submit_url,
+                             sizeof app->chain.submit_url, cu);
+#ifndef __EMSCRIPTEN__
+    if (app->chain.skey_path[0] &&
+        sample_chain_validate_skey_file_(app->chain.skey_path,
+                                         app->chain.key_type,
+                                         sizeof app->chain.key_type, NULL))
+      ;
+    else
+      app->chain.key_type[0] = '\0';
+#endif
+  }
   sample_theme_apply_(app, app->theme_id);
 }
 
@@ -2795,6 +2836,130 @@ static void sample_paint_ed_config_(SampleApp *app, TimuiCellBuffer *buffer,
     if (mw->rect.w > 20)
       sample_draw_text_clipped_(buffer, lx, mw->rect.y + 7, hint,
                                 sizeof(hint) - 1u, (size_t)(mw->rect.w - 6),
+                                SAMPLE_CARD_BASE_STYLE);
+  }
+}
+
+static void sample_chain_config_handle_(SampleApp *app, TimuiFrame *frame) {
+  const TimuiRoutedEvent *events = NULL;
+  size_t count = 0, i;
+  SampleModel model;
+  TimuiRect card_rect = {0, 0, 0, 0};
+  if (!app->chain.dialog_visible ||
+      timui_frame_events(frame, &events, &count) != TIMUI_OK || !events ||
+      !count)
+    return;
+  if (app->workbench && sample_model_(app, &model) &&
+      model.value.workspace.window_count > 0)
+    card_rect = model.windows[model.value.workspace.window_count - 1u].rect;
+  for (i = 0; i < count; ++i) {
+    TimuiEvent ev;
+    int fld = app->chain.cfg_field;
+    if (fld < 0 || fld > 2)
+      fld = 0;
+    if (events[i].claimed)
+      continue;
+    ev = events[i].event;
+    if (sample_buf_try_paste_(
+            app, app->chain.cfg_buf[fld], &app->chain.cfg_len[fld],
+            &app->chain.cfg_cursor[fld], sizeof(app->chain.cfg_buf[fld]), frame,
+            &events[i], &app->ed.paste_active))
+      continue;
+    if (ev.kind == TIMUI_EVENT_MOUSE) {
+      if (ev.as.mouse.pressed && !ev.as.mouse.motion && card_rect.w >= 36 &&
+          card_rect.h >= 11) {
+        int f_idx;
+        int vx = card_rect.x + 3;
+        int vw = card_rect.w - 6;
+        for (f_idx = 0; f_idx < 3; ++f_idx) {
+          int fy = card_rect.y + 2 + f_idx * 2;
+          if (ev.as.mouse.y == fy && ev.as.mouse.x >= vx &&
+              ev.as.mouse.x < vx + vw) {
+            (void)timui_frame_event_claim(frame, events[i].token);
+            app->chain.cfg_field = f_idx;
+            timui_request_redraw(app->ui);
+            break;
+          }
+        }
+      }
+      continue;
+    }
+    {
+      char alt_ch = sample_event_alt_char_(&ev, NULL);
+      if (alt_ch != 0) {
+        (void)timui_frame_event_claim(frame, events[i].token);
+        if (alt_ch == 'n')
+          app->chain.cfg_field = 1;
+        else if (alt_ch == 'u')
+          app->chain.cfg_field = 2;
+        timui_request_redraw(app->ui);
+        continue;
+      }
+    }
+    if (ev.kind == TIMUI_EVENT_KEY && ev.as.key.action != TIMUI_KEY_RELEASE) {
+      if (sample_modal_dismiss_key_(&ev))
+        break;
+      if (ev.as.key.key == TIMUI_KEY_TAB || ev.as.key.key == TIMUI_KEY_DOWN ||
+          ev.as.key.key == TIMUI_KEY_UP) {
+        int delta = (ev.as.key.key == TIMUI_KEY_UP ||
+                     (ev.as.key.mods & TIMUI_MOD_SHIFT))
+                        ? 2
+                        : 1;
+        app->chain.cfg_field = (fld + delta) % 3;
+        (void)timui_frame_event_claim(frame, events[i].token);
+        timui_request_redraw(app->ui);
+        continue;
+      }
+    }
+    (void)sample_buf_try_key_or_text_(
+        app, app->chain.cfg_buf[fld], &app->chain.cfg_len[fld],
+        &app->chain.cfg_cursor[fld], sizeof(app->chain.cfg_buf[fld]), frame,
+        &events[i], false);
+  }
+}
+
+static void sample_paint_chain_config_(SampleApp *app, TimuiCellBuffer *buffer,
+                                       const TimuiBorlandWindowState *mw) {
+  if (app->chain.dialog_visible && mw->rect.h >= 11 && mw->rect.w >= 36) {
+    static const char *const connect_labels[3] = {
+        "Skey Path:", "Network :", "Submit  :"};
+    static const char *const submit_labels[3] = {
+        "Tx File  :", "Network :", "Submit  :"};
+    static const char connect_hint[] =
+        "Tab/Up/Down field  Enter save  (skey path never shows the key)";
+    static const char submit_hint[] =
+        "Tab/Up/Down field  Enter sign+submit  unsigned .raw/.cbor/.json";
+    const char *const *labels =
+        app->chain.dialog_kind == SAMPLE_CHAIN_DIALOG_SUBMIT ? submit_labels
+                                                             : connect_labels;
+    const char *hint = app->chain.dialog_kind == SAMPLE_CHAIN_DIALOG_SUBMIT
+                           ? submit_hint
+                           : connect_hint;
+    int f_idx;
+    int lx = mw->rect.x + 3;
+    int vx = mw->rect.x + 14;
+    int vw = mw->rect.w - 17;
+    if (vw < 8)
+      vw = 8;
+    (void)sample_card_fill_interior_(buffer, mw);
+    for (f_idx = 0; f_idx < 3; ++f_idx) {
+      int fy = mw->rect.y + 2 + f_idx * 2;
+      bool active = (app->chain.cfg_field == f_idx);
+      TimuiStyle val_st = {0xffffffu, active ? 0x00aaaau : 0x0000aau,
+                           active ? TIMUI_ATTR_BOLD : 0};
+      TimuiStyle cur_st = val_st;
+      cur_st.attrs ^= TIMUI_ATTR_REVERSE;
+      sample_draw_hotkey_label_(buffer, lx, fy, labels[f_idx],
+                                SAMPLE_CARD_BOLD_STYLE);
+      timui_draw_fill(buffer, (TimuiRect){vx, fy, vw, 1}, val_st);
+      sample_draw_scrolled_input_(buffer, vx, fy, vw, app->chain.cfg_buf[f_idx],
+                                  app->chain.cfg_len[f_idx],
+                                  app->chain.cfg_cursor[f_idx], val_st, active,
+                                  cur_st);
+    }
+    if (mw->rect.w > 20)
+      sample_draw_text_clipped_(buffer, lx, mw->rect.y + 7, hint, strlen(hint),
+                                (size_t)(mw->rect.w - 6),
                                 SAMPLE_CARD_BASE_STYLE);
   }
 }

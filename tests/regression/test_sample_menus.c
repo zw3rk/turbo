@@ -13,18 +13,18 @@ static void native_(bool turbo) {
   SampleApp *app;
   TimuiBorlandTextSnapshot source;
   size_t i;
-  const char *labels[] = {"File",    "Edit",   "Search", "Compile",
-                          "Options", "Window", "Help"};
+  const char *labels[] = {"File",  "Edit",    "Search", "Compile",
+                          "Chain", "Options", "Window", "Help"};
   assert(file >= 0 && sink >= 0 && write(file, "alpha", 5) == 5 &&
          close(file) == 0);
   app = sample_native_open_(path, sink, NULL);
   app->turbo = turbo;
   assert(timui_ui_resize(app->ui, 80, 25) == TIMUI_OK &&
          sample_native_step_(app));
-  assert(app->editor_config.menu_count == 10 &&
+  assert(app->editor_config.menu_count == 11 &&
          app->editor_config.menu_root_id == 1);
-  assert(app->editor_config.menus[0].entry_count == 7);
-  for (i = 0; i < 7; ++i) {
+  assert(app->editor_config.menus[0].entry_count == 8);
+  for (i = 0; i < 8; ++i) {
     TimuiBorlandSpan label = app->editor_config.menus[0].entries[i].label;
     assert(label.len == strlen(labels[i]) &&
            !memcmp(label.ptr, labels[i], label.len));

@@ -33,9 +33,9 @@
     <meta name="twitter:description" content="The Turbo IDE in your browser: CABOL, PasCard, AdaBasic, CardaLog, Karda, uplC, CardaQL, SPADA, Forthano, LamAda, LinAda, AdaTalk and Obj-uplC compiled to Cardano UPLC (Plutus V3), with workspace bundles, share links and CIP-30 submit via kalxas.rest.">
     <meta name="twitter:image" content="https://cabol.dev/og-image.png">
     <meta name="twitter:image:alt" content="TURBO CABOL v0.9.0 — 13 languages compiled to Cardano UPLC (Plutus V3): CABOL, PasCard, AdaBasic, CardaLog, Karda, uplC, CardaQL, SPADA, Forthano, LamAda, LinAda, AdaTalk and Obj-uplC">
-    <meta name="turbo-preview-revision" content="20261222.02">
-    <link rel="stylesheet" href="./terminal.css?v=20261222.02">
-    <script type="module" src="./terminal.js?v=20261222.02"></script>
+    <meta name="turbo-preview-revision" content="20261223.01">
+    <link rel="stylesheet" href="./terminal.css?v=20261223.01">
+    <script type="module" src="./terminal.js?v=20261223.01"></script>
   </head>
   <body>
     <main class="page">
@@ -83,7 +83,6 @@
           <button class="hdr-btn" id="bundle-import-btn" type="button" title="Import a validated bundle .zip into /workspace">Import .zip</button>
           <input id="bundle-import" type="file" accept=".zip,application/zip" hidden>
           <button class="hdr-btn" id="engine-restart" type="button" title="Restart the live CABOL engine worker (clears a wedged/OOM worker)">Restart engine</button>
-          <button class="hdr-btn" id="wallet-open" type="button" aria-expanded="false" aria-controls="wallet-panel" title="CIP-30 wallet sign + kalxas.rest submit (mainnet/preprod/preview/musashi)">Wallet &amp; Submit</button>
           <span class="wasm">▣ WASM</span>
           <a href="https://cabol.dev/" rel="noopener noreferrer">cabol.dev ↗</a>
         </header>
@@ -94,7 +93,14 @@
           <button type="button" data-key="f" data-alt="1" title="File menu (Alt+F)">Files</button>
         </div>
         <p class="session-note" id="session-note" role="status" aria-live="polite">Opening local workspace storage…</p>
-        <section class="wallet-panel" id="wallet-panel" aria-label="Wallet and submit" hidden>
+        <section class="wallet-panel" id="wallet-panel" role="dialog" aria-modal="true" aria-labelledby="wallet-title" aria-label="Wallet and submit" hidden>
+          <div class="wallet-head">
+            <h2 id="wallet-title">Chain — Wallet</h2>
+            <span class="wallet-status" id="wallet-status" role="status" aria-live="polite">No wallet connected</span>
+            <button class="hdr-btn" id="wallet-close" type="button" title="Close (Esc) returns focus to the editor">Close (Esc)</button>
+          </div>
+          <div class="wallet-list" id="wallet-list" aria-label="Detected CIP-30 wallets"></div>
+          <p class="wallet-hint" id="wallet-hint"></p>
           <label>Network
             <select id="kalxas-network">
               <option value="preprod">preprod</option>
@@ -103,10 +109,20 @@
               <option value="mainnet">mainnet — real ADA</option>
             </select>
           </label>
-          <label>Unsigned tx CBOR (hex)
-            <textarea id="kalxas-tx" rows="2" spellcheck="false" autocomplete="off" placeholder="84a4…"></textarea>
+          <label>Submit via
+            <select id="kalxas-transport">
+              <option value="wallet" selected>CIP-30 Wallet api.submitTx (Recommended)</option>
+              <option value="kalxas">Kalxas REST submit endpoint</option>
+            </select>
           </label>
-          <button class="hdr-btn" id="kalxas-submit" type="button">Sign &amp; submit via kalxas.rest</button>
+          <label class="wallet-tx-label">Unsigned tx CBOR (hex) or TextEnvelope JSON
+            <textarea id="kalxas-tx" rows="3" spellcheck="false" autocomplete="off" placeholder="84a4…"></textarea>
+          </label>
+          <label class="wallet-file">Tx file (.cbor/.raw/.json)
+            <input id="kalxas-tx-file" type="file" accept=".cbor,.raw,.json,.txt,application/cbor,application/json,text/plain">
+          </label>
+          <button class="hdr-btn" id="kalxas-submit" type="button">Sign &amp; submit</button>
+          <button class="hdr-btn" id="wallet-disconnect" type="button">Disconnect Wallet</button>
           <pre class="wallet-log" id="kalxas-log" aria-live="polite"></pre>
         </section>
         <div class="screen" id="screen">

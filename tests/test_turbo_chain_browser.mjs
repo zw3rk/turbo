@@ -108,10 +108,17 @@ try {
         return {
           async getNetworkId() { return 0; },
           async getNetworkMagic() { return 1; },
-          async getChangeAddress() { return "addr_test1q" + "q".repeat(48); },
-          async getUsedAddresses() { return ["addr_test1q" + "q".repeat(48)]; },
+          async getChangeAddress() { return "6007070707070707070707070707070707070707070707070707070707"; },
+          async getUsedAddresses() { return ["6007070707070707070707070707070707070707070707070707070707"]; },
+          async getUtxos() { return [
+            "82825820" + "aa".repeat(32) + "0082581d60" + "07".repeat(28) + "1a01312d00",
+            "82825820" + "bb".repeat(32) + "0182581d60" + "07".repeat(28) + "1a004c4b40",
+          ]; },
+          async getCollateral() { return [
+            "82825820" + "dd".repeat(32) + "0082581d60" + "07".repeat(28) + "1a004c4b40",
+          ]; },
           async signTx(hex, partial) { window.__chainCalls.signTx.push({ hex, partial }); return witness; },
-          async submitTx(hex) { window.__chainCalls.submitTx.push(hex); return "cd".repeat(32); },
+          async submitTx(hex) { window.__chainCalls.submitTx.push(hex); return (["cd", "ef", "ab", "12"][window.__chainCalls.submitTx.length - 1] || "cd").repeat(32); },
         };
       },
     });
@@ -167,10 +174,10 @@ try {
   const focused = await page.evaluate(() => document.activeElement?.id);
   check("Esc returns focus to editor textarea", focused === "editor-input");
 
-  // Chain > Submit Transaction... (one Down from Connect Wallet...).
-  await openChainItem(1);
+  // Chain > Submit Raw Tx... (three Downs: Deploy, Interact, Submit).
+  await openChainItem(3);
   await page.waitForSelector("#wallet-panel:not([hidden])", { timeout: 15000 });
-  check("Chain > Submit Transaction... opens modal", true);
+  check("Chain > Submit Raw Tx... opens modal", true);
   await page.locator("#kalxas-tx").fill("83" + "42dead" + "a0" + "f4");
   await page.locator("#kalxas-submit").click();
   try {
@@ -190,6 +197,60 @@ try {
     calls.submitTx.length === 1 && calls.submitTx[0].startsWith("83" + "42dead" + "a1" + "00"));
   const statusText = await page.evaluate(() => window.__turboPreview.chain.status());
   check("wallet still connected after submit", /connected Eternl/.test(statusText));
+
+  // --- Deploy (lock) + Interact (CEK + spend) with the mock wallet --------
+  await openChainItem(1);
+  await page.waitForSelector("#wallet-panel:not([hidden])", { timeout: 15000 });
+  check("Chain > Deploy Contract... opens modal", true);
+  try {
+    await page.waitForFunction(() => /^[0-9a-f]{56}$/.test(document.querySelector("#chain-script-hash")?.textContent || ""),
+      null, { timeout: 60000 });
+  } catch (err) {
+    console.log("deploy debug hash:", await page.locator("#chain-script-hash").textContent().catch(() => "?"));
+    console.log("deploy debug log:", await page.locator("#kalxas-log").textContent().catch(() => "?"));
+    console.log("deploy debug addr:", await page.locator("#chain-script-address").textContent().catch(() => "?"));
+    throw err;
+  }
+  check("Deploy tab compiles active buffer -> live script hash", true);
+  const scriptAddr = await page.locator("#chain-script-address").textContent();
+  check("Deploy tab shows addr_test1w script address", /^addr_test1w/.test(scriptAddr || ""));
+  const borland = await page.evaluate(() => {
+    const panel = document.querySelector("#wallet-panel");
+    const cs = getComputedStyle(panel);
+    const btn = document.querySelector("#chain-lock-deploy");
+    const bs = getComputedStyle(btn);
+    return { bg: cs.backgroundColor, font: cs.fontFamily, shadow: cs.boxShadow,
+      btnShadow: bs.boxShadow, btnBg: bs.backgroundColor };
+  });
+  check("Borland TDialog surface is silver #aaaaaa", borland.bg === "rgb(170, 170, 170)");
+  check("Borland dialog uses application monospace stack (no sans)",
+    /IBM Plex Mono|Menlo|Consolas|monospace/.test(borland.font) && !/apple-system/.test(borland.font));
+  check("Borland dialog hard offset drop shadow", /12px\s+14px/.test(borland.shadow));
+  check("primary Borland button hard 4px shadow on green",
+    /4px\s+4px/.test(borland.btnShadow) && borland.btnBg === "rgb(0, 170, 0)");
+  const submitsBefore = (await page.evaluate(() => window.__chainCalls.submitTx)).length;
+  await page.locator("#chain-lock-deploy").click();
+  await page.waitForFunction(n => window.__chainCalls.submitTx.length > n, submitsBefore, { timeout: 60000 });
+  check("Deploy (Lock ADA) signed + submitted via CIP-30", true);
+  await page.waitForFunction(() => /#0$/.test(document.querySelector("#chain-script-utxo")?.value || ""),
+    null, { timeout: 15000 });
+  check("deployed lock UTxO auto-prefilled in Interact tab", true);
+  // Publish reference script (second submit), then Interact tab.
+  await page.locator("#chain-ref-deploy").click();
+  await page.waitForFunction(n => window.__chainCalls.submitTx.length > n, submitsBefore + 1, { timeout: 60000 });
+  check("Publish Ref Script (CIP-33) signed + submitted", true);
+  await page.locator('[data-chain-tab="interact"]').click();
+  await page.locator("#chain-test-cek").click();
+  await page.waitForFunction(() => /CEK (ACCEPT|REJECT).*cpu=\d+/.test(document.querySelector("#chain-cek-verdict")?.textContent || ""),
+    null, { timeout: 60000 });
+  check("Interact Test Local CEK shows verdict + ExUnits", true);
+  await page.locator("#chain-spend").click();
+  await page.waitForFunction(n => window.__chainCalls.submitTx.length > n, submitsBefore + 2, { timeout: 60000 });
+  check("Spend On-Chain signed + submitted via CIP-30", true);
+  const allCalls = await page.evaluate(() => window.__chainCalls);
+  check("all deploy/spend signTx calls use partialSign=true",
+    allCalls.signTx.every(c => c.partial === true));
+  await page.locator('[data-chain-tab="wallet"]').click();
 
   // Disconnect button clears the session.
   await page.locator("#wallet-disconnect").click();

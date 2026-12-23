@@ -225,7 +225,13 @@ test("chain markup: wallet lives in the modal (no external #wallet-open button)"
   assert.match(html, /id="wallet-panel" role="dialog"/);
   assert.match(html, /id="wallet-list"/);
   assert.match(html, /id="kalxas-transport"/);
-  assert.match(html, /CIP-30 Wallet api\.submitTx \(Recommended\)/);
+  assert.match(html, /CIP-30 Wallet submitTx/);
+  // Authentic Borland Turbo Vision dialog: silver surface, no sans strip.
+  assert.match(html, /data-chain-tab="deploy"/);
+  assert.match(html, /data-chain-pane="interact"/);
+  assert.match(html, /id="chain-lock-deploy"/);
+  assert.match(html, /id="chain-spend"/);
+  assert.match(html, /\[■\]/);
   assert.match(html, /id="kalxas-tx-file"/);
   assert.match(html, /id="wallet-disconnect"/);
   assert.match(html, /id="wallet-close"/);

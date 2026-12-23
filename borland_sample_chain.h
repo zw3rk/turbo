@@ -507,4 +507,109 @@ static SAMPLE_CHAIN_UNUSED_ int sample_chain_find_txid_(const char *text,
   return 0;
 }
 #endif /* !__EMSCRIPTEN__ */
+
+/* --- Deploy / Interact Conway builders (argv only, zero shell) -------------
+ * Native parity for the web Chain dialog: the web side builds complete
+ * Conway transactions in pure JS (web/cardano_contract.js); natively the
+ * Borland dialogs collect the same validated inputs and shell out to
+ * cardano-cli conway with explicit argv (never string interpolation).
+ * Paths/addresses are rejected when empty or containing whitespace or a
+ * leading '-' (option injection), control chars, or shell metacharacters.
+ * Key material is never involved here: signing reuses the .skey sign argv. */
+static SAMPLE_CHAIN_UNUSED_ int sample_chain_arg_token_ok_(const char *s) {
+  size_t i;
+  if (!s || !s[0] || s[0] == '-')
+    return 0;
+  for (i = 0; s[i]; ++i) {
+    unsigned char c = (unsigned char)s[i];
+    if (c <= 0x20u || c == 0x7fu || c == '"' || c == '\'' || c == '`' ||
+        c == '$' || c == ';' || c == '|' || c == '&' || c == '<' || c == '>' ||
+        c == '(' || c == ')' || c == '\\' || c == '\n')
+      return 0;
+  }
+  return 1;
+}
+static SAMPLE_CHAIN_UNUSED_ int
+sample_chain_build_deploy_argv_(const char *plutus_path,
+                                const char *change_address,
+                                const char *out_path, const char *network,
+                                char *magic_out, size_t magic_cap, char **argv,
+                                int argv_cap) {
+  const SampleChainNetwork *net = sample_chain_network_(network);
+  int i = 0, n;
+  if (!net || !sample_chain_arg_token_ok_(plutus_path) ||
+      !sample_chain_arg_token_ok_(change_address) ||
+      !sample_chain_arg_token_ok_(out_path) || !argv || argv_cap < 16)
+    return 0;
+  n = snprintf(magic_out, magic_cap, "%lu", net->network_magic);
+  if (n <= 0 || (size_t)n >= magic_cap)
+    return 0;
+  argv[i++] = (char *)"cardano-cli";
+  argv[i++] = (char *)"conway";
+  argv[i++] = (char *)"transaction";
+  argv[i++] = (char *)"build";
+  argv[i++] = (char *)"--tx-out-reference-script-file";
+  argv[i++] = (char *)plutus_path;
+  argv[i++] = (char *)"--tx-out";
+  argv[i++] = (char *)change_address;
+  argv[i++] = (char *)"--change-address";
+  argv[i++] = (char *)change_address;
+  argv[i++] = (char *)"--out-file";
+  argv[i++] = (char *)out_path;
+  if (net->network_id == 1) {
+    argv[i++] = (char *)"--mainnet";
+  } else {
+    argv[i++] = (char *)"--testnet-magic";
+    argv[i++] = (char *)magic_out;
+  }
+  argv[i] = NULL;
+  return i;
+}
+static SAMPLE_CHAIN_UNUSED_ int
+sample_chain_build_spend_argv_(const char *script_tx_in,
+                               const char *plutus_path,
+                               const char *redeemer_file,
+                               const char *datum_file,
+                               const char *destination, const char *out_path,
+                               const char *network, char *magic_out,
+                               size_t magic_cap, char **argv, int argv_cap) {
+  const SampleChainNetwork *net = sample_chain_network_(network);
+  int i = 0, n;
+  if (!net || !sample_chain_arg_token_ok_(script_tx_in) ||
+      !sample_chain_arg_token_ok_(plutus_path) ||
+      !sample_chain_arg_token_ok_(redeemer_file) ||
+      !sample_chain_arg_token_ok_(datum_file) ||
+      !sample_chain_arg_token_ok_(destination) ||
+      !sample_chain_arg_token_ok_(out_path) || !argv || argv_cap < 24)
+    return 0;
+  n = snprintf(magic_out, magic_cap, "%lu", net->network_magic);
+  if (n <= 0 || (size_t)n >= magic_cap)
+    return 0;
+  argv[i++] = (char *)"cardano-cli";
+  argv[i++] = (char *)"conway";
+  argv[i++] = (char *)"transaction";
+  argv[i++] = (char *)"build";
+  argv[i++] = (char *)"--tx-in";
+  argv[i++] = (char *)script_tx_in;
+  argv[i++] = (char *)"--spend-script-file";
+  argv[i++] = (char *)plutus_path;
+  argv[i++] = (char *)"--tx-in-redeemer-file";
+  argv[i++] = (char *)redeemer_file;
+  argv[i++] = (char *)"--tx-in-datum-file";
+  argv[i++] = (char *)datum_file;
+  argv[i++] = (char *)"--tx-out";
+  argv[i++] = (char *)destination;
+  argv[i++] = (char *)"--change-address";
+  argv[i++] = (char *)destination;
+  argv[i++] = (char *)"--out-file";
+  argv[i++] = (char *)out_path;
+  if (net->network_id == 1) {
+    argv[i++] = (char *)"--mainnet";
+  } else {
+    argv[i++] = (char *)"--testnet-magic";
+    argv[i++] = (char *)magic_out;
+  }
+  argv[i] = NULL;
+  return i;
+}
 #endif

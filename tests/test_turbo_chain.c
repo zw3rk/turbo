@@ -112,6 +112,53 @@ static void pure_helpers_(void) {
   assert(argc == 9 && !strcmp(argv[0], "curl") &&
          !strcmp(argv[6], "--data-binary") &&
          !strcmp(argv[7], "@/tmp/tx.cbor") && argv[9] == NULL);
+  /* Deploy argv: conway build with CIP-33 ref script, magic handling. */
+  {
+    char *dargv[20];
+    int dargc = sample_chain_build_deploy_argv_(
+        "contract.plutus", "addr_test1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "deploy.raw.json", "preprod", magic, sizeof magic, dargv, 20);
+    assert(dargc == 14);
+    assert(!strcmp(dargv[3], "build") &&
+           !strcmp(dargv[4], "--tx-out-reference-script-file") &&
+           !strcmp(dargv[5], "contract.plutus") && !strcmp(dargv[6], "--tx-out"));
+    assert(!strcmp(dargv[12], "--testnet-magic") && !strcmp(dargv[13], "1") &&
+           dargv[14] == NULL);
+    dargc = sample_chain_build_deploy_argv_(
+        "contract.plutus", "addr1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+        "deploy.raw.json", "mainnet", magic, sizeof magic, dargv, 20);
+    assert(dargc == 13 && !strcmp(dargv[12], "--mainnet"));
+    /* Option injection / shell metacharacters / spaces reject. */
+    assert(!sample_chain_build_deploy_argv_(
+        "-rf", "addr_test1x", "o.json", "preprod", magic, sizeof magic, dargv, 20));
+    assert(!sample_chain_build_deploy_argv_(
+        "a.plutus;rm", "addr_test1x", "o.json", "preprod", magic, sizeof magic,
+        dargv, 20));
+    assert(!sample_chain_build_deploy_argv_(
+        "a.plutus", "addr test", "o.json", "preprod", magic, sizeof magic,
+        dargv, 20));
+    assert(!sample_chain_build_deploy_argv_(
+        "a.plutus", "addr_test1x", "o.json", "bogus", magic, sizeof magic,
+        dargv, 20));
+  }
+  /* Spend argv: script utxo + plutus + redeemer + datum files. */
+  {
+    char *sargv[24];
+    int sargc = sample_chain_build_spend_argv_(
+        "deadbeef#0", "contract.plutus", "redeemer.json", "datum.json",
+        "addr_test1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", "spend.raw.json",
+        "musashi", magic, sizeof magic, sargv, 24);
+    assert(sargc == 20);
+    assert(!strcmp(sargv[4], "--tx-in") && !strcmp(sargv[5], "deadbeef#0"));
+    assert(!strcmp(sargv[6], "--spend-script-file") &&
+           !strcmp(sargv[8], "--tx-in-redeemer-file") &&
+           !strcmp(sargv[10], "--tx-in-datum-file"));
+    assert(!strcmp(sargv[18], "--testnet-magic") &&
+           !strcmp(sargv[19], "164") && sargv[20] == NULL);
+    assert(!sample_chain_build_spend_argv_(
+        "deadbeef#0", "contract.plutus", "$(rm)", "datum.json", "addr1x",
+        "o.json", "preprod", magic, sizeof magic, sargv, 24));
+  }
   /* txid scan + bounded argv execution (echo through execvp, no shell). */
   {
     char txid[65];
@@ -200,20 +247,22 @@ static void menu_and_dialogs_(void) {
   }
   assert(root->entries[4].submenu_id == 11 && root->entries[4].mnemonic == 'n');
   chain = find_menu_(app, 11);
-  assert(chain && chain->entry_count == 5);
+  assert(chain && chain->entry_count == 7);
   assert(chain->entries[0].command_id == SAMPLE_CHAIN_CONNECT);
-  assert(chain->entries[1].command_id == SAMPLE_CHAIN_SUBMIT);
-  assert(chain->entries[3].command_id == SAMPLE_CHAIN_STATUS);
-  assert(chain->entries[4].command_id == SAMPLE_CHAIN_DISCONNECT);
+  assert(chain->entries[1].command_id == SAMPLE_CHAIN_DEPLOY);
+  assert(chain->entries[2].command_id == SAMPLE_CHAIN_INTERACT);
+  assert(chain->entries[3].command_id == SAMPLE_CHAIN_SUBMIT);
+  assert(chain->entries[5].command_id == SAMPLE_CHAIN_STATUS);
+  assert(chain->entries[6].command_id == SAMPLE_CHAIN_DISCONNECT);
   /* Wallet Status with nothing configured: clean guidance, no modal.
    * (Menu Down navigation skips the separator entry.) */
   app->chain.skey_path[0] = '\0';
-  menu_drive_(app, 2u);
+  menu_drive_(app, 4u);
   assert(!app->modal);
   assert(strstr(app->status, "Chain: no wallet connected") != NULL ||
          strstr(app->messages_text, "Chain: no wallet connected") != NULL);
   /* Submit with nothing configured: directed to Connect, no dialog. */
-  menu_drive_(app, 1u);
+  menu_drive_(app, 3u);
   assert(!app->modal && !app->chain.dialog_visible);
   assert(strstr(app->status, "no .skey configured") != NULL);
   /* Connect dialog opens as a Borland modal card. */
@@ -243,10 +292,10 @@ static void menu_and_dialogs_(void) {
   assert(strstr(app->status, kSkeyHex) == NULL);
   assert(strstr(app->messages_text, kSkeyHex) == NULL);
   /* Status now reports the configured wallet; Disconnect clears it. */
-  menu_drive_(app, 2u);
+  menu_drive_(app, 4u);
   assert(strstr(app->status, skey_path) != NULL ||
          strstr(app->messages_text, skey_path) != NULL);
-  menu_drive_(app, 3u);
+  menu_drive_(app, 5u);
   assert(app->chain.skey_path[0] == '\0' && app->chain.key_type[0] == '\0');
   assert(strstr(app->status, "disconnected") != NULL);
   sample_cleanup_(app);

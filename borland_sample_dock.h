@@ -2925,13 +2925,20 @@ static void sample_paint_chain_config_(SampleApp *app, TimuiCellBuffer *buffer,
         "Skey Path:", "Network :", "Submit  :"};
     static const char *const submit_labels[3] = {
         "Tx File  :", "Network :", "Submit  :"};
+    static const char *const deploy_labels[3] = {
+        "Plutus   :", "Network :", "Change  :"};
+    static const char *const interact_labels[3] = {
+        "Spend Tx :", "Network :", "Submit  :"};
     static const char connect_hint[] =
         "Tab/Up/Down field  Enter save  (skey path never shows the key)";
     static const char submit_hint[] =
         "Tab/Up/Down field  Enter sign+submit  unsigned .raw/.cbor/.json";
     const char *const *labels =
-        app->chain.dialog_kind == SAMPLE_CHAIN_DIALOG_SUBMIT ? submit_labels
-                                                             : connect_labels;
+        app->chain.dialog_kind == SAMPLE_CHAIN_DIALOG_DEPLOY   ? deploy_labels
+        : app->chain.dialog_kind == SAMPLE_CHAIN_DIALOG_INTERACT
+                                                           ? interact_labels
+        : app->chain.dialog_kind == SAMPLE_CHAIN_DIALOG_SUBMIT ? submit_labels
+                                                               : connect_labels;
     const char *hint = app->chain.dialog_kind == SAMPLE_CHAIN_DIALOG_SUBMIT
                            ? submit_hint
                            : connect_hint;

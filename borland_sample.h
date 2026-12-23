@@ -55,7 +55,9 @@ enum {
   SAMPLE_CHAIN_CONNECT = 36,
   SAMPLE_CHAIN_SUBMIT = 37,
   SAMPLE_CHAIN_STATUS = 38,
-  SAMPLE_CHAIN_DISCONNECT = 39
+  SAMPLE_CHAIN_DISCONNECT = 39,
+  SAMPLE_CHAIN_DEPLOY = 40,
+  SAMPLE_CHAIN_INTERACT = 41
 };
 /* Colour-scheme ids persisted as theme=cobalt|amber|emerald in ed.conf. */
 enum {
@@ -282,7 +284,8 @@ typedef struct {
 } SampleUplcView;
 /* Chain wallet state. Native stores ONLY the .skey path + network +
  * submit URL (never key material); web mirrors the CIP-30 session label. */
-enum { SAMPLE_CHAIN_DIALOG_CONNECT = 0, SAMPLE_CHAIN_DIALOG_SUBMIT = 1 };
+enum { SAMPLE_CHAIN_DIALOG_CONNECT = 0, SAMPLE_CHAIN_DIALOG_SUBMIT = 1,
+       SAMPLE_CHAIN_DIALOG_DEPLOY = 2, SAMPLE_CHAIN_DIALOG_INTERACT = 3 };
 typedef struct {
   bool dialog_visible;
   int dialog_kind;
@@ -1021,17 +1024,20 @@ static int sample_dialog_(SampleApp *app, SampleModel *model,
     return 0;
   card = cmd == SAMPLE_SAVE_AS || cmd == SAMPLE_OPEN || cmd == SAMPLE_ABOUT ||
          cmd == SAMPLE_CONFIGURE_ED || cmd == SAMPLE_CHAIN_CONNECT ||
+         cmd == SAMPLE_CHAIN_DEPLOY || cmd == SAMPLE_CHAIN_INTERACT ||
          cmd == SAMPLE_CHAIN_SUBMIT || cmd == SAMPLE_OUTLINE ||
          action->request.kind == TIMUI_BORLAND_WORKBENCH_SEARCH || replace;
   target_w = cmd == SAMPLE_ABOUT                                         ? 56
              : cmd == SAMPLE_CONFIGURE_ED                                ? 66
-             : cmd == SAMPLE_CHAIN_CONNECT || cmd == SAMPLE_CHAIN_SUBMIT ? 72
+             : cmd == SAMPLE_CHAIN_CONNECT || cmd == SAMPLE_CHAIN_SUBMIT ||
+             cmd == SAMPLE_CHAIN_DEPLOY || cmd == SAMPLE_CHAIN_INTERACT ? 72
              : cmd == SAMPLE_OUTLINE                                     ? 64
              : read_only                                                 ? 72
                                                                          : 60;
   target_h = cmd == SAMPLE_ABOUT                                         ? 11
              : cmd == SAMPLE_CONFIGURE_ED                                ? 12
-             : cmd == SAMPLE_CHAIN_CONNECT || cmd == SAMPLE_CHAIN_SUBMIT ? 12
+             : cmd == SAMPLE_CHAIN_CONNECT || cmd == SAMPLE_CHAIN_SUBMIT ||
+             cmd == SAMPLE_CHAIN_DEPLOY || cmd == SAMPLE_CHAIN_INTERACT ? 12
              : cmd == SAMPLE_OUTLINE                                     ? 14
              : read_only                                                 ? 18
              : card                                                      ? 7
@@ -1151,6 +1157,7 @@ sample_enabled_(void *userdata,
       command == SAMPLE_THEME_EMERALD || command == SAMPLE_UPLC_INSPECTOR)
     return !app->modal;
   if (command == SAMPLE_CHAIN_CONNECT || command == SAMPLE_CHAIN_SUBMIT ||
+      command == SAMPLE_CHAIN_DEPLOY || command == SAMPLE_CHAIN_INTERACT ||
       command == SAMPLE_CHAIN_STATUS || command == SAMPLE_CHAIN_DISCONNECT)
     return !app->modal && app->job.state == TURBO_C_JOB_IDLE;
   if (app->modal &&

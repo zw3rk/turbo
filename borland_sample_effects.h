@@ -592,6 +592,8 @@ static void sample_chain_first_line_(const char *text, char *dst, size_t cap) {
 #ifdef TURBO_C_NO_HOST
 static int sample_chain_web_start_(SampleApp *app, uint64_t cmd) {
   const char *verb = cmd == SAMPLE_CHAIN_CONNECT  ? "chain-connect"
+                     : cmd == SAMPLE_CHAIN_DEPLOY ? "chain-deploy"
+                     : cmd == SAMPLE_CHAIN_INTERACT ? "chain-interact"
                      : cmd == SAMPLE_CHAIN_SUBMIT ? "chain-submit"
                      : cmd == SAMPLE_CHAIN_STATUS ? "chain-status"
                                                   : "chain-disconnect";
@@ -602,7 +604,8 @@ static int sample_chain_web_start_(SampleApp *app, uint64_t cmd) {
           ? "Chain: sign/submit in the browser dialog..."
           : "Chain: asking the browser wallet...";
   TurboCJobOptions options = {
-      (cmd == SAMPLE_CHAIN_CONNECT || cmd == SAMPLE_CHAIN_SUBMIT) ? 300000u
+      (cmd == SAMPLE_CHAIN_CONNECT || cmd == SAMPLE_CHAIN_SUBMIT ||
+       cmd == SAMPLE_CHAIN_DEPLOY || cmd == SAMPLE_CHAIN_INTERACT) ? 300000u
                                                                   : 60000u,
       80, TURBO_C_OUTPUT_BYTES};
   const char *file =
@@ -637,7 +640,10 @@ static int sample_chain_open_dialog_(SampleApp *app, SampleModel *model,
                                      int kind) {
   const char *src[3];
   size_t i;
-  if (kind == SAMPLE_CHAIN_DIALOG_SUBMIT && !app->chain.skey_path[0]) {
+  if ((kind == SAMPLE_CHAIN_DIALOG_SUBMIT ||
+       kind == SAMPLE_CHAIN_DIALOG_INTERACT ||
+       kind == SAMPLE_CHAIN_DIALOG_DEPLOY) &&
+      !app->chain.skey_path[0]) {
     char msg[256];
     int n = snprintf(msg, sizeof msg,
                      "Chain: no .skey configured — use Chain > Connect "
@@ -646,19 +652,26 @@ static int sample_chain_open_dialog_(SampleApp *app, SampleModel *model,
       sample_message_(app, msg, false);
     return sample_ack_(app, model, action, true) == TIMUI_BORLAND_OK;
   }
-  src[0] = kind == SAMPLE_CHAIN_DIALOG_SUBMIT
+  src[0] = (kind == SAMPLE_CHAIN_DIALOG_SUBMIT ||
+            kind == SAMPLE_CHAIN_DIALOG_INTERACT)
                ? ""
-               : (app->chain.skey_path[0] ? app->chain.skey_path
-                                          : "~/.config/turbo/wallet.skey");
+               : kind == SAMPLE_CHAIN_DIALOG_DEPLOY
+                     ? "contract.plutus"
+                     : (app->chain.skey_path[0] ? app->chain.skey_path
+                                                : "~/.config/turbo/wallet.skey");
   src[1] = app->chain.network[0] ? app->chain.network : "preprod";
-  src[2] = app->chain.submit_url;
+  src[2] = kind == SAMPLE_CHAIN_DIALOG_DEPLOY ? "" : app->chain.submit_url;
   for (i = 0; i < 3; ++i)
     app->chain.cfg_cursor[i] = app->chain.cfg_len[i] = sample_copy_str_(
         app->chain.cfg_buf[i], sizeof app->chain.cfg_buf[i], src[i]);
   app->chain.cfg_field = 0;
   app->chain.dialog_kind = kind;
   if (!sample_dialog_(app, model, action,
-                      SAMPLE_SPAN(kind == SAMPLE_CHAIN_DIALOG_SUBMIT
+                      SAMPLE_SPAN(kind == SAMPLE_CHAIN_DIALOG_DEPLOY
+                                      ? "Deploy Contract"
+                                  : kind == SAMPLE_CHAIN_DIALOG_INTERACT
+                                      ? "Interact / Test"
+                                  : kind == SAMPLE_CHAIN_DIALOG_SUBMIT
                                       ? "Submit Transaction"
                                       : "Connect Wallet (.skey)"),
                       false, (TimuiBorlandSpan){"", 0}, false))
@@ -862,6 +875,82 @@ sample_chain_dialog_submit_(SampleApp *app, SampleModel *model,
       sample_message_(app, msg, false);
     return 1;
   }
+  if (app->chain.dialog_kind == SAMPLE_CHAIN_DIALOG_DEPLOY) {
+    char plutus_path[SAMPLE_CHAIN_PATH_BYTES];
+    char out_path[SAMPLE_CHAIN_PATH_BYTES + 32u];
+    char magic[32];
+    char capture[4096];
+    char first[160];
+    char *argv[20];
+    char msg[640];
+    int rc, n;
+    struct stat st;
+    if (!app->chain.skey_path[0]) {
+      sample_message_(app,
+                      "Chain: no .skey configured — Chain > Connect "
+                      "Wallet... first",
+                      true);
+      return 1;
+    }
+    {
+      char type[64];
+      if (!sample_chain_validate_skey_file_(app->chain.skey_path, type,
+                                            sizeof type, NULL)) {
+        sample_message_(app,
+                        "Chain: configured .skey no longer validates — "
+                        "Chain > Connect Wallet... again",
+                        true);
+        return 1;
+      }
+      (void)sample_copy_str_(app->chain.key_type, sizeof app->chain.key_type,
+                             type);
+    }
+    if (!sample_chain_expand_path_(fields[0], plutus_path,
+                                   sizeof plutus_path) ||
+        stat(plutus_path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+        st.st_size > 1024 * 1024) {
+      sample_message_(app,
+                      "Chain: .plutus script file not found/readable "
+                      "(compile the contract and point Deploy at its .plutus)",
+                      true);
+      return 1;
+    }
+    if (!sample_chain_arg_token_ok_(fields[2])) {
+      sample_message_(app,
+                      "Chain: change address rejected (expected a bech32 "
+                      "address with no spaces or shell metacharacters)",
+                      true);
+      return 1;
+    }
+    n = snprintf(out_path, sizeof out_path, "%s.deploy.raw.json", plutus_path);
+    if (n <= 0 || (size_t)n >= sizeof out_path ||
+        !sample_chain_build_deploy_argv_(plutus_path, fields[2], out_path,
+                                         fields[1], magic, sizeof magic, argv,
+                                         20)) {
+      sample_message_(app, "Chain: could not build deploy command", true);
+      return 1;
+    }
+    (void)sample_copy_str_(app->chain.network, sizeof app->chain.network,
+                           sample_chain_network_(fields[1])->name);
+    sample_message_(app, "Chain: building deploy transaction with cardano-cli...", false);
+    rc = sample_chain_run_argv_(argv, 60000u, capture, sizeof capture);
+    if (rc != 0) {
+      sample_chain_first_line_(capture, first, sizeof first);
+      n = snprintf(msg, sizeof msg,
+                   "Chain: deploy build failed (exit %d)%s%s — the web "
+                   "Chain dialog builds and balances the full Conway tx",
+                   rc, first[0] ? ": " : "", first);
+      if (n > 0 && (size_t)n < sizeof msg)
+        sample_message_(app, msg, true);
+      if (app->run_supported)
+        sample_ed_config_save_(app);
+      return 1;
+    }
+    sample_chain_native_submit_(app, out_path, fields[1], "");
+    if (app->run_supported)
+      sample_ed_config_save_(app);
+    return 1;
+  }
   if (!app->chain.skey_path[0]) {
     sample_message_(app,
                     "Chain: no .skey configured — Chain > Connect "
@@ -930,6 +1019,12 @@ static int sample_chain_command_(SampleApp *app, SampleModel *model,
   if (cmd == SAMPLE_CHAIN_SUBMIT)
     return sample_chain_open_dialog_(app, model, action,
                                      SAMPLE_CHAIN_DIALOG_SUBMIT);
+  if (cmd == SAMPLE_CHAIN_DEPLOY)
+    return sample_chain_open_dialog_(app, model, action,
+                                     SAMPLE_CHAIN_DIALOG_DEPLOY);
+  if (cmd == SAMPLE_CHAIN_INTERACT)
+    return sample_chain_open_dialog_(app, model, action,
+                                     SAMPLE_CHAIN_DIALOG_INTERACT);
   if (cmd == SAMPLE_CHAIN_STATUS)
     sample_chain_status_native_(app);
   else if (cmd == SAMPLE_CHAIN_DISCONNECT) {
@@ -1057,6 +1152,8 @@ static int sample_effects_(SampleApp *app, TimuiBorlandWorkbenchOutbox *box) {
                      {SAMPLE_CRT_TOGGLE, sample_theme_command_},
                      {SAMPLE_CHAIN_CONNECT, sample_chain_command_},
                      {SAMPLE_CHAIN_SUBMIT, sample_chain_command_},
+                     {SAMPLE_CHAIN_DEPLOY, sample_chain_command_},
+                     {SAMPLE_CHAIN_INTERACT, sample_chain_command_},
                      {SAMPLE_CHAIN_STATUS, sample_chain_command_},
                      {SAMPLE_CHAIN_DISCONNECT, sample_chain_command_},
                      {SAMPLE_HANDOFF_IMPORT, sample_handoff_import_cmd_}};

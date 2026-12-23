@@ -93,36 +93,113 @@
           <button type="button" data-key="f" data-alt="1" title="File menu (Alt+F)">Files</button>
         </div>
         <p class="session-note" id="session-note" role="status" aria-live="polite">Opening local workspace storage…</p>
-        <section class="wallet-panel" id="wallet-panel" role="dialog" aria-modal="true" aria-labelledby="wallet-title" aria-label="Wallet and submit" hidden>
-          <div class="wallet-head">
-            <h2 id="wallet-title">Chain — Wallet</h2>
-            <span class="wallet-status" id="wallet-status" role="status" aria-live="polite">No wallet connected</span>
-            <button class="hdr-btn" id="wallet-close" type="button" title="Close (Esc) returns focus to the editor">Close (Esc)</button>
+        <section class="wallet-panel" id="wallet-panel" role="dialog" aria-modal="true" aria-labelledby="wallet-title" aria-label="Chain — contract and wallet" hidden>
+          <div class="tv-titlebar">
+            <button class="tv-close" id="wallet-close" type="button" title="Close (Esc) returns focus to the editor" aria-label="Close dialog (Esc)">[■]</button>
+            <h2 id="wallet-title"> Chain — Contract &amp; Wallet </h2>
+            <span class="tv-title-spacer" aria-hidden="true">[■]</span>
           </div>
-          <div class="wallet-list" id="wallet-list" aria-label="Detected CIP-30 wallets"></div>
-          <p class="wallet-hint" id="wallet-hint"></p>
-          <label>Network
-            <select id="kalxas-network">
-              <option value="preprod">preprod</option>
-              <option value="preview">preview</option>
-              <option value="musashi">musashi (magic 164)</option>
-              <option value="mainnet">mainnet — real ADA</option>
-            </select>
-          </label>
-          <label>Submit via
-            <select id="kalxas-transport">
-              <option value="wallet" selected>CIP-30 Wallet api.submitTx (Recommended)</option>
-              <option value="kalxas">Kalxas REST submit endpoint</option>
-            </select>
-          </label>
-          <label class="wallet-tx-label">Unsigned tx CBOR (hex) or TextEnvelope JSON
-            <textarea id="kalxas-tx" rows="3" spellcheck="false" autocomplete="off" placeholder="84a4…"></textarea>
-          </label>
-          <label class="wallet-file">Tx file (.cbor/.raw/.json)
-            <input id="kalxas-tx-file" type="file" accept=".cbor,.raw,.json,.txt,application/cbor,application/json,text/plain">
-          </label>
-          <button class="hdr-btn" id="kalxas-submit" type="button">Sign &amp; submit</button>
-          <button class="hdr-btn" id="wallet-disconnect" type="button">Disconnect Wallet</button>
+          <div class="tv-tabs" role="tablist" aria-label="Chain sections">
+            <button type="button" class="tv-tab" data-chain-tab="wallet" role="tab"><b class="tv-hot">1</b> Wallet</button>
+            <button type="button" class="tv-tab" data-chain-tab="deploy" role="tab"><b class="tv-hot">2</b> Deploy</button>
+            <button type="button" class="tv-tab" data-chain-tab="interact" role="tab"><b class="tv-hot">3</b> Interact</button>
+            <button type="button" class="tv-tab" data-chain-tab="submit" role="tab"><b class="tv-hot">4</b> Raw Tx</button>
+          </div>
+          <p class="wallet-status" id="wallet-status" role="status" aria-live="polite">No wallet connected</p>
+          <div class="tv-pane" data-chain-pane="wallet" role="tabpanel">
+            <div class="wallet-list" id="wallet-list" aria-label="Detected CIP-30 wallets"></div>
+            <p class="wallet-hint" id="wallet-hint"></p>
+            <div class="tv-row">
+              <label>Network
+                <select id="kalxas-network">
+                  <option value="preprod" selected>preprod</option>
+                  <option value="preview">preview</option>
+                  <option value="musashi">musashi (magic 164)</option>
+                  <option value="mainnet">mainnet — real ADA</option>
+                </select>
+              </label>
+              <label>Submit via
+                <select id="kalxas-transport">
+                  <option value="wallet" selected>CIP-30 Wallet submitTx</option>
+                  <option value="kalxas">Kalxas REST submit</option>
+                </select>
+              </label>
+            </div>
+            <div class="tv-actions">
+              <button class="tv-btn tv-btn-secondary" id="wallet-disconnect" type="button"><span class="tv-hot">D</span>isconnect Wallet</button>
+            </div>
+          </div>
+          <div class="tv-pane" data-chain-pane="deploy" role="tabpanel">
+            <fieldset class="tv-group">
+              <legend>Compiled contract (active editor buffer)</legend>
+              <dl class="tv-facts">
+                <dt>Script hash</dt><dd id="chain-script-hash">— compile the active buffer —</dd>
+                <dt>Script address</dt><dd id="chain-script-address">—</dd>
+                <dt>Flat program</dt><dd id="chain-flat-info">—</dd>
+              </dl>
+              <div class="tv-actions">
+                <button class="tv-btn tv-btn-secondary" id="chain-compile" type="button"><span class="tv-hot">C</span>ompile active buffer</button>
+                <button class="tv-btn tv-btn-secondary" id="chain-copy-plutus" type="button">Copy .plutus</button>
+                <button class="tv-btn tv-btn-secondary" id="chain-download-plutus" type="button">Download .plutus</button>
+              </div>
+            </fieldset>
+            <div class="tv-row">
+              <label>Lock (lovelace)
+                <input id="chain-lock-lovelace" type="text" inputmode="numeric" value="2000000" spellcheck="false" autocomplete="off">
+              </label>
+              <label>Datum spec (unit / CBOR hex / JSON)
+                <input id="chain-datum" type="text" value="unit" spellcheck="false" autocomplete="off">
+              </label>
+            </div>
+            <label class="tv-check"><input type="checkbox" id="chain-inline-datum" checked> [X] Inline datum at script address</label>
+            <div class="tv-actions">
+              <button class="tv-btn tv-btn-primary" id="chain-lock-deploy" type="button"><span class="tv-hot">L</span>ock ADA at script (Deploy)</button>
+              <button class="tv-btn tv-btn-primary" id="chain-ref-deploy" type="button">Publish Ref Script (CIP-33)</button>
+            </div>
+          </div>
+          <div class="tv-pane" data-chain-pane="interact" role="tabpanel">
+            <div class="tv-row">
+              <label>Script UTxO (txHash#index)
+                <input id="chain-script-utxo" type="text" spellcheck="false" autocomplete="off" placeholder="dead…#0">
+              </label>
+              <label>Script UTxO lovelace
+                <input id="chain-script-lovelace" type="text" inputmode="numeric" value="2000000" spellcheck="false" autocomplete="off">
+              </label>
+            </div>
+            <div class="tv-row">
+              <label>Datum spec
+                <input id="chain-spend-datum" type="text" value="unit" spellcheck="false" autocomplete="off">
+              </label>
+              <label>Redeemer spec
+                <input id="chain-redeemer" type="text" value="unit" spellcheck="false" autocomplete="off">
+              </label>
+            </div>
+            <p class="tv-facts-line" id="chain-cek-verdict">CEK: not tested yet — Test Local CEK first.</p>
+            <label class="tv-check"><input type="checkbox" id="chain-use-ref"> [ ] Use CIP-33 reference input instead of inline script witness</label>
+            <div class="tv-row">
+              <label>Ref script UTxO (txHash#index)
+                <input id="chain-ref-utxo" type="text" spellcheck="false" autocomplete="off" placeholder="…#0">
+              </label>
+              <label>Destination address (blank = wallet change)
+                <input id="chain-destination" type="text" spellcheck="false" autocomplete="off">
+              </label>
+            </div>
+            <div class="tv-actions">
+              <button class="tv-btn tv-btn-secondary" id="chain-test-cek" type="button"><span class="tv-hot">T</span>est Local CEK</button>
+              <button class="tv-btn tv-btn-primary" id="chain-spend" type="button"><span class="tv-hot">S</span>pend On-Chain (Interact)</button>
+            </div>
+          </div>
+          <div class="tv-pane" data-chain-pane="submit" role="tabpanel">
+            <label class="wallet-tx-label">Unsigned tx CBOR (hex) or TextEnvelope JSON
+              <textarea id="kalxas-tx" rows="3" spellcheck="false" autocomplete="off" placeholder="84a4…"></textarea>
+            </label>
+            <label class="wallet-file">Tx file (.cbor/.raw/.json)
+              <input id="kalxas-tx-file" type="file" accept=".cbor,.raw,.json,.txt,application/cbor,application/json,text/plain">
+            </label>
+            <div class="tv-actions">
+              <button class="tv-btn tv-btn-primary" id="kalxas-submit" type="button"><span class="tv-hot">S</span>ign &amp; submit</button>
+            </div>
+          </div>
           <pre class="wallet-log" id="kalxas-log" aria-live="polite"></pre>
         </section>
         <div class="screen" id="screen">

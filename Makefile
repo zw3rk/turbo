@@ -1122,7 +1122,7 @@ check-turbo-c-web-js: www-turbo-static www-runtime ## Check browser input, rende
 	@timeout 30 node --test $(TSTDIR)/test_turbo_input.mjs $(TSTDIR)/test_turbo_native_edit.mjs \
 	  $(TSTDIR)/test_turbo_render.mjs $(TSTDIR)/test_turbo_storage.mjs $(TSTDIR)/test_turbo_settings.mjs \
 	  $(TSTDIR)/test_turbo_cabol_workspace.mjs $(TSTDIR)/test_turbo_cabol_tools.mjs \
-	  $(TSTDIR)/test_turbo_cabol_bundle.mjs $(TSTDIR)/test_turbo_hardening.mjs $(TSTDIR)/test_turbo_chain.mjs
+	  $(TSTDIR)/test_turbo_cabol_bundle.mjs $(TSTDIR)/test_turbo_hardening.mjs $(TSTDIR)/test_turbo_chain.mjs $(TSTDIR)/test_turbo_cardano_contract.mjs
 check-turbo-c-web: www-turbo-single www-turbo-single-debug check-turbo-c-web-native check-turbo-c-web-js ## Verify the real preview in bounded browser sessions (qualification)
 	@set -eu; for suite in ui editing native qualification settings single; do \
 	  printf 'Turbo browser suite: %s\n' "$$suite"; \

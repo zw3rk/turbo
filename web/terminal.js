@@ -14,6 +14,7 @@ import { migrateCabolWorkspace, readMeta, writeMeta, applyMetaBreakpoints, readB
 import { createCabolToolHost, pollToolRequest, compileModel, metricsFor, langOfRequest, templateOfRequest, modeOfRequest, CANON_VESTING_SOURCES, SAMPLE_SOURCES, seedSourceFor, contractSeedNotice } from "./cabol_tools.js?v=20261223.01";
 import { bundleZipFor, downloadBlob, parseBundleZip, readBundleFromHash, slugOf } from "./cabol_bundle.js?v=20261223.01";
 import { signAndSubmitWithKalxas, discoverWallets, connectWalletSession, walletStatusText, disconnectWalletSession, extractTxHex, txHexFromBytes } from "./kalxas_submit.js?v=20261223.01";
+import { buildLockTxForWallet, buildRefScriptTxForWallet, buildSpendScriptTxForWallet, bytesToHex as contractBytesToHex, enterpriseScriptAddress, networkForName, plutusDataFromSpec, plutusScriptTextEnvelope, plutusV3ScriptHash } from "./cardano_contract.js?v=20261223.01";
 
 const screen = document.querySelector("#screen");
 const canvas = document.querySelector("#terminal");
@@ -714,13 +715,33 @@ function closeWalletModal() {
   }
   textarea.focus();
 }
+const CHAIN_TITLES = {
+  wallet: " Chain \u2014 Wallet ",
+  connect: " Chain \u2014 Wallet ",
+  deploy: " Chain \u2014 Deploy Contract ",
+  interact: " Chain \u2014 Interact / Test ",
+  submit: " Chain \u2014 Submit Raw Tx ",
+};
+function setChainTab(tab) {
+  const name = tab === "connect" ? "wallet" : tab;
+  walletPanel?.querySelectorAll("[data-chain-tab]").forEach(b => {
+    b.dataset.active = String(b.dataset.chainTab === name);
+    b.setAttribute("aria-selected", String(b.dataset.chainTab === name));
+  });
+  walletPanel?.querySelectorAll("[data-chain-pane]").forEach(pane => {
+    pane.dataset.visible = String(pane.dataset.chainPane === name);
+  });
+  return name;
+}
 function openWalletModal(mode) {
   if (!walletPanel) return;
+  const tab = setChainTab(mode || "wallet");
   const title = document.querySelector("#wallet-title");
-  if (title) title.textContent = mode === "connect" ? "Chain — Connect Wallet" : "Chain — Submit Transaction";
+  if (title) title.textContent = CHAIN_TITLES[tab] || CHAIN_TITLES.wallet;
   walletPanel.hidden = false;
   renderWalletList();
   syncWalletStatus();
+  if (tab === "deploy" || tab === "interact") void refreshChainCompile();
   const firstChoice = walletPanel.querySelector(".wallet-choice");
   (firstChoice || document.querySelector("#kalxas-network"))?.focus();
 }
@@ -833,6 +854,266 @@ async function submitWalletTx() {
     return { ok: false, text };
   }
 }
+// --- Chain Deploy / Interact (in-app Plutus V3 deploy + on-chain test) ------
+// Opening Deploy/Interact compiles the active editor buffer through the
+// live CABOL browser worker, extracts flatHex, and derives the Plutus V3
+// script hash + enterprise script address for the selected network
+// (web/cardano_contract.js). Deployed UTxOs are remembered in memory and
+// sessionStorage keyed by (network, scriptHash) so Deploy -> Interact
+// pre-fills the script (and reference) UTxO automatically.
+let chainCompiled = null; // {flatHex, scriptHash, source, lang}
+let chainCek = null; // {mem, cpu, verdict, trace}
+const CHAIN_DEPLOYED_KEY = "turbo-chain-deployed-v1";
+const chainDeployed = new Map();
+try {
+  const saved = JSON.parse(sessionStorage.getItem(CHAIN_DEPLOYED_KEY) || "{}");
+  if (saved && typeof saved === "object") for (const [k, v] of Object.entries(saved)) chainDeployed.set(k, v);
+} catch { /* sessionStorage unavailable: in-memory only */ }
+function chainNetworkName() {
+  return document.querySelector("#kalxas-network")?.value || "preprod";
+}
+function chainTransport() {
+  return document.querySelector("#kalxas-transport")?.value || "wallet";
+}
+function rememberDeployed(entry) {
+  const key = `${entry.network}:${entry.scriptHash}`;
+  const list = chainDeployed.get(key) || [];
+  const filtered = list.filter(u => !(u.kind === entry.kind && u.txHash === entry.txHash && u.index === entry.index));
+  filtered.push(entry);
+  chainDeployed.set(key, filtered);
+  try {
+    sessionStorage.setItem(CHAIN_DEPLOYED_KEY, JSON.stringify(Object.fromEntries(chainDeployed)));
+  } catch { /* in-memory copy still applies */ }
+  prefillInteractFromDeployed();
+}
+function prefillInteractFromDeployed() {
+  if (!chainCompiled) return;
+  const list = chainDeployed.get(`${chainNetworkName()}:${chainCompiled.scriptHash}`) || [];
+  const lock = list.find(u => u.kind === "lock");
+  if (lock) {
+    const utxoEl = document.querySelector("#chain-script-utxo");
+    if (utxoEl && !utxoEl.value) utxoEl.value = `${lock.txHash}#${lock.index}`;
+    const loveEl = document.querySelector("#chain-script-lovelace");
+    if (loveEl && lock.lovelace) loveEl.value = String(lock.lovelace);
+    const datumEl = document.querySelector("#chain-spend-datum");
+    if (datumEl && lock.datumHex && (!datumEl.value || datumEl.value === "unit")) datumEl.value = lock.datumHex;
+  }
+  const ref = list.find(u => u.kind === "ref");
+  if (ref) {
+    const refEl = document.querySelector("#chain-ref-utxo");
+    if (refEl && !refEl.value) refEl.value = `${ref.txHash}#${ref.index}`;
+  }
+}
+function activeChainSource() {
+  const mod = session.module;
+  if (!mod?.FS) return { file: null, source: null, error: "editor session not started yet" };
+  let name = null;
+  try {
+    const meta = readMeta();
+    if (meta?.active) name = meta.active.split("/").pop();
+  } catch { /* fall through */ }
+  if (!name) {
+    const names = mod.FS.readdir("/workspace").filter(n => /\.(cabol|pascard|abas|clog|karda|upc|upql|ada|4th|lama|lina|atalk|m)$/.test(n));
+    name = names[0] || null;
+  }
+  if (!name) {
+    // First-open fallback: the seeded example is what the editor shows
+    // before the workspace flush lands in FS; compile that exact source.
+    const seedLang = activeLang === "c" ? "cabol" : activeLang;
+    const seed = seedSourceFor(seedLang, "vesting")?.source || CANON_VESTING_SOURCES?.[seedLang];
+    if (seed) return { file: `vesting${LANG_EXTS[seedLang] || ""}`, source: seed, error: null };
+    return { file: null, source: null, error: "no contract file in /workspace yet" };
+  }
+  try {
+    return { file: name, source: mod.FS.readFile(`/workspace/${name}`, { encoding: "utf8" }), error: null };
+  } catch (error) {
+    return { file: name, source: null, error: error?.message || String(error) };
+  }
+}
+function chainLogBoth(text) {
+  walletLog(text);
+  try { report(text); } catch { /* notice is best-effort */ }
+}
+async function refreshChainCompile() {
+  const bridge = toolHost?.engineBridge;
+  const hashEl = document.querySelector("#chain-script-hash");
+  const addrEl = document.querySelector("#chain-script-address");
+  const flatEl = document.querySelector("#chain-flat-info");
+  if (!bridge) {
+    if (hashEl) hashEl.textContent = "live CABOL engine unavailable (bridge missing)";
+    return null;
+  }
+  const { file, source, error } = activeChainSource();
+  if (!source) {
+    if (hashEl) hashEl.textContent = `cannot compile active buffer: ${error}`;
+    chainLogBoth(`Chain: cannot compile active buffer (${error}).`);
+    return null;
+  }
+  try {
+    const response = await bridge.compile(activeLang === "c" ? "cabol" : activeLang, source, {});
+    if (!response || response.ok === false || typeof response.flatHex !== "string" || !response.flatHex) {
+      const detail = response?.diagnostics?.[0]?.message || response?.error?.message || "engine returned no flatHex";
+      if (hashEl) hashEl.textContent = `compile failed: ${detail}`;
+      chainLogBoth(`Chain: compile of ${file || "active buffer"} failed (${detail}); no flatHex, deploy unavailable.`);
+      chainCompiled = null;
+      return null;
+    }
+    const flatHex = response.flatHex.toLowerCase();
+    const scriptHash = plutusV3ScriptHash(flatHex);
+    const ent = enterpriseScriptAddress(flatHex, chainNetworkName());
+    chainCompiled = { flatHex, scriptHash, source, lang: activeLang, flatBytes: Number(response.flatBytes) || flatHex.length / 2 };
+    chainCek = null;
+    if (hashEl) hashEl.textContent = scriptHash;
+    if (addrEl) addrEl.textContent = ent.address;
+    if (flatEl) flatEl.textContent = `${chainCompiled.flatBytes} bytes flat (${flatHex.length} hex chars) · ${file || activeLang}`;
+    walletLog(`Chain: compiled ${file || "active buffer"} (${activeLang}) — script hash ${scriptHash}, address ${ent.address}.`);
+    prefillInteractFromDeployed();
+    return chainCompiled;
+  } catch (error) {
+    if (hashEl) hashEl.textContent = `compile failed: ${error?.message || String(error)}`;
+    chainLogBoth(`Chain: compile failed (${error?.message || String(error)}); deploy unavailable.`);
+    return null;
+  }
+}
+async function ensureChainWallet() {
+  if (connectedWallet?.api) return connectedWallet;
+  const wallets = discoverWallets(globalThis.cardano);
+  if (!wallets.length) throw new Error("no CIP-30 wallet found (window.cardano). Install/connect a wallet extension first (Chain > Connect Wallet...).");
+  connectedWallet = await connectWalletSession(wallets[0]);
+  syncWalletStatus();
+  renderWalletList();
+  return connectedWallet;
+}
+async function signAndSubmitBuilt(builtTxHex, actionLabel) {
+  const network = chainNetworkName();
+  const wallet = await ensureChainWallet();
+  const result = await signAndSubmitWithKalxas({
+    api: wallet.api, txCborHex: builtTxHex, network,
+    confirm: message => globalThis.confirm(message),
+    submitViaWallet: chainTransport() === "wallet",
+  });
+  if (!result.ok) {
+    const text = `Chain: ${actionLabel} not submitted on ${network}: ${result.error || "submission failed"}`;
+    chainLogBoth(text);
+    return { ok: false, text, result };
+  }
+  const explorer = result.txId ? ` https://kalxas.dev/${network}/tx/${result.txId}` : "";
+  const text = `Chain: ${actionLabel} submitted via ${result.via} on ${network} (tx ${result.txId || "?"}).${explorer}`;
+  chainLogBoth(text);
+  return { ok: true, text, txId: result.txId || null, result };
+}
+function parseUtxoRef(text, what) {
+  const m = /^([0-9a-fA-F]{64})#(\d+)$/.exec(String(text || "").trim());
+  if (!m) throw new Error(`${what} must look like <64-hex txHash>#<index>`);
+  return { txHash: m[1].toLowerCase(), index: Number(m[2]) };
+}
+async function chainDeployLock() {
+  try {
+    const compiled = chainCompiled || await refreshChainCompile();
+    if (!compiled) return { ok: false, text: "Chain: compile the active buffer first (Deploy tab); no flatHex available." };
+    const wallet = await ensureChainWallet();
+    const lockLovelace = BigInt(document.querySelector("#chain-lock-lovelace")?.value || "2000000");
+    const datumSpec = document.querySelector("#chain-datum")?.value || "unit";
+    const inlineDatum = document.querySelector("#chain-inline-datum")?.checked !== false;
+    const datumHex = contractBytesToHex(plutusDataFromSpec(datumSpec));
+    const ent = enterpriseScriptAddress(compiled.flatHex, chainNetworkName());
+    const built = await buildLockTxForWallet(wallet.api, {
+      scriptAddress: ent.address, lockLovelace,
+      datumHex: inlineDatum ? datumHex : null, inlineDatum,
+    });
+    walletLog(`Chain: lock tx built (fee ${built.fee} lovelace, predicted tx ${built.txHash}); signing…`);
+    const submitted = await signAndSubmitBuilt(built.txHex, "Deploy (Lock ADA at script)");
+    if (submitted.ok) {
+      rememberDeployed({
+        txHash: submitted.txId || built.txHash, index: 0, lovelace: String(lockLovelace),
+        datumHex, scriptHash: compiled.scriptHash, network: chainNetworkName(), kind: "lock",
+      });
+    }
+    return submitted;
+  } catch (error) {
+    const text = `Chain: Deploy (Lock ADA) failed: ${error?.message || String(error)}`;
+    chainLogBoth(text);
+    return { ok: false, text };
+  }
+}
+async function chainDeployRef() {
+  try {
+    const compiled = chainCompiled || await refreshChainCompile();
+    if (!compiled) return { ok: false, text: "Chain: compile the active buffer first (Deploy tab); no flatHex available." };
+    const wallet = await ensureChainWallet();
+    const built = await buildRefScriptTxForWallet(wallet.api, { flatHex: compiled.flatHex });
+    walletLog(`Chain: ref-script tx built (fee ${built.fee} lovelace incl. ref fee ${built.refFee}, predicted tx ${built.txHash}); signing…`);
+    const submitted = await signAndSubmitBuilt(built.txHex, "Publish Ref Script (CIP-33)");
+    if (submitted.ok) {
+      rememberDeployed({
+        txHash: submitted.txId || built.refTxHash, index: built.refIndex, lovelace: "0",
+        datumHex: null, scriptHash: compiled.scriptHash, network: chainNetworkName(), kind: "ref",
+      });
+    }
+    return submitted;
+  } catch (error) {
+    const text = `Chain: Publish Ref Script failed: ${error?.message || String(error)}`;
+    chainLogBoth(text);
+    return { ok: false, text };
+  }
+}
+async function chainTestCek() {
+  const verdictEl = document.querySelector("#chain-cek-verdict");
+  try {
+    const compiled = chainCompiled || await refreshChainCompile();
+    const bridge = toolHost?.engineBridge;
+    if (!bridge) throw new Error("live CABOL engine unavailable (bridge missing)");
+    const source = compiled?.source || activeChainSource().source;
+    if (!source) throw new Error("no active contract source to evaluate");
+    const datumHex = contractBytesToHex(plutusDataFromSpec(document.querySelector("#chain-spend-datum")?.value || "unit"));
+    const redeemerHex = contractBytesToHex(plutusDataFromSpec(document.querySelector("#chain-redeemer")?.value || "unit"));
+    const ev = await bridge.eval(activeLang === "c" ? "cabol" : activeLang, source, { datum: datumHex, redeemer: redeemerHex });
+    if (!ev || ev.ok === false) throw new Error(ev?.error?.message || ev?.diagnostics?.[0]?.message || "CEK eval failed");
+    const verdict = String(ev.verdict || "").toLowerCase();
+    const cpu = Number(ev.cpu) || 0, mem = Number(ev.mem) || 0;
+    chainCek = { mem, cpu, verdict, trace: ev.trace ?? null };
+    const label = verdict === "accept" ? "ACCEPT" : verdict === "reject" ? "REJECT" : verdict.toUpperCase() || "UNKNOWN";
+    const text = `CEK ${label} — cpu=${cpu} mem=${mem}${ev.trace ? ` trace=${String(ev.trace).slice(0, 300)}` : ""}`;
+    if (verdictEl) verdictEl.textContent = text;
+    chainLogBoth(`Chain: Test Local CEK ${label} (cpu ${cpu}, mem ${mem}).`);
+    return { ok: verdict === "accept", text, cpu, mem, verdict };
+  } catch (error) {
+    const text = `CEK error: ${error?.message || String(error)}`;
+    if (verdictEl) verdictEl.textContent = text;
+    chainLogBoth(`Chain: Test Local CEK failed: ${error?.message || String(error)}`);
+    return { ok: false, text };
+  }
+}
+async function chainSpend() {
+  try {
+    const compiled = chainCompiled || await refreshChainCompile();
+    const wallet = await ensureChainWallet();
+    const scriptRef = parseUtxoRef(document.querySelector("#chain-script-utxo")?.value, "Script UTxO");
+    const lovelace = BigInt(document.querySelector("#chain-script-lovelace")?.value || "0");
+    const datumHex = contractBytesToHex(plutusDataFromSpec(document.querySelector("#chain-spend-datum")?.value || "unit"));
+    const redeemerHex = contractBytesToHex(plutusDataFromSpec(document.querySelector("#chain-redeemer")?.value || "unit"));
+    const useRef = document.querySelector("#chain-use-ref")?.checked === true;
+    let refInput = null;
+    if (useRef) refInput = parseUtxoRef(document.querySelector("#chain-ref-utxo")?.value, "Ref script UTxO");
+    else if (!compiled) throw new Error("compile the active buffer first (needed for the inline Plutus V3 witness), or tick the CIP-33 reference-input box");
+    const justTested = chainCek && (chainCek.mem > 0 || chainCek.cpu > 0);
+    const exUnits = justTested
+      ? { mem: BigInt(Math.ceil(chainCek.mem * 1.25)) || 200000n, cpu: BigInt(Math.ceil(chainCek.cpu * 1.25)) || 10000000n }
+      : { mem: 200000n, cpu: 10000000n };
+    const dest = document.querySelector("#chain-destination")?.value?.trim() || null;
+    const built = await buildSpendScriptTxForWallet(wallet.api, {
+      scriptUtxo: { ...scriptRef, lovelace, datumHex },
+      flatHex: useRef ? null : compiled.flatHex, refInput,
+      redeemerHex, exUnits, datumHex, destinationAddress: dest,
+    });
+    walletLog(`Chain: spend tx built (fee ${built.fee} lovelace, script_data_hash ${built.scriptDataHash}, predicted tx ${built.txHash}); signing…`);
+    return await signAndSubmitBuilt(built.txHex, "Interact (Spend On-Chain)");
+  } catch (error) {
+    const text = `Chain: Spend On-Chain failed: ${error?.message || String(error)}`;
+    chainLogBoth(text);
+    return { ok: false, text };
+  }
+}
 async function handleChainVerb(verb) {
   if (verb === "chain-status") {
     return { ok: true, text: walletStatusText(connectedWallet) };
@@ -846,6 +1127,14 @@ async function handleChainVerb(verb) {
   }
   if (verb === "chain-submit") {
     openWalletModal("submit");
+    return await new Promise(resolve => { walletWaiter = { verb, resolve }; });
+  }
+  if (verb === "chain-deploy") {
+    openWalletModal("deploy");
+    return await new Promise(resolve => { walletWaiter = { verb, resolve }; });
+  }
+  if (verb === "chain-interact") {
+    openWalletModal("interact");
     return await new Promise(resolve => { walletWaiter = { verb, resolve }; });
   }
   return { ok: false, text: `Chain: unsupported wallet request ${verb}` };
@@ -872,6 +1161,51 @@ document.querySelector("#kalxas-submit")?.addEventListener("click", () => {
     const result = await submitWalletTx();
     resolveWalletWaiter("chain-submit", result);
   })();
+});
+walletPanel?.querySelectorAll("[data-chain-tab]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    setChainTab(btn.dataset.chainTab);
+    const title = document.querySelector("#wallet-title");
+    if (title) title.textContent = CHAIN_TITLES[btn.dataset.chainTab] || CHAIN_TITLES.wallet;
+    if (btn.dataset.chainTab === "deploy" || btn.dataset.chainTab === "interact") void refreshChainCompile();
+  });
+});
+document.querySelector("#kalxas-network")?.addEventListener("change", () => {
+  if (chainCompiled) {
+    const ent = enterpriseScriptAddress(chainCompiled.flatHex, chainNetworkName());
+    const addrEl = document.querySelector("#chain-script-address");
+    if (addrEl) addrEl.textContent = ent.address;
+    prefillInteractFromDeployed();
+  }
+});
+document.querySelector("#chain-compile")?.addEventListener("click", () => { void refreshChainCompile(); });
+document.querySelector("#chain-copy-plutus")?.addEventListener("click", () => {
+  void (async () => {
+    const compiled = chainCompiled || await refreshChainCompile();
+    if (!compiled) { walletLog("Chain: compile first — no .plutus to copy."); return; }
+    const text = JSON.stringify(plutusScriptTextEnvelope(compiled.flatHex), null, 2);
+    try { await navigator.clipboard.writeText(text); walletLog("Chain: .plutus TextEnvelope copied to clipboard."); }
+    catch { walletLog(`Chain: clipboard unavailable; .plutus: ${text.slice(0, 200)}…`); }
+  })();
+});
+document.querySelector("#chain-download-plutus")?.addEventListener("click", () => {
+  void (async () => {
+    const compiled = chainCompiled || await refreshChainCompile();
+    if (!compiled) { walletLog("Chain: compile first — no .plutus to download."); return; }
+    const text = JSON.stringify(plutusScriptTextEnvelope(compiled.flatHex), null, 2);
+    downloadBlob("contract.plutus", new TextEncoder().encode(text), "application/json");
+    walletLog(`Chain: downloaded contract.plutus (script hash ${compiled.scriptHash}).`);
+  })();
+});
+document.querySelector("#chain-lock-deploy")?.addEventListener("click", () => {
+  void (async () => { const r = await chainDeployLock(); resolveWalletWaiter("chain-deploy", r); })();
+});
+document.querySelector("#chain-ref-deploy")?.addEventListener("click", () => {
+  void (async () => { const r = await chainDeployRef(); resolveWalletWaiter("chain-deploy", r); })();
+});
+document.querySelector("#chain-test-cek")?.addEventListener("click", () => { void chainTestCek(); });
+document.querySelector("#chain-spend")?.addEventListener("click", () => {
+  void (async () => { const r = await chainSpend(); resolveWalletWaiter("chain-interact", r); })();
 });
 document.querySelector("#kalxas-tx-file")?.addEventListener("change", event => {
   void (async () => {

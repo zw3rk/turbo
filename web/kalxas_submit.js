@@ -302,17 +302,34 @@ export function mergeWitnessSetIntoTx(unsignedTxBytes, witnessSetBytes) {
     if (!signed.items[1] || signed.items[1].major !== 5) {
       throw new Error("kalxas submit: signed transaction witness_set (element 1) must be a CBOR map");
     }
+    // Normalize a legacy 3-element array to the Conway 4-element
+    // [body, witness_set, is_valid, aux=null] form (some Ogmios
+    // endpoints reject the 3-element form outright).
+    if (signed.items.length === 3) return concatBytes([Uint8Array.of(0x84), signedBytes.slice(1), Uint8Array.of(0xf6)]);
     return signedBytes.slice();
   }
   // Standard CIP-30: a transaction_witness_set map.
   if (signed.major !== 5 || signed.indefinite || !signed.pairs) {
     throw new Error("kalxas submit: wallet signTx result is neither a transaction_witness_set map nor a full signed transaction array");
   }
-  const entries = new Map(); // keyRawHex -> {keyRaw, valueRaw}
+  // A witness-set value that is a plain definite array, or a
+  // tag-258 set wrapping one, both merge as element lists; the
+  // merged value keeps tag 258 when either side used it.
+  const asArrayItems = (node) => {
+    if (!node || node.indefinite) return null;
+    if (node.major === 4) return { items: node.items, tagged: false, tagArg: null };
+    if (node.major === 6 && node.items && node.items.length === 1 &&
+        node.items[0].major === 4 && !node.items[0].indefinite) {
+      return { items: node.items[0].items, tagged: true, tagArg: node.arg };
+    }
+    return null;
+  };
+  const keyArgOf = (node) => (typeof node.arg === "bigint" ? Number(node.arg) : node.arg);
+  const entries = new Map(); // keyRawHex -> {keyRaw, valueRaw, keyArg}
   for (const [k, v] of unsignedWs.pairs) {
     const id = keyId(txBytes, k);
     if (entries.has(id)) throw new Error("kalxas submit: duplicate key in unsigned transaction witness_set");
-    entries.set(id, { keyRaw: rawOf(txBytes, k), valueRaw: rawOf(txBytes, v), valueNode: v, valueBytes: txBytes });
+    entries.set(id, { keyRaw: rawOf(txBytes, k), valueRaw: rawOf(txBytes, v), valueNode: v, valueBytes: txBytes, keyArg: keyArgOf(k) });
   }
   for (const [k, v] of signed.pairs) {
     if (k.major !== 0 || k.indefinite) {
@@ -321,26 +338,38 @@ export function mergeWitnessSetIntoTx(unsignedTxBytes, witnessSetBytes) {
     const id = keyId(signedBytes, k);
     const existing = entries.get(id);
     if (!existing) {
-      entries.set(id, { keyRaw: rawOf(signedBytes, k), valueRaw: rawOf(signedBytes, v), valueNode: v, valueBytes: signedBytes });
+      entries.set(id, { keyRaw: rawOf(signedBytes, k), valueRaw: rawOf(signedBytes, v), valueNode: v, valueBytes: signedBytes, keyArg: keyArgOf(k) });
       continue;
     }
-    // Both sides arrays (e.g. key 0 vkey witnesses): concatenate elements.
-    if (existing.valueNode.major === 4 && !existing.valueNode.indefinite &&
-        v.major === 4 && !v.indefinite) {
-      const parts = [encodeCborHeader(4, existing.valueNode.items.length + v.items.length)];
-      for (const item of existing.valueNode.items) parts.push(rawOf(existing.valueBytes, item));
-      for (const item of v.items) parts.push(rawOf(signedBytes, item));
+    // Both sides arrays/sets (e.g. key 0 vkey witnesses): concatenate
+    // elements, preserving existing entries (redeemers/scripts under
+    // keys 5/7 are never wallet-returned, so they pass through).
+    const a = asArrayItems(existing.valueNode);
+    const b = asArrayItems(v);
+    if (a && b) {
+      const parts = [];
+      if (a.tagged || b.tagged) parts.push(encodeCborHeader(6, (a.tagged ? a.tagArg : b.tagArg) ?? 258));
+      parts.push(encodeCborHeader(4, a.items.length + b.items.length));
+      for (const item of a.items) parts.push(rawOf(existing.valueBytes, item));
+      for (const item of b.items) parts.push(rawOf(signedBytes, item));
       const merged = concatBytes(parts);
-      entries.set(id, { keyRaw: existing.keyRaw, valueRaw: merged, valueNode: null, valueBytes: merged });
+      entries.set(id, { keyRaw: existing.keyRaw, valueRaw: merged, valueNode: null, valueBytes: merged, keyArg: existing.keyArg });
       continue;
     }
     throw new Error(`kalxas submit: duplicate witness_set key ${String(k.arg)} with non-array values; refusing to merge`);
   }
-  const wsParts = [encodeCborHeader(5, entries.size)];
-  for (const e of entries.values()) wsParts.push(e.keyRaw, e.valueRaw);
+  // Canonical witness-set key order (0 vkeys, 4 datums, 5 redeemers,
+  // 7 scripts, ...), regardless of merge side.
+  const sorted = Array.from(entries.values()).sort((x, y) => x.keyArg - y.keyArg);
+  const wsParts = [encodeCborHeader(5, sorted.length)];
+  for (const e of sorted) wsParts.push(e.keyRaw, e.valueRaw);
   const mergedWs = concatBytes(wsParts);
-  const txParts = [encodeCborHeader(4, tx.items.length), rawOf(txBytes, tx.items[0]), mergedWs];
+  // Emit the Conway 4-element form: a legacy 3-element unsigned tx
+  // gains the trailing aux=null element.
+  const outLen = Math.max(4, tx.items.length);
+  const txParts = [encodeCborHeader(4, outLen), rawOf(txBytes, tx.items[0]), mergedWs];
   for (let i = 2; i < tx.items.length; i++) txParts.push(rawOf(txBytes, tx.items[i]));
+  if (tx.items.length === 3) txParts.push(Uint8Array.of(0xf6));
   return concatBytes(txParts);
 }
 
@@ -411,8 +440,17 @@ async function acceptedTxIdFromResponse(response) {
   let ctype = "";
   try { ctype = String(response?.headers?.get?.("content-type") || "").toLowerCase(); } catch { ctype = ""; }
   if (ctype.includes("text/plain") || ctype.includes("text/html")) {
-    let snippet = "";
-    try { if (typeof response.text === "function") snippet = String(await response.text()).trim().slice(0, 160); } catch { /* ignore */ }
+    let body = "";
+    try { if (typeof response.text === "function") body = String(await response.text()).trim(); } catch { /* ignore */ }
+    // A plain-text endpoint is acceptable ONLY when the whole body is a
+    // valid 64-hex tx hash (bare or as a JSON string/object). The
+    // catch-all banner ("...use /api/v1/...") fails closed below.
+    if (TX_ID_RE.test(body)) return { ok: true, txId: body };
+    try {
+      const txId = txIdFromJsonValue(JSON.parse(body));
+      if (txId) return { ok: true, txId };
+    } catch { /* not JSON: fall through to rejection */ }
+    const snippet = body.slice(0, 160);
     return { ok: false, ctype, snippet,
       error: `kalxas submit endpoint did not accept transaction (returned unexpected ${ctype.includes("text/html") ? "text/html" : "text/plain"}${snippet ? ` banner: ${JSON.stringify(snippet)}` : ""} — /api/v0/tx/submit not deployed on this host); nothing was submitted` };
   }

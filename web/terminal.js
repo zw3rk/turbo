@@ -924,9 +924,12 @@ async function chainSpend(p, network, transport) {
   if (useRef) refInput = parseUtxoRef(p.ref_utxo, "Ref script UTxO");
   else if (!compiled) throw new Error("compile the active buffer first (needed for the inline Plutus V3 witness), or tick the CIP-33 reference-input box");
   const justTested = chainCek && (chainCek.mem > 0 || chainCek.cpu > 0);
-  const exUnits = justTested
+  const exUnits = justTested && chainCek.verdict === "accept"
     ? { mem: BigInt(Math.ceil(chainCek.mem * 1.25)) || 200000n, cpu: BigInt(Math.ceil(chainCek.cpu * 1.25)) || 10000000n }
-    : { mem: 200000n, cpu: 10000000n };
+    : {
+        mem: BigInt(Math.max(200000, justTested ? Math.ceil(chainCek.mem * 1.5) : 0)),
+        cpu: BigInt(Math.max(10000000, justTested ? Math.ceil(chainCek.cpu * 1.5) : 0)),
+      };
   let validityStart = null, ttl = null;
   const slots = String(p.slots || "").trim();
   if (slots) {
@@ -949,7 +952,7 @@ async function chainSpend(p, network, transport) {
   const built = await buildSpendScriptTxForWallet(wallet.api, {
     scriptUtxo: { ...scriptRef, lovelace, datumHex },
     flatHex: useRef ? null : compiled.flatHex, refInput,
-    redeemerHex, exUnits, datumHex, destinationAddress: dest,
+    redeemerHex, exUnits, datumHex, inlineDatum: p.inline_datum !== "0", destinationAddress: dest,
     validityStart, ttl, requiredSigners,
   });
   const submitted = await signAndSubmitBuiltTx(built.txHex, "Interact (Spend On-Chain)", network, transport);

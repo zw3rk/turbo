@@ -213,7 +213,7 @@ try {
   const calls = await page.evaluate(() => window.__chainCalls);
   check("signTx called with partialSign=true", calls.signTx.length === 1 && calls.signTx[0].partial === true);
   check("submitTx received witness-merged tx",
-    calls.submitTx.length === 1 && calls.submitTx[0].startsWith("83" + "42dead" + "a1" + "00"));
+    calls.submitTx.length === 1 && calls.submitTx[0].startsWith("84" + "42dead" + "a1" + "00") && calls.submitTx[0].endsWith("f4f6"));
   const statusText = await page.evaluate(() => window.__turboPreview.chain.status());
   check("wallet still connected after submit", /connected Eternl/.test(statusText));
 

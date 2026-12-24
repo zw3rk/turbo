@@ -21,7 +21,7 @@ import { createCabolToolHost, pollToolRequest, readCString } from "../www/turbo/
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const VALID_TXID = "cd".repeat(32);
 const VKEY_WITNESS = "82" + "581c" + "aa".repeat(28) + "5840" + "bb".repeat(64);
-const CIP_UNSIGNED = "83" + "42dead" + "a0" + "f4";
+const CIP_UNSIGNED = "84" + "42dead" + "a0" + "f5f6";
 const CIP_WS_MAP = "a1" + "00" + "81" + VKEY_WITNESS;
 const hexOf = bytes => Array.from(bytes).map(b => b.toString(16).padStart(2, "0")).join("");
 
@@ -108,7 +108,7 @@ test("chain submit via wallet api.submitTx: signTx + witness merge + submitTx", 
   assert.equal(api.calls.signTx[0].partial, true);
   // Wallet received merged bytes: body preserved, witness spliced in.
   const submitted = api.calls.submitTx[0];
-  assert.equal(submitted, "83" + "42dead" + CIP_WS_MAP + "f4");
+  assert.equal(submitted, "84" + "42dead" + CIP_WS_MAP + "f5f6");
   assert.equal(hexOf(mergeWitnessSetIntoTx(CIP_UNSIGNED, CIP_WS_MAP)), submitted);
 });
 
@@ -131,7 +131,71 @@ test("chain submit via Kalxas REST: posts merged CBOR to allowlisted host", asyn
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(result.via, "kalxas");
   assert.equal(calls[0].url, "https://musashi.kalxas.rest/api/v0/tx/submit");
-  assert.equal(hexOf(calls[0].init.body), "83" + "42dead" + CIP_WS_MAP + "f4");
+  assert.equal(hexOf(calls[0].init.body), "84" + "42dead" + CIP_WS_MAP + "f5f6");
+});
+
+test("chain witness merge: 3-element tx upgraded to Conway 4-element, keys sorted, sets preserved", () => {
+  // Legacy 3-element unsigned tx merges into a 4-element Conway tx.
+  const legacy = "83" + "42dead" + "a0" + "f4";
+  assert.equal(hexOf(mergeWitnessSetIntoTx(legacy, CIP_WS_MAP)), "84" + "42dead" + CIP_WS_MAP + "f4f6");
+  // Full signed-tx array (3-element) with identical body is upgraded too.
+  const full3 = "83" + "42dead" + CIP_WS_MAP + "f4";
+  assert.equal(hexOf(mergeWitnessSetIntoTx(legacy, full3)), "84" + "42dead" + CIP_WS_MAP + "f4f6");
+  // Spend witness set {5: redeemers, 7: scripts} + wallet {0: vkeys}
+  // merge without clobbering, canonical key order 0,5,7.
+  const spendUnsigned = "84" + "42dead" + "a2" + "05" + "a0" + "07" + "a0" + "f5f6";
+  assert.equal(
+    hexOf(mergeWitnessSetIntoTx(spendUnsigned, CIP_WS_MAP)),
+    "84" + "42dead" + "a3" + "00" + "81" + VKEY_WITNESS + "05" + "a0" + "07" + "a0" + "f5f6");
+  // Tag-258 set on the unsigned side merges with a plain-array wallet
+  // set under the same key, preserving the tag-258 encoding.
+  const taggedUnsigned = "84" + "42dead" + "a1" + "00" + "d90102" + "81" + VKEY_WITNESS + "f5f6";
+  assert.equal(
+    hexOf(mergeWitnessSetIntoTx(taggedUnsigned, CIP_WS_MAP)),
+    "84" + "42dead" + "a1" + "00" + "d90102" + "82" + VKEY_WITNESS + VKEY_WITNESS + "f5f6");
+});
+
+test("chain Kalxas 2xx banner (text/plain catch-all) fails closed, plain 64-hex accepted", async () => {
+  const banner = {
+    status: 200,
+    headers: { get: () => "text/plain; charset=utf-8" },
+    text: async () => "preview.kalxas.rest — Cardanoscan-compatible Kalxas API; use /api/v1/...",
+    json: async () => { throw new Error("not json"); },
+  };
+  const rejected = await signAndSubmitWithKalxas({
+    api: mockApi({ networkId: 0, magic: 2 }), txCborHex: CIP_UNSIGNED,
+    network: "preview", fetchImpl: async () => banner, confirm: () => true,
+  });
+  assert.equal(rejected.ok, false, JSON.stringify(rejected));
+  assert.match(rejected.error, /did not accept transaction/);
+  assert.match(rejected.error, /nothing was submitted/);
+  // Plain 64-hex body (bare or JSON string) IS a valid acceptance.
+  for (const body of [VALID_TXID, JSON.stringify(VALID_TXID)]) {
+    const ok = await signAndSubmitWithKalxas({
+      api: mockApi({ networkId: 0, magic: 2 }), txCborHex: CIP_UNSIGNED,
+      network: "preview", confirm: () => true,
+      fetchImpl: async () => ({
+        status: 200,
+        headers: { get: () => "text/plain; charset=utf-8" },
+        text: async () => body,
+        json: async () => { throw new Error("not json"); },
+      }),
+    });
+    assert.equal(ok.ok, true, JSON.stringify(ok));
+    assert.equal(ok.txId, VALID_TXID);
+  }
+  // JSON 200 with no txId field also fails closed.
+  const noId = await signAndSubmitWithKalxas({
+    api: mockApi({ networkId: 0, magic: 2 }), txCborHex: CIP_UNSIGNED,
+    network: "preview", confirm: () => true,
+    fetchImpl: async () => ({
+      status: 200,
+      headers: { get: () => "application/json" },
+      text: async () => JSON.stringify({ status: "ok" }),
+      json: async () => ({ status: "ok" }),
+    }),
+  });
+  assert.equal(noId.ok, false, JSON.stringify(noId));
 });
 
 test("chain mainnet guardrail: second REAL ADA confirmation required", async () => {

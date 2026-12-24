@@ -8,9 +8,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  bech32Decode, bech32Encode, blake2b, blake2b224, blake2b256, buildLockTx,
-  buildRefScriptTx, buildSpendScriptTx, bytesToAddress, bytesToHex,
-  cborDecodeWhole, computeScriptDataHash, decodeUtxo, doubleCborHex,
+  PLUTUS_V3_COST_MODEL, bech32Decode, bech32Encode, blake2b, blake2b224, blake2b256, buildLockTx,
+  buildRefScriptTx, buildSpendScriptTx, bytesToAddress, bytesToHex, cborArrayHeader,
+  cborBytes, cborDecodeWhole, cborInt, cborMapHeader, cborTag, cborUint,
+  computeScriptDataHash, concatBytes, decodeUtxo, doubleCborHex,
   enterpriseScriptAddress, hexToBytes, plutusDataFromSpec, plutusV3ScriptHash,
   singleCborScript,
 } from "../web/cardano_contract.js";
@@ -46,7 +47,7 @@ test("bech32: BIP-173 roundtrip, checksum and case rules", () => {
 });
 
 test("plutus V3 script hash + enterprise address + double CBOR envelope", () => {
-  // blake2b_224(0x03 || cborBytes(flat)) cross-checked with hashlib.
+  // Conway / Cardano ledger: blake2b_224(0x03 || singleCborScript(flat)).
   assert.equal(plutusV3ScriptHash("deadbeef"), "27fc2855aab1932a857eb6007ee61f6ea1eaa5e5a4191b57e3819ebb");
   assert.equal(hex(singleCborScript("deadbeef")), "44deadbeef");
   assert.equal(doubleCborHex("deadbeef"), "4544deadbeef");
@@ -72,7 +73,7 @@ test("plutus data: unit/int/bytes/constr/JSON/raw CBOR", () => {
   assert.throws(() => plutusDataFromSpec("zz"), /unrecognised/);
 });
 
-function utxoFixture(txHash, index, lovelace, { assets = null, mapForm = false } = {}) {
+function utxoFixture(txHash, index, lovelace, { assets = null, mapForm = false, datumOptionHex = null } = {}) {
   const value = assets ? [lovelace, assets] : lovelace;
   const addr = walletAddrBytes;
   const output = mapForm
@@ -110,9 +111,11 @@ function utxoFixture(txHash, index, lovelace, { assets = null, mapForm = false }
   parts.push(0x82);
   parts.push(0x82, ...encBytes(hexToBytes(txHash)), ...encInt(BigInt(index)));
   if (mapForm) {
-    parts.push(0xa2, 0x00, ...encBytes(addr), 0x01, ...encValue(lovelace, assets));
+    parts.push(datumOptionHex ? 0xa3 : 0xa2, 0x00, ...encBytes(addr), 0x01, ...encValue(lovelace, assets));
+    if (datumOptionHex) parts.push(0x02, ...Array.from(hexToBytes(datumOptionHex)));
   } else {
-    parts.push(0x82, ...encBytes(addr), ...encValue(lovelace, assets));
+    parts.push(datumOptionHex ? 0x83 : 0x82, ...encBytes(addr), ...encValue(lovelace, assets));
+    if (datumOptionHex) parts.push(...Array.from(hexToBytes(datumOptionHex)));
   }
   return parts.map(b => b.toString(16).padStart(2, "0")).join("");
 }
@@ -129,6 +132,21 @@ test("CIP-30 UTxO decode: Shelley array, Conway map, multi-asset", () => {
   assert.equal(multi.assets.length, 1);
   assert.equal(multi.assets[0].amount, 5n);
   assert.throws(() => decodeUtxo("00"), /UTxO/);
+  // Conway datum_option: [1, #6.24(bytes .cbor datum)] (inline) and
+  // [0, hash32] (hash), in map form and legacy array form.
+  const inlineOpt = "8201" + "d818" + "43" + "d87980";
+  const hash32 = "22".repeat(32);
+  const hashOpt = "8200" + "5820" + hash32;
+  const inl = decodeUtxo(utxoFixture(HASH_AA, 0, 5000000n, { mapForm: true, datumOptionHex: inlineOpt }));
+  assert.equal(inl.datumHex, "d87980");
+  assert.equal(inl.datumHash, null);
+  const hsh = decodeUtxo(utxoFixture(HASH_AA, 0, 5000000n, { mapForm: true, datumOptionHex: hashOpt }));
+  assert.equal(hsh.datumHex, null);
+  assert.equal(hsh.datumHash, hash32);
+  const inlArr = decodeUtxo(utxoFixture(HASH_AA, 0, 5000000n, { datumOptionHex: inlineOpt }));
+  assert.equal(inlArr.datumHex, "d87980");
+  const hshArr = decodeUtxo(utxoFixture(HASH_AA, 0, 5000000n, { datumOptionHex: hashOpt }));
+  assert.equal(hshArr.datumHash, hash32);
 });
 
 const walletUtxos = [
@@ -148,8 +166,11 @@ test("buildLockTx: canonical inputs, inline datum, fee convergence, balance", ()
   });
   assert.match(built.txHash, /^[0-9a-f]{64}$/);
   assert.ok(built.fee > 155381n);
+  assert.ok(built.txHex.startsWith("84"), "Conway tx must be a 4-element array");
   const tx = cborDecodeWhole(built.txHex);
-  assert.ok(Array.isArray(tx) && tx.length === 3);
+  assert.ok(Array.isArray(tx) && tx.length === 4);
+  assert.equal(tx[2], true);
+  assert.equal(tx[3], null);
   const body = tx[0];
   assert.ok(body instanceof Map);
   const inputs = body.get(0n).value;
@@ -162,12 +183,44 @@ test("buildLockTx: canonical inputs, inline datum, fee convergence, balance", ()
   assert.ok(lockOut instanceof Map);
   assert.equal(lockOut.get(1n), 2000000n);
   const datum = lockOut.get(2n);
-  assert.equal(datum.tag, 24);
-  assert.equal(bytesToHex(datum.value), "d87980");
+  assert.ok(Array.isArray(datum) && datum.length === 2, "datum_option must be [1, tag24(bytes)]");
+  assert.equal(datum[0], 1n);
+  assert.equal(datum[1].tag, 24);
+  assert.equal(bytesToHex(datum[1].value), "d87980");
   // Balance: selected inputs = lock + change + fee
   const inSum = lockWallet.reduce((s, u) => s + u.lovelace, 0n);
   assert.equal(inSum, 2000000n + built.changeLovelace + built.fee);
   assert.throws(() => buildLockTx({ walletUtxos, changeAddress, scriptAddress: script.address, lockLovelace: 1000n }), /below minUTxO/);
+  // Non-inline lock: datum_option = [0, blake2b_256(datumCbor)].
+  const hashed = buildLockTx({
+    walletUtxos: lockWallet, changeAddress, scriptAddress: script.address,
+    lockLovelace: 2000000n, datumHex: "unit", inlineDatum: false,
+  });
+  const htx = cborDecodeWhole(hashed.txHex);
+  const hdatum = htx[0].get(1n)[0].get(2n);
+  assert.ok(Array.isArray(hdatum) && hdatum.length === 2);
+  assert.equal(hdatum[0], 0n);
+  assert.equal(bytesToHex(hdatum[1]), bytesToHex(blake2b256(hexToBytes("d87980"))));
+});
+
+test("computeScriptDataHash: V3 language key 2, empty datums omitted (Conway)", () => {
+  const exUnits = { mem: 100000n, cpu: 2000000n };
+  // Independent Conway preimage: redeemers || languages{2: costModel}
+  // with NO datums member when the tx witness set carries no datums.
+  const redeemerCbor = concatBytes([
+    cborMapHeader(1),
+    concatBytes([cborArrayHeader(2), cborInt(0n), cborUint(1n)]),
+    concatBytes([cborArrayHeader(2), plutusDataFromSpec("unit"), concatBytes([cborArrayHeader(2), cborUint(exUnits.mem), cborUint(exUnits.cpu)])]),
+  ]);
+  const languagesCbor = concatBytes([cborMapHeader(1), cborInt(2n),
+    concatBytes([cborArrayHeader(PLUTUS_V3_COST_MODEL.length), ...PLUTUS_V3_COST_MODEL.map(n => cborInt(BigInt(n)))])]);
+  const expectedNoDatum = bytesToHex(blake2b256(concatBytes([redeemerCbor, languagesCbor])));
+  assert.equal(computeScriptDataHash({ redeemerDataHex: "unit", redeemerIndex: 1, exUnits, datumHexes: [] }), expectedNoDatum);
+  // With a witness-set datum the set (tag 258) joins the preimage.
+  const datumsCbor = cborTag(258, concatBytes([cborArrayHeader(1), plutusDataFromSpec("d87980")]));
+  const expectedDatum = bytesToHex(blake2b256(concatBytes([redeemerCbor, datumsCbor, languagesCbor])));
+  assert.equal(computeScriptDataHash({ redeemerDataHex: "unit", redeemerIndex: 1, exUnits, datumHexes: ["d87980"] }), expectedDatum);
+  assert.notEqual(expectedNoDatum, expectedDatum);
 });
 
 test("buildRefScriptTx: script_ref tag24([3, script]), minUTxO, predicted hash", () => {
@@ -180,7 +233,10 @@ test("buildRefScriptTx: script_ref tag24([3, script]), minUTxO, predicted hash",
   assert.equal(sref.tag, 24);
   const inner = cborDecodeWhole(sref.value);
   assert.equal(inner[0], 3n);
-  assert.equal(bytesToHex(inner[1]), flatHex);
+  // plutus_v3_script in script_ref is double-CBOR so ledger unwraps outer bytes
+  // to singleCborScript(flatHex) and hashes blake2b_224(0x03 || single).
+  assert.equal(bytesToHex(inner[1]), bytesToHex(singleCborScript(flatHex)));
+  assert.equal(bytesToHex(blake2b224(concatBytes([Uint8Array.of(0x03), inner[1]]))), plutusV3ScriptHash(flatHex));
   assert.equal(built.refTxHash, built.txHash);
   assert.ok(built.refFee > 0n);
 });
@@ -199,9 +255,15 @@ test("buildSpendScriptTx: redeemer index, script_data_hash, collateral, balance"
   const redIdx = inputs.findIndex(i => bytesToHex(i[0]) === HASH_CC);
   assert.equal(built.scriptIndex, redIdx);
   assert.equal(body.get(11n).length, 32);
-  const expectHash = computeScriptDataHash({ redeemerDataHex: "unit", redeemerIndex: redIdx, exUnits: { mem: 100000n, cpu: 2000000n }, datumHexes: ["d87980"] });
+  // Inline-datum script UTxO: datum stays out of witness_set[4] and
+  // out of the script_data_hash preimage.
+  const expectHash = computeScriptDataHash({ redeemerDataHex: "unit", redeemerIndex: redIdx, exUnits: { mem: 100000n, cpu: 2000000n }, datumHexes: [] });
   assert.equal(bytesToHex(body.get(11n)), expectHash);
   assert.equal(built.scriptDataHash, expectHash);
+  assert.equal(tx.length, 4);
+  assert.equal(tx[2], true);
+  assert.equal(tx[3], null);
+  assert.ok(!tx[1].has(4n), "inline datum must not be duplicated into witness_set[4]");
   // Collateral return (16) + total collateral (17) = collateral input
   assert.equal(built.totalCollateral + built.collateralReturn, 5000000n);
   assert.equal(built.totalCollateral, (built.fee * 150n + 99n) / 100n);
@@ -212,6 +274,10 @@ test("buildSpendScriptTx: redeemer index, script_data_hash, collateral, balance"
   assert.ok(ws instanceof Map);
   assert.ok(ws.has(5n));
   assert.ok(ws.has(7n));
+  const v3Set = ws.get(7n);
+  assert.equal(v3Set.tag, 258);
+  assert.equal(bytesToHex(v3Set.value[0]), bytesToHex(singleCborScript(flatHex)));
+  assert.equal(bytesToHex(blake2b224(concatBytes([Uint8Array.of(0x03), v3Set.value[0]]))), plutusV3ScriptHash(flatHex));
   const reds = ws.get(5n);
   const redKey = Array.from(reds.keys())[0];
   assert.equal(Number(redKey[1]), redIdx);
@@ -236,7 +302,52 @@ test("buildSpendScriptTx via CIP-33 reference input omits inline witness", () =>
   const body = tx[0];
   assert.equal(body.get(3n), 123456n);
   assert.equal(body.get(8n), 100n);
-  assert.equal(body.get(14n).length, 1);
+  assert.equal(body.get(14n).tag, 258);
+  assert.equal(body.get(14n).value.length, 1);
   assert.equal(body.get(18n).value.length, 1);
   assert.ok(!tx[1].has(7n));
+});
+
+test("buildSpendScriptTx: non-inline datum goes to witness_set[4] + hash; signer set tag 258", () => {
+  const scriptUtxo = { txHash: HASH_CC, index: 0, lovelace: 2000000n, datumHash: bytesToHex(blake2b256(hexToBytes("d87980"))) };
+  const built = buildSpendScriptTx({
+    scriptUtxo, walletUtxos, collateralUtxos: [{ txHash: "dd".repeat(32), index: 0, lovelace: 5000000n, assets: [] }],
+    changeAddress, flatHex, redeemerHex: "unit", datumHex: "d87980", inlineDatum: false,
+    exUnits: { mem: 100000n, cpu: 2000000n },
+    requiredSigners: [new Uint8Array(28).fill(9), new Uint8Array(28).fill(3)],
+  });
+  const tx = cborDecodeWhole(built.txHex);
+  const wsDatums = tx[1].get(4n);
+  assert.equal(wsDatums.tag, 258);
+  assert.equal(wsDatums.value.length, 1);
+  assert.equal(wsDatums.value[0].tag, 121);
+  assert.deepEqual(wsDatums.value[0].value, []);
+  const expectHash = computeScriptDataHash({ redeemerDataHex: "unit", redeemerIndex: built.scriptIndex, exUnits: { mem: 100000n, cpu: 2000000n }, datumHexes: ["d87980"] });
+  assert.equal(built.scriptDataHash, expectHash);
+  const signers = tx[0].get(14n);
+  assert.equal(signers.tag, 258, "required_signers is a Conway set (tag 258)");
+  assert.equal(signers.value.length, 2);
+  // Mismatched datum vs on-chain datum hash fails closed.
+  assert.throws(() => buildSpendScriptTx({
+    scriptUtxo, walletUtxos, collateralUtxos: [{ txHash: "dd".repeat(32), index: 0, lovelace: 5000000n, assets: [] }],
+    changeAddress, flatHex, redeemerHex: "unit", datumHex: "42", inlineDatum: false,
+    exUnits: { mem: 100000n, cpu: 2000000n },
+  }), /datum hash mismatch/);
+});
+
+test("buildSpendScriptTx: collateral return below minUTxO is omitted, all collateral taken", () => {
+  const scriptUtxo = { txHash: HASH_CC, index: 0, lovelace: 2000000n, datumHex: "d87980" };
+  const built = buildSpendScriptTx({
+    scriptUtxo, walletUtxos, collateralUtxos: [{ txHash: "dd".repeat(32), index: 0, lovelace: 600000n, assets: [] }],
+    changeAddress, flatHex, redeemerHex: "unit", exUnits: { mem: 100000n, cpu: 2000000n },
+  });
+  const tx = cborDecodeWhole(built.txHex);
+  assert.ok(!tx[0].has(16n), "under-minUTxO collateral_return must not be emitted");
+  assert.equal(tx[0].get(17n), 600000n);
+  assert.equal(built.totalCollateral + built.collateralReturn, 600000n);
+  assert.equal(built.collateralReturn, 0n);
+  // Fee must cover the final signed size: a VKey witness adds ~103 bytes.
+  const unsignedBytes = built.txHex.length / 2;
+  const signedMinFee = 155381n + 44n * (BigInt(unsignedBytes + 103) + 16n) + built.exFee;
+  assert.ok(built.fee >= signedMinFee, `fee ${built.fee} < signed-min ${signedMinFee}`);
 });

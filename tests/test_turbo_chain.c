@@ -61,6 +61,35 @@ static void pure_helpers_(void) {
     assert(!sample_chain_parse_skey_text_("{not json", 9u, type, sizeof type));
     assert(!sample_chain_parse_skey_text_(NULL, 0u, type, sizeof type));
   }
+  /* Standard cardano-cli envelopes: CBOR-wrapped key hex lengths
+   * 68 (5820+32B seed), 132 (5840+64B), 260 (5880+128B) accepted;
+   * wrong CBOR prefix at those lengths still rejected elsewhere. */
+  {
+    char wrapped[800];
+    int n = snprintf(wrapped, sizeof wrapped,
+                     "{\"type\":\"PaymentSigningKeyShelley_ed25519\","
+                     "\"description\":\"\",\"cborHex\":\"5820%.64s\"}",
+                     kSkeyHex);
+    assert(n > 0 && (size_t)n < sizeof wrapped);
+    assert(sample_chain_parse_skey_text_(wrapped, strlen(wrapped), type,
+                                         sizeof type));
+    assert(!strcmp(type, "PaymentSigningKeyShelley_ed25519"));
+    n = snprintf(wrapped, sizeof wrapped,
+                 "{\"type\":\"PaymentSigningKeyShelley_ed25519\","
+                 "\"cborHex\":\"5840%s\"}",
+                 kSkeyHex);
+    assert(n > 0 && (size_t)n < sizeof wrapped);
+    assert(sample_chain_parse_skey_text_(wrapped, strlen(wrapped), type,
+                                         sizeof type));
+    n = snprintf(wrapped, sizeof wrapped,
+                 "{\"type\":\"PaymentExtendedSigningKeyShelley_"
+                 "ed25519_bip32\",\"cborHex\":\"5880%s%s\"}",
+                 kSkeyHex, kSkeyHex);
+    assert(n > 0 && (size_t)n < sizeof wrapped);
+    assert(sample_chain_parse_skey_text_(wrapped, strlen(wrapped), type,
+                                         sizeof type));
+    assert(!strcmp(type, "PaymentExtendedSigningKeyShelley_ed25519_bip32"));
+  }
   /* Extended bip32 key (256 hex) accepted. */
   {
     char ext[800];

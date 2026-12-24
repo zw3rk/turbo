@@ -220,8 +220,12 @@ static SAMPLE_CHAIN_UNUSED_ int sample_chain_parse_skey_text_(const char *text,
     return 0;
   while (hex + hlen < text + len && hex[hlen] != '"')
     ++hlen;
-  /* ed25519: 64-byte key = 128 hex; extended bip32: 128-byte = 256 hex. */
-  if ((hlen != 128u && hlen != 256u) || !sample_chain_is_hex_(hex, hlen))
+  /* Raw key hex: ed25519 64B = 128, extended bip32 128B = 256. Also the
+   * standard cardano-cli TextEnvelope cborHex forms wrap the key in CBOR
+   * byte strings: 5820+32B seed = 68, 5840+64B = 132, 5880+128B = 260. */
+  if ((hlen != 68u && hlen != 128u && hlen != 132u && hlen != 256u &&
+       hlen != 260u) ||
+      !sample_chain_is_hex_(hex, hlen))
     return 0;
   memcpy(type_out, type, tlen);
   type_out[tlen] = '\0';

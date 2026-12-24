@@ -36,8 +36,8 @@ export const DEFAULT_TX_PARAMS = Object.freeze({
 
 // PlutusV3 (PV11) cost model, 350 integers, index order per
 // scripts/cost/costmodel_index.json in the cabol repo. Used verbatim
-// in the Conway script_data_hash language-v diminishing view
-// {3: costModel} for Plutus V3 redeemers.
+// in the Conway script_data_hash language view
+// {2: costModel} for Plutus V3 redeemers (0=V1, 1=V2, 2=V3).
 export const PLUTUS_V3_COST_MODEL = Object.freeze([100788,420,1,1,1000,173,0,1,1000,59957,4,1,11183,32,201305,8356,4,16000,100,16000,100,16000,100,16000,100,16000,100,16000,100,100,100,16000,100,94375,32,132994,32,61462,4,72010,178,0,1,22151,32,91189,769,4,2,85848,123203,7305,-900,1716,960,57,85848,0,1,1,1000,42921,4,2,30623,28755,75,1,898148,27279,1,51775,558,1,39184,1000,60594,1,141895,32,83150,32,15299,32,76049,1,13169,4,22100,10,28999,74,1,28999,74,1,43285,552,1,44749,541,1,33852,32,68246,32,72362,32,7243,32,7391,32,11546,32,85848,123203,7305,-900,1716,960,57,85848,0,1,90434,519,0,1,74433,32,85848,123203,7305,-900,1716,960,57,85848,0,1,1,85848,123203,7305,-900,1716,960,57,85848,0,1,955506,213312,0,2,270652,22588,4,1457325,64566,4,20467,1,4,0,141992,32,100788,420,1,1,81663,32,59498,32,20142,32,24588,32,20744,32,25933,32,24623,32,43053543,10,53384111,14333,10,43574283,26308,10,16000,100,16000,100,962335,18,2780678,6,442008,1,52538055,3756,18,267929,18,76433006,8868,18,52948122,18,1995836,36,3227919,12,901022,1,166917843,4307,36,284546,36,158221314,26549,36,74698472,36,333849714,1,254006273,72,2174038,72,2261318,64571,4,207616,8310,4,1293828,28716,63,0,1,1006041,43623,251,0,1,100181,726,719,0,1,100181,726,719,0,1,100181,726,719,0,1,107878,680,0,1,95336,1,281145,18848,0,1,180194,159,1,1,158519,8942,0,1,159378,8813,0,1,107490,3298,1,106057,655,1,1964219,24520,3,607153,231697,53144,0,1,116711,1957,4,231883,10,1000,24838,7,1,232010,32,321837444,25087669,18,617887431,67302824,36,356924,18413,45,21,219951,9444,1,1000,172116,183150,6,24,21,213283,618401,1998,28258,1,1000,38159,2,22,1000,95933,1,1,11,1000,277577,12,21]);
 
 export function networkForName(name) {
@@ -458,6 +458,9 @@ export function plutusScriptTextEnvelope(flatHex) {
   return { type: "PlutusScriptV3", description: "", cborHex: doubleCborHex(flatHex) };
 }
 export function plutusV3ScriptHash(flatHex) {
+  // Conway / Cardano ledger: plutus_v3_script on wire is double-CBOR
+  // cborBytes(singleCborScript(flatHex)); the ledger unwraps the outer bytes
+  // to get singleCborScript(flatHex) and hashes blake2b_224(0x03 || single).
   const single = singleCborScript(flatHex);
   return bytesToHex(blake2b224(concatBytes([Uint8Array.of(0x03), single])));
 }
@@ -488,6 +491,25 @@ function unwrapTag24(value) {
   if (value && typeof value === "object" && value.tag === 24) return value.value;
   return value;
 }
+// Conway datum_option: [0, hash32] (datum hash) or
+// [1, #6.24(bytes .cbor plutus_data)] (inline datum). Legacy bare
+// #6.24(bytes) and bare 32-byte hash forms are also accepted.
+function decodeDatumOption(value) {
+  if (value === undefined || value === null) return { datumHex: null, datumHash: null };
+  if (Array.isArray(value) && value.length === 2 && typeof value[0] === "bigint") {
+    if (value[0] === 0n) return { datumHex: null, datumHash: bytesToHex(toBytes(value[1], "datum hash")) };
+    if (value[0] === 1n) return { datumHex: bytesToHex(toBytes(unwrapTag24(value[1]), "inline datum")), datumHash: null };
+    throw new Error("cardano_contract: datum_option tag must be 0 or 1");
+  }
+  const inner = unwrapTag24(value);
+  if (inner instanceof Uint8Array) {
+    // Bare legacy tag24(bytes): that is an inline datum, unless a
+    // bare 32-byte value in array-form output meant a datum hash
+    // (Shelley); the caller tags that case separately.
+    return { datumHex: bytesToHex(inner), datumHash: null };
+  }
+  throw new Error("cardano_contract: unsupported datum_option shape");
+}
 function decodeValue(value) {
   // Returns {lovelace:BigInt, assets:[{policy,name,amount}]}
   if (typeof value === "bigint") return { lovelace: value, assets: [] };
@@ -516,20 +538,24 @@ export function decodeUtxo(cborHexOrBytes) {
   const index = typeof input[1] === "bigint" ? Number(input[1]) : Number(input[1]);
   let addrBytes, valueRaw, datum = null, datumHash = null, scriptRef = null;
   if (Array.isArray(output)) {
-    // Shelley: [address, value, datumHash?]
+    // Shelley: [address, value, datumHash?]; Babbage array-style
+    // outputs carry a full datum_option as element 2. A bare
+    // Uint8Array element is the Shelley datum hash.
     addrBytes = toBytes(output[0], "UTxO address");
     valueRaw = output[1];
-    if (output[2] instanceof Uint8Array) datumHash = bytesToHex(output[2]);
+    if (output[2] !== undefined) {
+      if (output[2] instanceof Uint8Array && !(output[2] && typeof output[2] === "object" && "tag" in output[2])) {
+        datumHash = bytesToHex(output[2]);
+      } else {
+        ({ datumHex: datum, datumHash } = decodeDatumOption(output[2]));
+      }
+    }
   } else if (output instanceof Map) {
-    // Babbage/Conway: {0: addr, 1: value, 2?: datum, 3?: script_ref}
+    // Babbage/Conway: {0: addr, 1: value, 2?: datum_option, 3?: script_ref}
     addrBytes = toBytes(output.get(0n) ?? output.get(0), "UTxO address");
     valueRaw = output.get(1n) ?? output.get(1);
     const d = output.get(2n) ?? output.get(2);
-    if (d !== undefined) {
-      const inner = unwrapTag24(d);
-      if (inner instanceof Uint8Array) datum = bytesToHex(inner);
-      else datum = null;
-    }
+    if (d !== undefined) ({ datumHex: datum, datumHash } = decodeDatumOption(d));
     const s = output.get(3n) ?? output.get(3);
     if (s !== undefined) scriptRef = s;
   } else {
@@ -541,7 +567,7 @@ export function decodeUtxo(cborHexOrBytes) {
   return {
     txHash: bytesToHex(txHashBytes), index, lovelace, assets,
     addressBytes: addrBytes, address: bytesToAddress(addrBytes, networkId),
-    datumHex: datum, datumHash, hasScriptRef: scriptRef !== null,
+    datumHex: datum, datumHash, inlineDatum: datum !== null, hasScriptRef: scriptRef !== null,
   };
 }
 export function decodeUtxos(list) {
@@ -612,14 +638,26 @@ export function canonicalInputs(utxos) {
   }
   return out;
 }
-function encodeOutput({ addressBytes, lovelace, assets = [], datumHex = null, inlineDatum = false, scriptRefEncoded = null }) {
-  const parts = [cborMapHeader(datumHex || scriptRefEncoded ? (datumHex && scriptRefEncoded ? 4 : 3) : 2)];
+function encodeOutput({ addressBytes, lovelace, assets = [], datumHex = null, datumHashHex = null, inlineDatum = false, scriptRefEncoded = null }) {
+  const hasDatum = !!(datumHex || datumHashHex);
+  const parts = [cborMapHeader(hasDatum || scriptRefEncoded ? (hasDatum && scriptRefEncoded ? 4 : 3) : 2)];
   parts.push(cborUint(0n), cborBytes(addressBytes));
   parts.push(cborUint(1n), encodeValue(lovelace, assets));
-  if (datumHex) {
-    const datumCbor = plutusDataFromSpec(datumHex);
-    // key 2: datum — tag24(bytes .cbor datum) when inline; bare bytes otherwise
-    parts.push(cborUint(2n), inlineDatum ? cborTag(24, cborBytes(datumCbor)) : cborBytes(datumCbor));
+  if (hasDatum) {
+    // key 2: Conway datum_option — [1, #6.24(bytes .cbor datum)] for
+    // an inline datum, [0, hash32] for a datum hash. An explicit
+    // datumHashHex (raw 32-byte hash) wins; otherwise a non-inline
+    // datumHex is hashed with blake2b-256 over its Plutus Data CBOR.
+    parts.push(cborUint(2n));
+    if (datumHashHex) {
+      const hashBytes = toBytes(datumHashHex, "datum hash");
+      if (hashBytes.length !== 32) throw new Error("cardano_contract: datumHashHex must be 32 bytes");
+      parts.push(concatBytes([cborArrayHeader(2), cborInt(0n), cborBytes(hashBytes)]));
+    } else if (inlineDatum) {
+      parts.push(concatBytes([cborArrayHeader(2), cborInt(1n), cborTag(24, cborBytes(plutusDataFromSpec(datumHex)))]));
+    } else {
+      parts.push(concatBytes([cborArrayHeader(2), cborInt(0n), cborBytes(blake2b256(plutusDataFromSpec(datumHex)))]));
+    }
   }
   if (scriptRefEncoded) parts.push(cborUint(3n), scriptRefEncoded);
   return concatBytes(parts);
@@ -628,8 +666,8 @@ function minUtxoLovelace(outputEncoded, params) {
   return (160n + BigInt(outputEncoded.length)) * params.coinsPerUTxOByte;
 }
 function makeTx(txBodyEncoded, witnessSetEncoded) {
-  // Transaction = [tx_body, transaction_witness_set, is_valid]
-  const tx = concatBytes([cborArrayHeader(3), txBodyEncoded, witnessSetEncoded, Uint8Array.of(0xf5)]);
+  // Conway transaction = [tx_body, transaction_witness_set, is_valid, aux_data]
+  const tx = concatBytes([cborArrayHeader(4), txBodyEncoded, witnessSetEncoded, Uint8Array.of(0xf5, 0xf6)]);
   const txHash = bytesToHex(blake2b256(txBodyEncoded));
   return { txHex: bytesToHex(tx), txHash, txBodyHex: bytesToHex(txBodyEncoded) };
 }
@@ -674,13 +712,13 @@ function outputsEncoded(outputs) {
 const EMPTY_WS = Uint8Array.of(0xa0);
 
 // 1. Deploy — lock funds at the script address (optional inline datum).
-export function buildLockTx({ walletUtxos, changeAddress, scriptAddress, lockLovelace, datumHex = null, inlineDatum = true, params: p = {} }) {
+export function buildLockTx({ walletUtxos, changeAddress, scriptAddress, lockLovelace, datumHex = null, datumHashHex = null, inlineDatum = true, params: p = {} }) {
   const params = txParams(p);
   const changeBytes = addressToBytes(changeAddress, "change address");
   const scriptBytes = addressToBytes(scriptAddress, "script address");
   const lock = typeof lockLovelace === "bigint" ? lockLovelace : BigInt(lockLovelace);
   if (lock <= 0n) throw new Error("cardano_contract: lockLovelace must be positive");
-  const lockOutput = encodeOutput({ addressBytes: scriptBytes, lovelace: lock, datumHex, inlineDatum });
+  const lockOutput = encodeOutput({ addressBytes: scriptBytes, lovelace: lock, datumHex, datumHashHex, inlineDatum });
   const minLock = minUtxoLovelace(lockOutput, params);
   if (lock < minLock) throw new Error(`cardano_contract: lockLovelace ${lock} below minUTxO ${minLock} for the script output`);
   const need = lock + linearFee(1024, params) + 2000000n;
@@ -716,10 +754,13 @@ export function buildRefScriptTx({ walletUtxos, changeAddress, targetAddress = n
   const changeBytes = addressToBytes(changeAddress, "change address");
   const targetBytes = targetAddress ? addressToBytes(targetAddress, "target address") : changeBytes;
   const single = singleCborScript(flatHex);
-  // script_ref = tag24( CBOR([3, plutus_v3_script]) ) bytes-wrapped.
-  const scriptCbor = concatBytes([cborArrayHeader(2), cborInt(3n), single]);
+  const plutusV3Script = cborBytes(single);
+  // script_ref = tag24( CBOR([3, plutus_v3_script]) ) where plutus_v3_script
+  // is double-CBOR cborBytes(singleCborScript(flatHex)) so the ledger unwraps
+  // to single, hashes 0x03 || single, and CBOR-decodes single to flat_bytes.
+  const scriptCbor = concatBytes([cborArrayHeader(2), cborInt(3n), plutusV3Script]);
   const scriptRefEncoded = cborTag(24, cborBytes(scriptCbor));
-  const refFee = params.refScriptFeePerByte * BigInt(scriptRefEncoded.length + single.length);
+  const refFee = params.refScriptFeePerByte * BigInt(scriptRefEncoded.length + plutusV3Script.length);
   // Probe minUTxO with a 0-lovelace output of the same shape, then size exactly.
   const probe = encodeOutput({ addressBytes: targetBytes, lovelace: 0n, scriptRefEncoded });
   const minOut = minUtxoLovelace(probe, params);
@@ -746,10 +787,13 @@ export function buildRefScriptTx({ walletUtxos, changeAddress, targetAddress = n
   throw new Error("cardano_contract: reference-script transaction fee did not converge");
 }
 
-// Conway script_data_hash: blake2b_256(redeemers || datums || languages)
+// Conway script_data_hash: blake2b_256(redeemers || datums? || languages)
 // redeemers: map {[tag,index]: [data, [mem,cpu]]} (tag 0 = spending);
-// datums: set (tag 258) of datum CBOR bytes, sorted; languages:
-// {3: PlutusV3 cost model} when any V3 redeemer is present.
+// datums: set (tag 258) of datum CBOR, included ONLY when non-empty
+// (an inline datum on the spent UTxO never enters witness_set[4], so
+// it is omitted here too); languages: {2: PlutusV3 cost model} when
+// any V3 redeemer is present (0=V1, 1=V2, 2=V3 — unlike script_ref,
+// where V3 is 3).
 export function computeScriptDataHash({ redeemerDataHex, redeemerIndex = 0, exUnits, datumHexes = [] }) {
   const redeemerCbor = concatBytes([
     cborMapHeader(1),
@@ -760,8 +804,8 @@ export function computeScriptDataHash({ redeemerDataHex, redeemerIndex = 0, exUn
     const ah = bytesToHex(a), bh = bytesToHex(b);
     return ah < bh ? -1 : ah > bh ? 1 : 0;
   });
-  const datumsCbor = cborSet(datumBytesList);
-  const languagesCbor = concatBytes([cborMapHeader(1), cborInt(3n), concatBytes([cborArrayHeader(PLUTUS_V3_COST_MODEL.length), ...PLUTUS_V3_COST_MODEL.map(n => cborInt(BigInt(n)))])]);
+  const datumsCbor = datumBytesList.length ? cborSet(datumBytesList) : new Uint8Array(0);
+  const languagesCbor = concatBytes([cborMapHeader(1), cborInt(2n), concatBytes([cborArrayHeader(PLUTUS_V3_COST_MODEL.length), ...PLUTUS_V3_COST_MODEL.map(n => cborInt(BigInt(n)))])]);
   return bytesToHex(blake2b256(concatBytes([redeemerCbor, datumsCbor, languagesCbor])));
 }
 export function exUnitsToFee(exUnits, params) {
@@ -779,7 +823,7 @@ export function buildSpendScriptTx({
   destinationAddress = null, spendLovelace = null, flatHex = null,
   refInput = null, redeemerHex = "d87980", exUnits = { mem: 200000n, cpu: 10000000n },
   ttl = null, validityStart = null, requiredSigners = null,
-  datumHex = null, params: p = {},
+  datumHex = null, inlineDatum = null, params: p = {},
 }) {
   const params = txParams(p);
   if (!scriptUtxo || !scriptUtxo.txHash || scriptUtxo.index === undefined) throw new Error("cardano_contract: scriptUtxo {txHash,index} is required");
@@ -789,6 +833,29 @@ export function buildSpendScriptTx({
   const scriptLovelace = typeof scriptUtxo.lovelace === "bigint" ? scriptUtxo.lovelace
     : (scriptUtxo.lovelace !== undefined ? BigInt(scriptUtxo.lovelace) : 0n);
   const effectiveDatum = datumHex ?? scriptUtxo.datumHex ?? null;
+  // Datum placement: an inline datum on the spent UTxO is read from
+  // the output itself — it must NOT enter witness_set[4] nor the
+  // script_data_hash preimage. Only a non-inline datum supplied for
+  // a hash-locked UTxO goes into witness_set[4] (and the hash).
+  // Inference: explicit inlineDatum wins; then scriptUtxo.inlineDatum
+  // (decodeUtxo); then a lone datumHash means non-inline; otherwise
+  // a known datumHex is treated as the inline datum decoded from
+  // the UTxO (the dialog lock/spend flow).
+  let isInlineDatum;
+  if (inlineDatum !== null && inlineDatum !== undefined) isInlineDatum = !!inlineDatum;
+  else if (scriptUtxo.inlineDatum !== undefined && scriptUtxo.inlineDatum !== null) isInlineDatum = !!scriptUtxo.inlineDatum;
+  else if (scriptUtxo.datumHash) isInlineDatum = false;
+  else isInlineDatum = !!effectiveDatum;
+  if (!isInlineDatum && !effectiveDatum) {
+    throw new Error("cardano_contract: spending a non-inline (hash-locked) UTxO requires its datum (datumHex) for witness_set[4]");
+  }
+  if (!isInlineDatum && scriptUtxo.datumHash && effectiveDatum) {
+    const actual = bytesToHex(blake2b256(plutusDataFromSpec(effectiveDatum)));
+    if (actual !== String(scriptUtxo.datumHash).toLowerCase()) {
+      throw new Error("cardano_contract: datum hash mismatch: supplied datum does not hash to the script UTxO datum hash");
+    }
+  }
+  const witnessDatumHexes = (!isInlineDatum && effectiveDatum) ? [effectiveDatum] : [];
   const useRef = !!refInput;
   if (!useRef && !flatHex) throw new Error("cardano_contract: spend needs either flatHex (inline V3 witness) or refInput (CIP-33 reference input)");
   // Collateral: CIP-30 collateral first, else a clean pure-ADA wallet UTxO.
@@ -812,7 +879,7 @@ export function buildSpendScriptTx({
   const spend = spendLovelace !== null && spendLovelace !== undefined ? (typeof spendLovelace === "bigint" ? spendLovelace : BigInt(spendLovelace)) : null;
   const scriptDataHash = computeScriptDataHash({
     redeemerDataHex: redeemerHex, redeemerIndex: scriptIndex, exUnits,
-    datumHexes: effectiveDatum ? [effectiveDatum] : [],
+    datumHexes: witnessDatumHexes,
   });
   const totalCollateralFor = fee => (fee * params.collateralPercentage + 99n) / 100n;
   let fee = linearFee(1024, params) + exFee + refFee;
@@ -843,34 +910,63 @@ export function buildSpendScriptTx({
     bodyEntries.push([11, cborBytes(hexToBytes(scriptDataHash, "script_data_hash"))]);
     bodyEntries.push([13, cborSet([encodeInput(collateral)])]);
     if (requiredSigners && requiredSigners.length) {
-      bodyEntries.push([14, concatBytes([cborArrayHeader(requiredSigners.length), ...requiredSigners.map(sg => cborBytes(toBytes(sg, "required signer")))])]);
+      // Conway required_signers (key 14) is a set (tag 258), canonically sorted.
+      const signerItems = requiredSigners.map(sg => cborBytes(toBytes(sg, "required signer"))).sort((x, y) => {
+        const hx = bytesToHex(x), hy = bytesToHex(y);
+        return hx < hy ? -1 : hx > hy ? 1 : 0;
+      });
+      bodyEntries.push([14, cborSet(signerItems)]);
     }
-    if (collateralReturn >= 0n) {
-      bodyEntries.push([16, encodeOutput({ addressBytes: changeBytes, lovelace: collateralReturn, assets: [] })]);
-      bodyEntries.push([17, cborInt(totalCollateral)]);
+    // Collateral return (key 16) is an output and must meet minUTxO;
+    // a zero/sub-minUTxO return is omitted and the whole collateral
+    // input is taken as total_collateral (key 17) instead.
+    let effectiveTotalCollateral = totalCollateral;
+    let effectiveCollateralReturn = collateralReturn;
+    if (collateralReturn > 0n) {
+      const collRetOutput = encodeOutput({ addressBytes: changeBytes, lovelace: collateralReturn, assets: [] });
+      if (collateralReturn >= minUtxoLovelace(collRetOutput, params)) {
+        bodyEntries.push([16, collRetOutput]);
+      } else {
+        effectiveTotalCollateral = collateral.lovelace;
+        effectiveCollateralReturn = 0n;
+      }
+    } else {
+      effectiveTotalCollateral = collateral.lovelace;
+      effectiveCollateralReturn = 0n;
     }
+    bodyEntries.push([17, cborInt(effectiveTotalCollateral)]);
     if (useRef) bodyEntries.push([18, cborSet([encodeInput({ txHash: refInput.txHash, index: refInput.index })])]);
     bodyEntries.sort((a, b) => a[0] - b[0]);
     const body = buildTxBody(bodyEntries);
-    const witnessParts = [cborMapHeader(useRef ? 1 : 2)];
+    // Witness set keys ascending: 4 (datums, non-inline only),
+    // 5 (redeemers), 7 (plutus V3 scripts, inline witness only).
+    const witnessEntryCount = 1 + witnessDatumHexes.length + (useRef ? 0 : 1);
+    const witnessParts = [cborMapHeader(witnessEntryCount)];
+    if (witnessDatumHexes.length) {
+      witnessParts.push(cborUint(4n), cborSet(witnessDatumHexes.map(h => plutusDataFromSpec(h))));
+    }
     witnessParts.push(cborUint(5n), concatBytes([
       cborMapHeader(1),
       concatBytes([cborArrayHeader(2), cborInt(0n), cborUint(BigInt(scriptIndex))]),
       concatBytes([cborArrayHeader(2), plutusDataFromSpec(redeemerHex), concatBytes([cborArrayHeader(2), cborUint(BigInt(exUnits.mem)), cborUint(BigInt(exUnits.cpu))])]),
     ]));
     if (!useRef) {
-      witnessParts.push(cborUint(7n), concatBytes([cborArrayHeader(1), singleCborScript(flatHex)]));
+      // plutus_v3_script on wire is double-CBOR cborBytes(singleCborScript(flatHex))
+      // inside Conway nonempty_set (tag 258): ledger unwraps outer bytes to single,
+      // hashes 0x03 || single, and CBOR-decodes single to flat_bytes.
+      witnessParts.push(cborUint(7n), cborSet([cborBytes(singleCborScript(flatHex))]));
     }
-    // Note: nonzero set encoding for key 7 uses a plain array header here;
-    // Conway consumers accept the canonical set array form.
     const witnessSet = concatBytes(witnessParts);
-    const size = body.length + witnessSet.length + 64;
+    // Pad for the signed VKey witness the wallet adds (~103 bytes:
+    // 28-byte vkey + 64-byte signature under key 0), as in lock/ref.
+    const size = body.length + witnessSet.length + 256;
     const next = linearFee(size, params) + exFee + refFee;
     if (next === fee) {
       const made = makeTx(body, witnessSet);
       return {
         ...made, fee, exFee, scriptIndex, scriptDataHash,
-        totalCollateral, collateralReturn, collateralInput: collateral,
+        totalCollateral: effectiveTotalCollateral, collateralReturn: effectiveCollateralReturn,
+        collateralInput: collateral, inlineDatum: isInlineDatum,
         inputs: allInputs, changeLovelace: change,
       };
     }

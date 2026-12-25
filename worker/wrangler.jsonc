@@ -16,7 +16,8 @@
   "compatibility_date": "2026-10-23",
   "assets": {
     "directory": "../www/turbo",
-    "html_handling": "auto-trailing-slash"
+    "html_handling": "auto-trailing-slash",
+    "run_worker_first": ["/api/*"]
   },
   "routes": [
     {
@@ -39,7 +40,7 @@
     }
   ],
   "vars": {
-    "PREPROD_SUBMIT_URL": "https://preprod.kalxas.rest/api/v0/tx/submit",
-    "PREVIEW_SUBMIT_URL": "https://preview.kalxas.rest/api/v0/tx/submit"
+    "PREPROD_SUBMIT_URL": "https://preprod.koios.rest/api/v1/submittx",
+    "PREVIEW_SUBMIT_URL": "https://preview.koios.rest/api/v1/submittx"
   }
 }

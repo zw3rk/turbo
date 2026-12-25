@@ -360,7 +360,13 @@ async function resolveLedger(env, deps, sessionUser) {
   return mem;
 }
 function sponsorSeedHex(env, deps, network) {
-  return deps.seedHex || env[`SPONSOR_SEED_${network.toUpperCase()}`] || env._sponsorSeedHex || "";
+  return (
+    deps.seedHex ||
+    env[`SPONSOR_SEED_${network.toUpperCase()}`] ||
+    env.SPONSOR_SEED_TESTNET ||
+    env._sponsorSeedHex ||
+    ""
+  );
 }
 function submitUrlFor(env, deps, network) {
   return deps.submitUrl || env._submitUrl || env[`${network.toUpperCase()}_SUBMIT_URL`] ||

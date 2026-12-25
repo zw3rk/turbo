@@ -10,6 +10,11 @@ const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_TOTAL_BYTES = 2 * 1024 * 1024;
 const MAX_DIRECTORIES = 128;
 const MAX_DEPTH = 8;
+export const WORKSPACE_MAX_FILES = MAX_FILES;
+export const WORKSPACE_MAX_FILE_BYTES = MAX_FILE_BYTES;
+export const WORKSPACE_MAX_TOTAL_BYTES = MAX_TOTAL_BYTES;
+export const WORKSPACE_MAX_DIRECTORIES = MAX_DIRECTORIES;
+export const WORKSPACE_MAX_DEPTH = MAX_DEPTH;
 const MAX_RECORD_CHARS = 4 * 1024 * 1024;
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -41,6 +46,11 @@ function decodeBase64(text) {
     if (offset < size) output[offset++] = ((c & 3) << 6) | d;
   }
   return output;
+}
+
+export function validateWorkspacePath(path) {
+  validatePath(path);
+  return path;
 }
 
 function validatePath(path) {
@@ -104,7 +114,7 @@ export function decodeWorkspaceRecord(raw) {
   return { directories: [...allDirectories].sort(), files };
 }
 
-function encodeWorkspaceRecord(workspace) {
+export function encodeWorkspaceRecord(workspace) {
   const record = {
     version: 1,
     directories: workspace.directories,

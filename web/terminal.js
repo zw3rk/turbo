@@ -6,7 +6,10 @@
 // generic web runtime mechanisms bound through this app's manifests.
 
 import { createTerminalRenderer } from "./render.js?v=20261023.1";
-import { openWorkspaceStorage } from "./storage.js?v=20261020.10";
+import { openWorkspaceStorage, WORKSPACE_STORAGE_KEY } from "./storage.js?v=20261020.10";
+import { createProjectStore, computeFileShas } from "./projects.js?v=20261225.01";
+import { createGitHubClient, initGitHubUI } from "./github_ui.js?v=20261225.01";
+import { createSponsorClient, initSponsorUI } from "./sponsor_ui.js?v=20261225.01";
 import { createTerminalLinks } from "./links.js?v=20261023.1";
 import { openSettingsStorage, ED_CONFIG_PATH } from "./settings.js?v=20261020.10";
 import { createWebSession } from "../runtime/session.js?v=20261023.1";
@@ -156,9 +159,19 @@ function assetURL(file) {
   return url.href;
 }
 
+let projectStore = null;
+
 function showStorageStatus({ kind, message }) {
   workspaceStatus = { kind, message };
   showPersistenceStatus();
+  // Mirror the fast active snapshot into the multi-project library
+  // (800 ms debounce inside the project store).
+  if (kind === "persistent" && projectStore) {
+    try {
+      const raw = globalThis.localStorage?.getItem?.(WORKSPACE_STORAGE_KEY);
+      if (raw) void projectStore.scheduleMirrorActive(raw).catch(() => {});
+    } catch { /* project mirroring is best-effort decoration */ }
+  }
 }
 
 function showSettingsStatus(state) {
@@ -1181,6 +1194,162 @@ window.addEventListener("pageshow", event => { pageHidden = false; if (event.per
 window.addEventListener("resize", () => renderer?.remeasure());
 window.addEventListener("hashchange", () => handleHashRoute());
 
+// ------------------------------------------------- projects / GitHub / sponsor
+function readWorkspaceFiles() {
+  const FS = session?.module?.FS;
+  if (!FS) return null;
+  const out = [];
+  const walk = (dir, rel) => {
+    for (const name of FS.readdir(dir)) {
+      if (name === "." || name === "..") continue;
+      const path = rel ? `${rel}/${name}` : name;
+      const full = `${dir}/${name}`;
+      let stat;
+      try { stat = FS.lstat(full); } catch { continue; }
+      const mode = stat.mode & 0o170000;
+      if (mode === 0o040000) walk(full, path);
+      else if (mode === 0o100000) out.push({ path, data: FS.readFile(full, { encoding: "utf8" }) });
+    }
+  };
+  try { walk("/workspace", ""); } catch { return null; }
+  return out;
+}
+function applyPulledFiles(result) {
+  const FS = session?.module?.FS;
+  if (!FS) throw new Error("workspace engine is not ready yet");
+  for (const file of result.files || []) {
+    const parts = file.path.split("/");
+    let dir = "/workspace";
+    for (let i = 0; i < parts.length - 1; i++) {
+      dir = `${dir}/${parts[i]}`;
+      try { FS.mkdir(dir); } catch { /* exists */ }
+    }
+    FS.writeFile(`/workspace/${file.path}`, file.data);
+  }
+  try { workspaceStorage?.flush?.(); } catch { /* status hook mirrors */ }
+}
+async function initProjectsGitSponsorUI() {
+  try {
+    projectStore = createProjectStore({
+      onStatus: label => {
+        const el = document.querySelector("#project-status");
+        if (el) el.textContent = label;
+      },
+    });
+    await projectStore.init();
+    const select = document.querySelector("#project-select");
+    const refreshSelect = async () => {
+      if (!select || !projectStore) return;
+      const [list, activeId] = await Promise.all([projectStore.list(), projectStore.activeId()]);
+      select.replaceChildren(...list.map(p => {
+        const opt = document.createElement("option");
+        opt.value = p.id;
+        opt.textContent = `${p.name} (${p.status})`;
+        opt.selected = p.id === activeId;
+        return opt;
+      }));
+      const active = list.find(p => p.id === activeId);
+      const statusEl = document.querySelector("#project-status");
+      if (statusEl && active) statusEl.textContent = active.status;
+      const git = active?.git;
+      if (git) {
+        const set = (sel, v) => { const el = document.querySelector(sel); if (el && v) el.value = v; };
+        set("#git-owner", git.owner); set("#git-repo", git.repo); set("#git-branch", git.branch);
+      }
+    };
+    select?.addEventListener("change", async () => {
+      try {
+        await projectStore.flushPending().catch(() => {});
+        await projectStore.switchTo(select.value);
+        globalThis.location.reload();
+      } catch { await refreshSelect(); }
+    });
+    document.querySelector("#project-new")?.addEventListener("click", async () => {
+      const name = globalThis.prompt?.("New project name:");
+      if (!name) return;
+      const created = await projectStore.create(name, { directories: [], files: [] }, { activate: true });
+      await projectStore.switchTo(created.id);
+      globalThis.location.reload();
+    });
+    document.querySelector("#project-rename")?.addEventListener("click", async () => {
+      const active = await projectStore.getActive();
+      if (!active) return;
+      const name = globalThis.prompt?.("Rename project:", active.name);
+      if (name && name.trim()) { await projectStore.rename(active.id, name.trim()); await refreshSelect(); }
+    });
+    document.querySelector("#project-delete")?.addEventListener("click", async () => {
+      const active = await projectStore.getActive();
+      if (!active) return;
+      if (!globalThis.confirm?.(`Delete project "${active.name}"? This cannot be undone.`)) return;
+      await projectStore.remove(active.id);
+      globalThis.location.reload();
+    });
+    document.querySelector("#project-export")?.addEventListener("click", async () => {
+      const active = await projectStore.getActive();
+      if (!active) return;
+      const zip = await projectStore.exportZip(active.id);
+      downloadBlob(`${slugOf(active.name)}.turbo.zip`, zip);
+    });
+    document.querySelector("#project-import-btn")?.addEventListener("click", () => {
+      document.querySelector("#project-import")?.click();
+    });
+    document.querySelector("#project-import")?.addEventListener("change", async event => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      await projectStore.importZip(bytes, slugOf(file.name.replace(/\.zip$/i, "")));
+      globalThis.location.reload();
+    });
+    await refreshSelect();
+    const githubClient = createGitHubClient({
+      confirmOverwrite: async () => {
+        const answer = globalThis.prompt?.("Pull from GitHub will overwrite local files.\nType \"keep\" to keep local, \"save\" to save local as a new project, or OK/Enter to overwrite:");
+        if (answer === null) return "keep";
+        const a = String(answer).trim().toLowerCase();
+        return a === "keep" ? "keep" : a === "save" ? "save-as" : "overwrite";
+      },
+      onLocalModified: async (_result, opts = {}) => {
+        const active = await projectStore.getActive();
+        if (!active?.git?.baseCommitSha) return false;
+        const current = readWorkspaceFiles() || active.workspace.files;
+        const dirty = projectStore.statusFor(active, current) === "MODIFIED";
+        if (dirty && opts.saveAsNew) {
+          await projectStore.create(`${active.name} (local copy)`, current, { git: null });
+        }
+        return dirty;
+      },
+      onConflict: async ({ changedPaths, openPr, pullLatest }) => {
+        const usePr = globalThis.confirm?.(
+          `Remote branch moved ahead (changed: ${(changedPaths || []).join(", ") || "unknown"}).\nOK = open a PR on a new branch (turbo/update-…), Cancel = pull latest first.`);
+        return usePr ? openPr() : pullLatest();
+      },
+      applyPull: result => applyPulledFiles(result),
+    });
+    initGitHubUI({
+      client: githubClient,
+      projectsStore: projectStore,
+      getPushPayload: async () => {
+        const active = await projectStore.getActive();
+        const files = readWorkspaceFiles() || active?.workspace?.files || [];
+        if (!files.length) return null;
+        return {
+          owner: active?.git?.owner || "", repo: active?.git?.repo || "",
+          branch: active?.git?.branch || "main", rootDir: active?.git?.rootDir || "",
+          baseCommitSha: active?.git?.baseCommitSha || null,
+          baseFileShas: active?.git?.fileShas || {},
+          files, message: "Turbo update",
+        };
+      },
+      applyPull: result => applyPulledFiles(result),
+      onStatus: msg => report(msg),
+    });
+    initSponsorUI({ client: createSponsorClient({}), onStatus: msg => report(msg) });
+  } catch (error) {
+    try { report(`Projects/GitHub panel unavailable: ${error?.message || error}`); } catch { /* shell not ready */ }
+  }
+}
+
 exposeTestProbe();
 handleHashRoute();
 void start();
+void initProjectsGitSponsorUI();

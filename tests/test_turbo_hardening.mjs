@@ -514,16 +514,17 @@ const hexOf = bytes => [...bytes].map(b => b.toString(16).padStart(2, "0")).join
 
 test("CIP-30 merge: witness-set map spliced in, tx_body bytes byte-identical", () => {
   const merged = mergeWitnessSetIntoTx(CIP_UNSIGNED, CIP_WS_MAP);
-  assert.equal(hexOf(merged), "83" + "42dead" + CIP_WS_MAP + "f4");
+  // Conway normalization (7c72824): legacy 3-element tx gains aux=null.
+  assert.equal(hexOf(merged), "84" + "42dead" + CIP_WS_MAP + "f4" + "f6");
   // Body element (bytes 1..3) unchanged, so tx hash/signatures stay valid.
   assert.equal(hexOf(merged.slice(1, 4)), "42dead");
   // Existing unsigned entries are kept and array values concatenated.
   const unsignedWithWit = "83" + "42dead" + "a1" + "00" + "81" + VKEY_WITNESS + "f4";
   const merged2 = mergeWitnessSetIntoTx(unsignedWithWit, CIP_WS_MAP);
-  assert.equal(hexOf(merged2), "83" + "42dead" + "a1" + "00" + "82" + VKEY_WITNESS + VKEY_WITNESS + "f4");
-  // Full-array mock result with identical body is accepted verbatim.
+  assert.equal(hexOf(merged2), "84" + "42dead" + "a1" + "00" + "82" + VKEY_WITNESS + VKEY_WITNESS + "f4" + "f6");
+  // Full-array mock result with identical body is accepted (normalized to Conway 4-element).
   const fullSigned = "83" + "42dead" + CIP_WS_MAP + "f4";
-  assert.equal(hexOf(mergeWitnessSetIntoTx(CIP_UNSIGNED, fullSigned)), fullSigned);
+  assert.equal(hexOf(mergeWitnessSetIntoTx(CIP_UNSIGNED, fullSigned)), "84" + "42dead" + CIP_WS_MAP + "f4" + "f6");
   // Bytes input (not hex) works too.
   assert.equal(hexOf(mergeWitnessSetIntoTx(new Uint8Array(Buffer.from(CIP_UNSIGNED, "hex")), new Uint8Array(Buffer.from(CIP_WS_MAP, "hex")))), hexOf(merged));
 });
@@ -546,7 +547,7 @@ test("CIP-30 submit: wallet witness map is merged before POST, body bytes posted
     api, txCborHex: CIP_UNSIGNED, network: "musashi", fetchImpl, confirm: () => true,
   });
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.equal(hexOf(fetchImpl.calls[0].init.body), "83" + "42dead" + CIP_WS_MAP + "f4");
+  assert.equal(hexOf(fetchImpl.calls[0].init.body), "84" + "42dead" + CIP_WS_MAP + "f4" + "f6");
 });
 
 test("CIP-30 submit: unmergeable wallet result submits nothing", async () => {

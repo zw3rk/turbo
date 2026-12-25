@@ -1,0 +1,45 @@
+{
+  // turbo.cabol.dev — hybrid Worker (GitHub App OAuth + BEAN sponsor
+  // relayer, preprod/preview ONLY) + static Turbo assets. Mirrors
+  // cabol/site/deploy/wrangler.turbo.jsonc (name, compat date, route);
+  // assets directory points at the built www/turbo tree (make
+  // www-turbo-static). Secrets are set with `wrangler secret put`, never
+  // committed here: SESSION_AEAD_KEY, GITHUB_APP_CLIENT_ID,
+  // GITHUB_APP_CLIENT_SECRET, SPONSOR_SEED_PREPROD, SPONSOR_SEED_PREVIEW.
+  // Optional vars: SPONSOR_ALLOWLIST_IDS (comma-separated GitHub user
+  // ids bypassing the 14-day Sybil gate), SPONSOR_LANES_PREPROD /
+  // SPONSOR_LANES_PREVIEW (JSON [{txHash,index,lovelace}] x16),
+  // PREPROD_SUBMIT_URL / PREVIEW_SUBMIT_URL (default kalxas.rest).
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "turbo-cabol-dev",
+  "main": "./index.js",
+  "compatibility_date": "2026-10-23",
+  "assets": {
+    "directory": "../www/turbo",
+    "html_handling": "auto-trailing-slash"
+  },
+  "routes": [
+    {
+      "pattern": "turbo.cabol.dev",
+      "custom_domain": true
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SPONSOR_LEDGER",
+        "class_name": "SponsorLedger"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["SponsorLedger"]
+    }
+  ],
+  "vars": {
+    "PREPROD_SUBMIT_URL": "https://preprod.kalxas.rest/api/v0/tx/submit",
+    "PREVIEW_SUBMIT_URL": "https://preview.kalxas.rest/api/v0/tx/submit"
+  }
+}

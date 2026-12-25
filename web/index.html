@@ -86,6 +86,48 @@
           <span class="wasm">▣ WASM</span>
           <a href="https://cabol.dev/" rel="noopener noreferrer">cabol.dev ↗</a>
         </header>
+        <div class="project-bar" aria-label="Projects and GitHub">
+          <label class="project-label">Project
+            <select id="project-select" aria-label="Active project"></select>
+          </label>
+          <button class="hdr-btn" id="project-new" type="button" title="Create a new local project">New</button>
+          <button class="hdr-btn" id="project-rename" type="button" title="Rename active project">Rename</button>
+          <button class="hdr-btn" id="project-delete" type="button" title="Delete active project">Delete</button>
+          <button class="hdr-btn" id="project-export" type="button" title="Export project .zip (includes .turbo-git.json)">Export .zip</button>
+          <button class="hdr-btn" id="project-import-btn" type="button" title="Import a project .zip">Import .zip</button>
+          <input id="project-import" type="file" accept=".zip,application/zip" hidden>
+          <span class="project-status" id="project-status" role="status" aria-live="polite">SAVED</span>
+          <span class="bar-sep" aria-hidden="true">|</span>
+          <button class="hdr-btn" id="git-login" type="button" title="Login with GitHub (GitHub App, token stays in HttpOnly cookie)">Login with GitHub</button>
+          <input class="git-input" id="git-owner" type="text" placeholder="owner" aria-label="GitHub owner" autocomplete="off">
+          <input class="git-input" id="git-repo" type="text" placeholder="repo" aria-label="GitHub repo" autocomplete="off">
+          <input class="git-input git-branch" id="git-branch" type="text" value="main" aria-label="GitHub branch" autocomplete="off">
+          <button class="hdr-btn" id="git-pull" type="button" title="Pull from GitHub into /workspace">Pull from GitHub</button>
+          <button class="hdr-btn" id="git-push" type="button" title="Push atomically, or open a PR on conflict">Push / Open PR</button>
+          <button class="hdr-btn" id="git-logout" type="button" title="Logout from GitHub">Logout</button>
+          <span class="git-status" id="git-status" role="status" aria-live="polite">GitHub: …</span>
+        </div>
+        <div class="sponsor-bar" aria-label="BEAN sponsored testnet deploy">
+          <button class="hdr-btn" id="sponsor-deploy-open" type="button" title="F9 deploy / test on-chain with BEAN-sponsored preprod/preview fees">F9 → Deploy / Test On-Chain (BEAN Sponsored)</button>
+          <span class="sponsor-quota" id="sponsor-quota" role="status" aria-live="polite">Sponsor: …</span>
+          <div class="sponsor-panel" id="sponsor-panel" hidden>
+            <label>Network
+              <select id="sponsor-network" aria-label="Sponsor network (testnet only)">
+                <option value="preprod" selected>preprod</option>
+                <option value="preview">preview</option>
+              </select>
+            </label>
+            <input class="sponsor-input sponsor-flat" id="sponsor-flathex" type="text" placeholder="compiled .flat hex (Plutus V3)" aria-label="Compiled flat hex" autocomplete="off">
+            <input class="sponsor-input" id="sponsor-datum" type="text" placeholder="datum CBOR hex" aria-label="Datum CBOR hex" autocomplete="off">
+            <input class="sponsor-input" id="sponsor-redeemer" type="text" placeholder="redeemer CBOR hex" aria-label="Redeemer CBOR hex" autocomplete="off">
+            <input class="sponsor-input sponsor-ref" id="sponsor-lock-ref" type="text" placeholder="lock outref txHash#index" aria-label="Lock outref" autocomplete="off">
+            <input class="sponsor-input sponsor-exunits" id="sponsor-exunits" type="text" value="200000,10000000" aria-label="ExUnits mem,steps" autocomplete="off">
+            <button class="hdr-btn" id="sponsor-deploy-ref" type="button">Deploy ref script</button>
+            <button class="hdr-btn" id="sponsor-lock" type="button">Lock 2 tADA</button>
+            <button class="hdr-btn" id="sponsor-spend" type="button">Spend + recycle to pool</button>
+            <pre class="sponsor-result" id="sponsor-result" aria-live="polite"></pre>
+          </div>
+        </div>
         <div class="mobile-bar" id="mobile-bar" aria-label="Editor actions">
           <button type="button" data-key="F9">Make F9</button>
           <button type="button" data-key="F9" data-ctrl="1">Run</button>
